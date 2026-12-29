@@ -79,14 +79,17 @@ function handOverOne(agent: AgentConfig, server: McpServer, options: HandoverOpt
   const after = adapter.readEntries(path, mcpKey, true);
   const direct = after[server.name];
   if (!direct || !adapter.entriesMatch(direct, desired)) return written;
-  if (isDeepStrictEqual(direct, desired)) {
-    options.manifest.mcpEntryOwners ??= {};
-    options.manifest.mcpEntryOwners[receiptKey] = entryRecord(direct);
-  }
+  if (!options.ownership) recordDirectWrite(options.manifest, receiptKey, direct, desired);
   const old = after[wrapperName];
   if (!options.prune || !old) return written;
   if (!adapter.removeServer(path, wrapperName, mcpKey, approve)) return { ...written, kept: "wrapper" };
   return { ...written, pruned: written.pruned + 1 };
+}
+
+function recordDirectWrite(manifest: Manifest, key: string, direct: unknown, desired: Record<string, unknown>): void {
+  if (!isDeepStrictEqual(direct, desired)) return;
+  manifest.mcpEntryOwners ??= {};
+  manifest.mcpEntryOwners[key] = entryRecord(desired);
 }
 
 function keptLine(kept: "wrapper" | "entry", agent: string, name: string): string {

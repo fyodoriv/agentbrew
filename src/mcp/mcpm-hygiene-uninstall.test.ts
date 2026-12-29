@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createTestContext } from "../core/context.js";
+import { tryLockPluginDescriptor } from "../plugins/file-descriptor-lock.js";
 import { syncMcpServers } from "../sync/mcp-sync.js";
 import { AGENT_DEFINITIONS, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -49,40 +50,75 @@ it("prunes blocked, quarantined and HTTPS wrappers without invoking the registry
   }
 });
 
-it("serializes concurrent permission removals on the same settings file", async () => {
+async function exercisePermissionLock(names: string[], before: string[], expected: string[]) {
   const path = expandHome(agent.mcpPermissionsConfig!.file);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({ permissions: { allow: ["Read", "mcp__alpha__*", "mcp__beta__*"] } }));
+  const save = (allow: string[]) => writeFileSync(path, JSON.stringify({ permissions: { allow } }));
+  save(before);
   const worker = `
-    import { revokeRemovedMcpPermission } from "./src/sync/mcp-sync.ts";
-    const state = { agents: [{ name: "claude-code", detected: true }] };
-    process.once("message", name => {
-      revokeRemovedMcpPermission(state, name, { warn: message => { throw new Error(message); } });
+    import processes from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    import { revokeRemovedMcpPermission, syncMcpPermissions } from "./src/sync/mcp-sync.ts";
+    const spawn = processes.spawnSync;
+    let reported = false;
+    // Report contention only after the real kernel lock refused this writer.
+    processes.spawnSync = (...args) => {
+      const result = spawn(...args);
+      if (!reported && result.status === 75) {
+        reported = true;
+        process.send("busy");
+      }
+      return result;
+    };
+    syncBuiltinESMExports();
+    process.once("message", ({name, path}) => {
+      if (name === "sync") syncMcpPermissions(path, [{name: "gamma"}]);
+      else revokeRemovedMcpPermission({ agents: [{ name: "claude-code", detected: true }] }, name,
+        { warn: message => { throw new Error(message); } });
       process.disconnect();
     });
     process.send("ready");
   `;
-  const workers = ["alpha", "beta"].map((name) => {
+  const workers = names.map((name) => {
     const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", worker], {
       stdio: ["ignore", "ignore", "inherit", "ipc"],
       env: { HOME: homedir(), PATH: process.env.PATH, AGENTBREW_EVENTS: "0" },
     });
     const done = once(child, "exit");
-    const ready = Promise.race([
-      once(child, "message"),
-      done.then(() => {
-        throw new Error("worker exited before ready");
-      }),
-    ]);
-    return { child, name, ready, done };
+    const signal = async (expected: string) => {
+      const [value] = await Promise.race([once(child, "message"), done]);
+      expect(value).toBe(expected);
+    };
+    return { child, name, ready: signal("ready"), signal, done };
   });
   try {
     await Promise.all(workers.map(({ ready }) => ready));
-    for (const { child, name } of workers) child.send(name);
+    const fd = openSync(`${path}.agentbrew.lock`, "a+");
+    try {
+      expect(tryLockPluginDescriptor(fd)).toBe("locked");
+      await Promise.all(
+        workers.map(({ child, name, signal }) => {
+          const waiting = signal("busy");
+          child.send({ name, path });
+          return waiting;
+        }),
+      );
+      expect(JSON.parse(readFileSync(path, "utf8")).permissions.allow).toEqual(before);
+      save([...before, "Read"]);
+    } finally {
+      closeSync(fd);
+    }
     for (const { done } of workers) expect((await done)[0]).toBe(0);
-    expect(existsSync(`${path}.agentbrew.lock`)).toBe(true);
-    expect(JSON.parse(readFileSync(path, "utf8")).permissions.allow).toEqual(["Read"]);
+    expect(JSON.parse(readFileSync(path, "utf8")).permissions.allow).toEqual(expected);
   } finally {
     for (const { child } of workers) if (child.exitCode === null) child.kill();
   }
+}
+
+it("serializes concurrent permission removals on the same settings file", async () => {
+  await exercisePermissionLock(["alpha", "beta"], ["mcp__alpha__*", "mcp__beta__*"], ["Read"]);
+}, 60000);
+
+it("makes syncMcpPermissions wait before reading and adding a grant", async () => {
+  await exercisePermissionLock(["sync"], [], ["Read", "mcp__gamma__*"]);
 }, 60000);

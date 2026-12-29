@@ -5,8 +5,8 @@
  * there: the saved content hash of `<app>/<name>` equals the entry. An entry
  * that holds nothing beyond what agentbrew would write now is taken over.
  *
- * Post-sync sweeps can rewrite owned entries. `commit()` hashes their final
- * versions but keeps the old hash for any write refused during this run.
+ * Writers record the value they wrote. A later read cannot turn an edit
+ * into an owned command, and project entries never own a top-level name.
  */
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -28,15 +28,15 @@ export interface McpOwnership {
   /** A hash of an earlier write is saved. Older receipts then prove nothing. */
   recorded(target: string, name: string): boolean;
   /** agentbrew added this entry, or it holds nothing of a person's. */
-  claim(target: string, name: string): void;
+  claim(target: string, name: string, entry: Entry): void;
   refuse(target: string, name: string): void;
   /** Notes an update left out, with the entry agentbrew would have written. */
-  keep(target: string, name: string, wanted?: Entry): void;
+  keep(target: string, name: string, wanted?: Entry, project?: string): void;
   /** True when agentbrew may remove the entry. A refusal of a managed name is reported. */
   mayRemove(target: string, name: string, entry: unknown, expected?: Entry): boolean;
   /** Prune each owned wrapper. Return whether any client had a wrapper. */
   pruneWrappers(name: string): boolean;
-  /** Saves the hashes of the files as this run leaves them. */
+  /** Saves the receipts captured at write time. */
   commit(): void;
   keptLines(): string[];
 }
@@ -131,38 +131,15 @@ export function mayUpdateMcpEntry(manifest: Manifest, key: string, entry: Entry,
   return spelled(entry) === spelled({ ...desired, command, args, url });
 }
 
-/** An app with no record is not read: nothing in it can be proven. */
-function hasRecords(records: Record<string, string> | undefined, target: Target): boolean {
-  return Object.keys(records ?? {}).some((key) => key.startsWith(`${target.name}/`));
-}
-
-function provenNames(target: Target, manifest: Manifest): Set<string> {
-  if (!hasRecords(manifest.mcpEntryOwners, target)) return new Set();
-  const entries = Object.entries(readEntriesOf(target) ?? {});
-  const proven = entries.filter(([name, entry]) => {
-    const key = `${target.name}/${name}`;
-    return manifest.mcpEntryOwners?.[key] !== undefined && mayRemoveMcpEntry(manifest, target.name, name, entry);
-  });
-  return new Set(proven.map(([name]) => name));
-}
-
-/** Records of one app follow its file: a rehash for our entries, none for a missing one. */
-function saveApp(
-  records: Record<string, string>,
-  target: Target,
-  ours: ReadonlySet<string>,
-  refused: ReadonlySet<string>,
-): void {
-  if (ours.size === 0 && !hasRecords(records, target)) return;
+/** An absent name retires a record. File contents never supply a new hash at commit. */
+function retireMissing(records: Record<string, string>, target: Target, refused: ReadonlySet<string>): void {
+  const prefix = `${target.name}/`;
+  const keys = Object.keys(records).filter((key) => key.startsWith(prefix) && !refused.has(key));
+  if (!keys.length) return;
   const entries = readEntriesOf(target);
   if (!entries) return;
-  const prefix = `${target.name}/`;
-  for (const key of Object.keys(records)) {
-    if (key.startsWith(prefix) && !refused.has(key) && !entries[key.slice(prefix.length)]) delete records[key];
-  }
-  for (const name of ours) {
-    const entry = entries[name];
-    if (entry) records[`${prefix}${name}`] = entryRecord(entry);
+  for (const key of keys) {
+    if (!Object.hasOwn(entries, key.slice(prefix.length))) delete records[key];
   }
 }
 
@@ -176,36 +153,24 @@ export function createMcpOwnership(
     servers = [],
   }: { managed: ReadonlySet<string>; persist: boolean; servers?: readonly McpServer[] },
 ): McpOwnership {
-  const ours = new Map(targets.map((target) => [target.name, provenNames(target, manifest)]));
-  // Later sweeps in this sync must not adopt a version the writer refused to delete.
+  // Only top-level entries have receipts. Keep project notices in their own scope.
+  const records = { ...manifest.mcpEntryOwners };
+  const current = { ...manifest, mcpEntryOwners: records };
   const refused = new Set<string>();
   const refuse = (target: string, name: string): void => {
     refused.add(`${target}/${name}`);
-    ours.get(target)?.delete(name);
   };
-  /** Server name to app to the entry agentbrew wanted there. */
   const kept = new Map<string, Map<string, Entry | undefined>>();
-  const claim = (target: string, name: string): void => {
-    if (refused.has(`${target}/${name}`)) return;
-    ours.set(target, (ours.get(target) ?? new Set()).add(name));
+  const claim = (target: string, name: string, entry: Entry): void => {
+    const key = `${target}/${name}`;
+    if (refused.has(key)) return;
+    records[key] = entryRecord(entry);
+    kept.get(name)?.delete(target);
   };
-  const keep = (target: string, name: string, wanted?: Entry): void => {
-    ours.get(target)?.delete(name);
+  const keep = (target: string, name: string, wanted?: Entry, project?: string): void => {
+    const place = project === undefined ? target : `${target} (project ${project})`;
     const apps = kept.get(name) ?? new Map<string, Entry | undefined>();
-    kept.set(name, apps.set(target, wanted ?? apps.get(target)));
-  };
-
-  /** A later sweep can bring a kept entry to what agentbrew wants. Then it is no clash. */
-  const settle = (target: Target): void => {
-    if (![...kept.values()].some((apps) => apps.has(target.name))) return;
-    const entries = readEntriesOf(target) ?? {};
-    for (const [name, apps] of kept) {
-      const wanted = apps.get(target.name);
-      if (refused.has(`${target.name}/${name}`)) continue;
-      if (!wanted || !entries[name] || !holdsOnly(entries[name], wanted)) continue;
-      claim(target.name, name);
-      apps.delete(target.name);
-    }
+    kept.set(name, apps.set(place, wanted ?? apps.get(place)));
   };
 
   const mayRemove = (target: string, name: string, entry: unknown, expected?: Entry): boolean => {
@@ -215,7 +180,7 @@ export function createMcpOwnership(
       (wrapped
         ? () => wrapperEntry(target, wrapped, servers.find((server) => server.name === wrapped)?.env)
         : undefined);
-    const allowed = mayRemoveMcpEntry(manifest, target, name, entry, wanted);
+    const allowed = mayRemoveMcpEntry(current, target, name, entry, wanted);
     if (!allowed) {
       refuse(target, name);
       if (managed.has(wrapped ?? name)) keep(target, name);
@@ -224,8 +189,8 @@ export function createMcpOwnership(
   };
 
   return {
-    mayUpdate: (target, name, entry, desired) => mayUpdateMcpEntry(manifest, `${target}/${name}`, entry, desired),
-    recorded: (target, name) => manifest.mcpEntryOwners?.[`${target}/${name}`] !== undefined,
+    mayUpdate: (target, name, entry, desired) => mayUpdateMcpEntry(current, `${target}/${name}`, entry, desired),
+    recorded: (target, name) => records[`${target}/${name}`] !== undefined,
     claim,
     refuse,
     keep,
@@ -254,13 +219,10 @@ export function createMcpOwnership(
       return targets.map(prune).some(Boolean);
     },
     commit() {
-      const records = { ...manifest.mcpEntryOwners };
-      for (const target of targets) {
-        settle(target);
-        saveApp(records, target, ours.get(target.name) ?? new Set(), refused);
-      }
+      if (!persist) return;
+      for (const target of targets) retireMissing(records, target, refused);
       // No empty map in a manifest that had none: that alone would cause a save.
-      if (persist && (manifest.mcpEntryOwners || Object.keys(records).length > 0)) manifest.mcpEntryOwners = records;
+      if (manifest.mcpEntryOwners || Object.keys(records).length > 0) manifest.mcpEntryOwners = records;
     },
     keptLines: () =>
       [...kept]
@@ -281,13 +243,23 @@ export function createMcpOwnership(
  */
 export function sweepGate(ownership: McpOwnership, managed: ReadonlySet<string>, state: AgentBrewState): SweepGate {
   const servers = Array.isArray(state.mcpServers) ? state.mcpServers : [];
-  return (agent, name, entry, nested) => {
-    const server = servers.find((candidate) => candidate?.name === name);
-    const wanted = server && { command: server.command, args: server.args, url: server.url || undefined };
-    if (wanted && launchOf(entry as Record<string, unknown>) === launchOf(wanted)) return true;
-    if (!nested) return ownership.mayRemove(agent, name, entry);
-    if (managed.has(name)) ownership.keep(agent, name);
-    return false;
+  const launches = new Map(
+    servers
+      .filter(Boolean)
+      .map(({ name, command, args, url }) => [name, launchOf({ command, args, url: url || undefined })]),
+  );
+  return (agent, name, entry, project) => {
+    if (project !== undefined) {
+      if (managed.has(name)) ownership.keep(agent, name, undefined, project);
+      return false;
+    }
+    if (!isRecord(entry)) return false;
+    if (ownership.recorded(agent, name)) {
+      if (!ownership.mayRemove(agent, name, entry)) return false;
+      return () => ownership.claim(agent, name, entry);
+    }
+    if (launches.get(name) === launchOf(entry)) return true;
+    return ownership.mayRemove(agent, name, entry);
   };
 }
 

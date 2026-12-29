@@ -108,6 +108,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       for Claude Code. Pruning uses managedMcpServers
                                                                       from the manifest to preserve untracked grants.
                                                                       Removal checks the server and wrapper grants separately.
+                                                                      Sync checks permissions after wrapper cleanup. It treats
+                                                                      the wrapper grant as managed with its bare server name.
                                                                       Sync and removal lock the permissions file before reading
                                                                       the allow list and hold the lock through the write.
                                                                       Remove, sync prune and handover use mayRemoveMcpEntry
@@ -117,7 +119,11 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       Removal uses lazyCatalogLaunches just like sync.
                                                                       Old launch receipts can authorize updates only.
                                                                       JSON writes merge changed entries under the lock.
-                                                                      A refused write retains the previous ownership hash.
+                                                                      Each app records the hash of the entry it wrote.
+                                                                      Project paths have separate scopes. A project warning
+                                                                      leaves a top-level record alone. A refused write keeps
+                                                                      the previous hash. Wrapper checks include the settings
+                                                                      of blocked and quarantined servers.
                                                                       Sync, removal and handover leave other clients alone.
                                                                       The definition stays in mcpm. Run `mcpm uninstall <name>` when no app uses it.
                                                                       Post-sync endpoint and mcpm cleanup also use

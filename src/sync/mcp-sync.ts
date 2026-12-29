@@ -499,7 +499,7 @@ function prepareCodexHeaderPlan(
   };
   return {
     plan,
-    /** A header receipt proves that agentbrew wrote this entry. */
+    /** A header receipt proves ownership of the headers only. */
     wrote: (name: string) => previousHeaders?.[name] !== undefined,
     receipts(actions: readonly McpDiffAction[], kept: ReadonlySet<string> = new Set()) {
       for (const name of kept) nextHeaders.delete(name);
@@ -550,10 +550,12 @@ function keepPersonalEntries(
     const server = servers.find((candidate) => candidate.name === name);
     if (action.type !== "update" || !existing || !server) return true;
     const wanted = freshEntry(server, agentName, adapter);
-    if (ownership.mayUpdate(target, name, existing, wanted)) return true;
+    if (ownership.mayUpdate(target, name, existing, wanted) || holdsOnly(existing, wanted)) return true;
     // A header receipt covers headers. With a saved hash that differs, it covers no URL change.
-    if (wroteHeaders?.(name) && (!ownership.recorded(target, name) || existing.url === wanted.url)) return true;
-    if (holdsOnly(existing, wanted)) return true;
+    if (wroteHeaders?.(name) && (!ownership.recorded(target, name) || existing.url === wanted.url)) {
+      ownership.refuse(target, name);
+      return true;
+    }
     kept.add(name);
     ownership.keep(target, name, wanted);
     return false;
@@ -569,17 +571,21 @@ function recordOwned(
     target: string;
     servers: readonly McpServer[];
     actions: readonly McpDiffAction[];
-    entries: Record<string, unknown>;
+    entries: Record<string, Record<string, unknown>>;
     adapter: Pick<McpFormatAdapter, "toEntry" | "applyUpdate">;
   },
 ): void {
   if (!ownership) return;
-  const added = new Set(write.actions.filter((action) => action.type === "add").map((action) => action.serverName));
+  const written = new Set(write.actions.filter((action) => action.type !== "prune").map((action) => action.serverName));
   for (const server of write.servers) {
     const entry = write.entries[server.name];
     if (!entry) continue;
-    if (added.has(server.name) || holdsOnly(entry, freshEntry(server, write.agentName, write.adapter))) {
-      ownership.claim(write.target, server.name);
+    if (
+      written.has(server.name) ||
+      (!ownership.recorded(write.target, server.name) &&
+        holdsOnly(entry, freshEntry(server, write.agentName, write.adapter)))
+    ) {
+      ownership.claim(write.target, server.name, entry);
     }
   }
 }
@@ -788,7 +794,9 @@ function updateMcpPermissions(expanded: string, servers: McpServer[], options: S
   const toAdd = [...desiredPermissions].filter((permission) => !existingPermissions.has(permission));
   const pruned = existing.filter((entry) => {
     const match = MCP_PERMISSION_PATTERN.exec(entry);
-    return !match || !options.managedNames?.has(match[1]) || desiredNames.has(match[1]);
+    if (!match || desiredNames.has(match[1])) return true;
+    const name = match[1];
+    return !options.managedNames?.has(name) && !options.managedNames?.has(mcpmBareName(name) ?? name);
   });
   const updated = [...pruned, ...toAdd];
 
@@ -1491,7 +1499,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // Load manifest before the bridge so the attempted-missing cache filter applies
   // on the first call. The bridge runs before the carve-out native sync below;
   // the two paths are independent.
-  const { manifest, managedNames, before } = loadMcpManifest(servers, ctx);
+  const { manifest, managedNames, before } = loadMcpManifest(allServers, ctx);
   const orca = planOrcaMcpSync(state.agents, servers, managedNames, new Set(manifest.managedMcpServers), {
     log,
     quiet,
@@ -1503,7 +1511,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "mcpm");
   const ownership = createMcpOwnership(manifest, [...appsAsWritten(state.agents), ...orcaTargetAgents(orca.targets)], {
     managed: managedNames,
-    servers,
+    servers: allServers,
     persist: !dryRun,
   });
   if (mcpmAvailable) {
@@ -1524,13 +1532,6 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   warnUnconfiguredAgents(state.agents, log, { quiet, dryRun });
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
   runStdioOnlyRemotePrune(state.agents, ownership, managedNames, log, { dryRun, quiet, prune });
-  const unparsable = syncDetectedMcpPermissions(
-    state.agents,
-    servers,
-    dryRun,
-    keepsClaudePermissions(state),
-    managedNames,
-  );
   const totals = aggregateAndLogResults(agentResults, log, { quiet, verbose, dryRun });
 
   // Post-sync sweep: rewrite bare `${VAR}` → `${VAR:-}` in every detected agent's MCP
@@ -1558,8 +1559,15 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
-    releaseNamesAfterFanOut(managedNames, state, orca.targets, agentResults, unparsable);
   }
+  const unparsable = syncDetectedMcpPermissions(
+    state.agents,
+    servers,
+    dryRun,
+    keepsClaudePermissions(state),
+    managedNames,
+  );
+  if (!dryRun) releaseNamesAfterFanOut(managedNames, state, orca.targets, agentResults, unparsable);
   saveRunRecords(ownership, { manifest, managedNames, before }, dryRun);
   for (const line of ownership.keptLines()) log.warn(line);
 

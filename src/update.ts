@@ -213,7 +213,9 @@ function isCliNotInstalled(error: unknown): boolean {
   return error.message.includes("not found") || error.message.includes("cannot find");
 }
 
-function updateBuiltinSkills(): void {
+type ExternalSkills = "withheld" | "check timed out" | "check failed" | "update failed" | undefined;
+
+function updateBuiltinSkills(): ExternalSkills {
   let updating = false;
   try {
     const output = execFileSync("npx", ["skills", "check"], {
@@ -236,17 +238,25 @@ function updateBuiltinSkills(): void {
       console.log(chalk.dim(trimmed));
     }
   } catch (error) {
-    if (!updating && isCliNotInstalled(error)) {
+    if (updating) {
+      console.error(chalk.yellow("  External skill update failed. Run npx skills update to inspect the error."));
+      return "update failed";
+    }
+    if (isCliNotInstalled(error)) {
       console.log(chalk.dim("  skills CLI not found — skipping skill updates"));
       console.log(chalk.dim("  Install: npm i -g skills"));
       return;
     }
-    process.exitCode = 1;
-    const message = updating
-      ? "External skill update failed. Run npx skills update to inspect the error."
-      : `skills check failed: ${errorMessage(error)}. Run npx skills check to inspect the error.`;
-    console.error(chalk.yellow(`  ${message}`));
+    if ((error as NodeJS.ErrnoException)?.code === "ETIMEDOUT") {
+      console.error(chalk.yellow("  External skill check timed out. Retry with npx skills check."));
+      return "check timed out";
+    }
+    console.error(
+      chalk.yellow(`  skills check failed: ${errorMessage(error)}. Run npx skills check to inspect the error.`),
+    );
+    return "check failed";
   }
+  return undefined;
 }
 
 interface PullResult {
@@ -402,7 +412,7 @@ function updateBuiltinSkillsIfNeeded(
   state: AgentBrewState,
   options: UpdateOptions | undefined,
   isDryRun: boolean,
-): boolean {
+): ExternalSkills {
   if (!isDryRun && !options?.skillName) {
     let protectedOwner = true;
     try {
@@ -414,12 +424,12 @@ function updateBuiltinSkillsIfNeeded(
       console.log(
         chalk.yellow("  External skills updater withheld to preserve owner skill paths; managed sources continue."),
       );
-      return true;
+      return "withheld";
     }
     console.log(chalk.bold("Skills"));
-    updateBuiltinSkills();
+    return updateBuiltinSkills();
   }
-  return false;
+  return undefined;
 }
 
 async function reindexSourcesIfNeeded(
@@ -496,9 +506,9 @@ export async function update(options?: UpdateOptions): Promise<void> {
   console.log(chalk.bold(`\n${prefix}Checking for updates...\n`));
 
   // 1. Update skills via npx skills update (skip in dry-run and single-skill modes)
-  const externalUpdaterWithheld = selectedModules.has("skills")
+  const external = selectedModules.has("skills")
     ? updateBuiltinSkillsIfNeeded(state, { ...options, requestedSkills }, isDryRun)
-    : false;
+    : undefined;
 
   // Clear the mcpm-bridge attempted-missing cache so the next sync
   // retries every state server. mcpm's registry may have grown since
@@ -530,7 +540,7 @@ export async function update(options?: UpdateOptions): Promise<void> {
   // 7. Re-sync all engines to all agents (skip in dry-run)
   const synced = isDryRun || (await syncAllEngines(requestedSkills, engines));
 
-  printUpdateCompletion(prefix, externalUpdaterWithheld, synced, refreshResult);
+  printUpdateCompletion(prefix, external, synced, refreshResult);
 }
 
 async function refreshSourceBytesAndReceipts(
@@ -569,26 +579,29 @@ async function refreshSourceBytesAndReceipts(
 
 function printUpdateCompletion(
   prefix: string,
-  externalUpdaterWithheld: boolean,
+  external: ExternalSkills,
   synced: boolean,
   { skipped, checkoutIds }: { skipped: number; checkoutIds: string[] },
 ): void {
   if (!synced) {
     console.log(chalk.bold.yellow("\n⚠ Update finished with sync errors — run `agentbrew status` for details.\n"));
-  } else {
-    console.log(
-      chalk.bold(
-        process.exitCode
-          ? "\nUpdate finished with refresh errors; review source outcomes above.\n"
-          : skipped
-            ? "\nUpdate finished with skipped sources or runtimes; review the reasons above.\n"
-            : `\n${prefix}✓ ${externalUpdaterWithheld ? "Managed updates complete; external skills updater withheld" : "Update complete"}.\n`,
-      ),
-    );
+  } else if (process.exitCode) {
+    console.log(chalk.bold("\nUpdate finished with refresh errors; review source outcomes above.\n"));
+  } else if (skipped) {
+    console.log(chalk.bold("\nUpdate finished with skipped sources or runtimes; review the reasons above.\n"));
+  } else if (!external || external === "withheld") {
+    const message = external ? "Managed updates complete; external skills updater withheld" : "Update complete";
+    console.log(chalk.bold(`\n${prefix}✓ ${message}.\n`));
   }
   if (checkoutIds.length) {
     console.log(
       `Skipped source checkout IDs: ${checkoutIds.join(", ")}. For agentbrew catalog release-stale recovery steps, see ${SOURCE_LEASE_RECOVERY_URL}`,
     );
+  }
+  if (external && external !== "withheld") {
+    const managed = synced && !process.exitCode && !skipped ? "Managed updates complete. The" : "The";
+    console.log(chalk.bold.yellow(`${managed} external skill ${external}.\n`));
+    // MCP publication checks the process exit code while deploying each runtime.
+    if (external !== "check timed out") process.exitCode ||= 1;
   }
 }

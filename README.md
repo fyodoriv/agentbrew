@@ -545,9 +545,11 @@ the plugin and links to the upstream setup. Existing copies stay in place.
 For example, Trail of Bits moved `insecure-defaults` to its plugin marketplace.
 Agentbrew withholds the external skills updater when it finds an existing
 copy of a skill with a known conversion. Managed source refreshes still run.
-If an external skill check or update fails, `sync --pull` continues the
-managed updates and exits 1. Run the command named in the error to inspect
-the failed step.
+`sync --pull` finishes managed work before reporting external skill errors.
+If the optional `npx skills check` times out, the final line says so.
+Exit 0 means the managed steps succeeded, so `dotfiles update` can continue.
+Retry the check separately. Other check failures and failed updates,
+including an update timeout, exit 1. Run the command named in the error.
 
 - **MCP servers** → JSON (Claude, Kiro), TOML (Codex), YAML (Goose); exact definitions are reconciled into mcpm so backend changes cannot leave stale same-name servers In a JSON config, sync edits only what changed, so your comments stay. A comment inside a removed server cannot stay: sync then saves the old file as `<config>.before-sync` and names it.
 - **MCP permissions** → `permissions.allow` entries for agents that declare `mcpPermissionsConfig`, including Claude Code. Sync removes a wildcard grant only when the manifest lists the server and it is absent from state and the deployed configuration. Sync preserves untracked connector, plugin, and project grants. On installations without ownership records, status lists unknown grants for review.

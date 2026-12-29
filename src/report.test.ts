@@ -120,6 +120,23 @@ describe("scrubReport", () => {
 });
 
 describe("agentbrew report", () => {
+  it("gives the login step when signed out and the duplicate search fails", () => {
+    const { home, body } = scratch();
+    const { run, calls } = fakeGh({ login: "", timeout: true });
+    const result = report({
+      home,
+      run,
+      log: vi.fn(),
+      title: "Broken sync",
+      bodyFile: body,
+      repo: "example/tool",
+      yes: true,
+    });
+    expect(result.error).toMatch(/not be signed in.*gh auth login/);
+    expect(result.mode).toBe("draft");
+    expect(calls.some((call) => call.startsWith("gh issue create"))).toBe(false);
+  });
+
   it("keeps the draft without posting when duplicate search times out even with --yes", () => {
     const { home, body } = scratch();
     const { run, calls } = fakeGh({ timeout: true });

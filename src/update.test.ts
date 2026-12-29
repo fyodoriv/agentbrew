@@ -16,6 +16,13 @@ vi.mock("./sync/mcp-sync.js", () => ({
   syncMcpServers: vi.fn(),
 }));
 
+const publishRuntime = vi.hoisted(() => vi.fn());
+vi.mock("./mcp/mcp-git.js", () => ({ GIT_CACHE_DIR: "/fixture", updateMcpFromGit: publishRuntime }));
+vi.mock("./mcp/git-candidate.js", () => ({
+  registeredRuntime: () => "/fixture/server",
+  inspectRuntime: () => ({ branch: "main" }),
+}));
+
 vi.mock("./sync/rules-sync.js", () => ({
   syncRules: vi.fn(),
 }));
@@ -345,6 +352,40 @@ describe("update", () => {
     expect(console.log).toHaveBeenCalled();
   });
 
+  it.each([
+    ["ETIMEDOUT", 0, "timed out"],
+    ["EACCES", 1, "failed"],
+  ] as const)("keeps MCP publication independent of a skills check error (%s)", async (code, exit, reason) => {
+    mockLoadState.mockReturnValue({
+      ...makeState(),
+      mcpServers: [
+        {
+          name: "server",
+          command: "node",
+          args: [],
+          env: {},
+          source: "user",
+          gitUrl: "https://example.com/server.git",
+        },
+      ],
+    });
+    mockExecFileSync.mockImplementationOnce(() => {
+      throw Object.assign(new Error("check stopped"), { code });
+    });
+    publishRuntime.mockImplementationOnce(async () => (process.exitCode ? "partial-or-unknown" : "verified"));
+    const previousExitCode = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      await update();
+      expect(publishRuntime).toHaveBeenCalledWith("server");
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining("verified candidate update"));
+      expect(console.log).toHaveBeenLastCalledWith(expect.stringContaining(`external skill check ${reason}`));
+      expect(process.exitCode ?? 0).toBe(exit);
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
   it("handles genuine skills check failure (non-ENOENT error)", async () => {
     mockLoadState.mockReturnValue(makeState());
     mockExecFileSync.mockImplementation(() => {
@@ -381,6 +422,7 @@ describe("update", () => {
       await update({ only: "skills" });
       expect(mockSyncSkills).toHaveBeenCalledOnce();
       expect(process.exitCode).toBe(1);
+      expect(console.log).toHaveBeenLastCalledWith(expect.stringContaining("external skill update failed"));
       expect(console.error).toHaveBeenCalledWith(
         expect.stringMatching(/external skill update failed.*npx skills update/i),
       );

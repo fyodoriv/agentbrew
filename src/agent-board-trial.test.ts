@@ -128,6 +128,19 @@ describe("agent board trial", () => {
     expect(readFileSync(state, "utf-8")).toBe(damaged);
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/trial record.*restore.*backup/i);
+    expect(result.stderr).toMatch(/no backup.*move.*state.json/i);
+  });
+
+  it("removes board hooks even when the trial record is damaged", () => {
+    const before = settings();
+    expect(on().status).toBe(0);
+    const path = join(home, ".config/agentbrew/agent-board/state.json");
+    writeFileSync(path, "{");
+    const result = trial("off", "--no-sync");
+    expect(settings()).toEqual(before);
+    expect(readFileSync(path, "utf-8")).toBe("{");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toMatch(/Warning: .*trial record.*restore/i);
   });
 
   it("refuses a file that does not match the pinned hash and changes nothing", () => {
@@ -160,9 +173,19 @@ describe("agent board trial", () => {
       expect(result.status).toBe(0);
       // `agentbrew sync` shows stdout of a successful run, and drops its stderr.
       expect(result.stdout).toContain("app.js does not match its pinned hash");
+      expect(result.stdout).not.toContain("connectivity");
+      expect(result.stdout).toContain("Verify the viewer source");
       expect(existsSync(join(home, ".config/agentbrew/agent-board/web/index.html"))).toBe(true);
       expect(existsSync(join(home, ".config/agentbrew/agent-board/web/app.js"))).toBe(false);
       expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
+
+      const viewer = join(home, ".config/agentbrew/agent-board/web");
+      renameSync(viewer, `${viewer}.saved`);
+      writeFileSync(viewer, "occupied");
+      const blocked = trial("on", "--no-sync", "--source", join(source, "agent-board"));
+      expect(blocked.status).toBe(0);
+      expect(blocked.stdout).toContain("Check local file permissions");
+      expect(blocked.stdout).not.toContain("connectivity");
     },
     DOWNLOAD_AND_INSTALL_LIMIT_MS,
   );

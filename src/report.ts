@@ -376,8 +376,10 @@ function corporateRole(run: Runner, cwd: string): boolean | undefined {
   return status === 1 ? false : undefined;
 }
 
-function draftError(scrub: ScrubResult, duplicates: string[] | undefined): string | undefined {
-  if (scrub.remaining > 0) return "Private details are still in the draft. Edit it, then run again.";
+function draftError(draft: Draft, duplicates: string[] | undefined): string | undefined {
+  if (draft.scrub.remaining > 0) return "Private details are still in the draft. Edit it, then run again.";
+  if (!duplicates && !draft.me)
+    return "Could not check for duplicates. Draft saved. GitHub CLI may not be signed in. Run: gh auth login";
   if (!duplicates) return "Could not check for duplicates. Draft saved. Retry before posting.";
   return undefined;
 }
@@ -464,7 +466,7 @@ export function report(options: ReportOptions = {}): ReportResult {
   log(`Draft saved: ${draftPath}`);
   const base = { repo, draftPath, duplicates, scrub };
 
-  const error = draftError(scrub, duplicates);
+  const error = draftError(draft, duplicates);
   if (error) return { ...base, ok: false, mode: "draft", error };
   if (!options.yes || options.dryRun) {
     log("Not posted. Show this text to the person; post only after they say yes: add --yes.");

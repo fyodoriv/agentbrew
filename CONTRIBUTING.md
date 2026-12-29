@@ -51,7 +51,8 @@ The agent never posts anything on its own. It works in these steps:
    A refused or failed re-scan (`✗`) is never posted. If current fix or duplicate
    status is unverified, it keeps the scrubbed draft pending instead of posting.
    If the duplicate search fails, even with `--yes`, the command saves the
-   draft and exits 1. Retry the search before posting.
+   draft and exits 1. If signed out, run `gh auth login`. Retry the search
+   before posting.
 5. If the fix looks small, it asks a second question: "Want me to make a PR
    that fixes it?" Only after that second yes does it make the change, run
    the repo gate (`npm run verify`), and open the PR with `agentbrew contribute`

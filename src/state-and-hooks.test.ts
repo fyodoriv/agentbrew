@@ -8,6 +8,7 @@ import { registerCoreCommands } from "./commands/cli-core.js";
 import { buildTestProgram } from "./commands/test-program.js";
 import { INIT_REQUIRED } from "./core/cli-error.js";
 import { createStateManager, replaceStateManager } from "./core/state-manager.js";
+import { enableMemoryInState } from "./memory/enable.js";
 import { defaultState, getStatePath, stateModuleDiskIO } from "./state.js";
 import { autoSync } from "./sync-runner.js";
 import type { Source } from "./types.js";
@@ -210,6 +211,23 @@ it("skips a linked worktree even when the main checkout declares only MCP server
       { command: "stable", declaredBy: [join(realpathSync(project), "Agentfile.yaml")] },
     ]);
     expect(applyMcp(project)?.serversRemoved).toEqual(["example"]);
+  });
+});
+
+it("preserves discovered servers, managed memory and saved settings for an unknown catalog name", () => {
+  withMcpState((project, machine) => {
+    const state = defaultState();
+    const discovered = { name: "example", source: "discovered", command: "local", args: [], env: {} };
+    const unknown = { ...discovered, name: "missing-catalog-entry", source: "agentfile" };
+    state.mcpServers = [discovered, unknown];
+    const memory = enableMemoryInState(state);
+    stateModuleDiskIO.write(state);
+    writeFileSync(join(machine, "Agentfile.yaml"), "mcp: [missing-catalog-entry]\n");
+    expect(applyAgentfile(machine, { quiet: true, authoritative: true })?.serversRemoved).toEqual([]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([discovered, unknown, memory]);
+    applyMcp(project, "local");
+    expect(applyMcp(project)?.serversRemoved).toEqual(["example"]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([unknown, memory]);
   });
 });
 

@@ -71,6 +71,19 @@ T2="$TMP/t2.jsonl"
 OUT="$(run_hook "$T2" s2)"
 check "Test 2 asked with AskUserQuestion → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
 
+bold="$TMP/bold.jsonl"
+{
+  user "Prepare a review"
+  call p1 Bash "$CREATE"
+  result p1 "https://github.com/example/demo/pull/42"
+  call r1 Bash '{"command":"gh api repos/example/demo/pulls/42/reviews -X POST"}'
+  result r1 '{\"state\":\"PENDING\",\"id\":7}'
+  call q1 AskUserQuestion '{"questions":[{"question":"Should I submit the review on PR **#42**?"}]}'
+  result q1 "no"
+} >"$bold"
+OUT="$(run_hook "$bold" bold)"
+check "Declined review with a bold PR number → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
 # 3. A question about another PR does not count (#38 is not #381, #3810 is not #381).
 T3="$TMP/t3.jsonl"
 { cat "$T1"; call q2 AskUserQuestion '{"questions":[{"question":"Approve #38 or #3810?"}]}'; } >"$T3"

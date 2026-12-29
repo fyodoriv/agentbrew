@@ -1938,6 +1938,8 @@ by tool ID. A `PENDING` result with a review ID or the MCP text
 `pending pull request created` opens a reminder. Submitting or deleting the
 review clears it when the transcript records the action. A completed
 `AskUserQuestion` that names the PR after creation also clears it.
+An answer of “no” counts, including when the question uses Markdown
+emphasis such as `PR **#42**`. An answer about `#420` leaves PR 42 pending.
 The Bash reader checks each simple command in order. It skips comments
 and heredoc bodies. An incomplete quote or heredoc leaves the call out.
 A submit or delete clears the reminder when the call succeeds and only

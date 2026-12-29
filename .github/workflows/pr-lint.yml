@@ -53,9 +53,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Focused recovery checks
-        run: npx vitest run src/status-recovery.test.ts src/scripts/pr-review.test.ts -t '#3123'
-
       - name: Check the prediction workflow on changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

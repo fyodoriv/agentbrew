@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 
+import { collectAgentBloatFindings, README_MAX_BYTES } from "../agent-bloat-lint.js";
+
 // Pins the safety contract of the hosted workflows (docs/ci.md): a public
 // repo runs code from strangers' pull requests, so each rule here closes one
 // way a workflow could leak a token or run with more rights than it needs.
@@ -26,6 +28,29 @@ function codeLines(text: string): string[] {
 }
 
 describe("hosted workflows", () => {
+  it("runs text guards on drafts and reports a README one byte over budget", () => {
+    const root = mkdtempSync(join(tmpdir(), "draft-lint-"));
+    try {
+      writeFileSync(join(root, "README.md"), "x".repeat(README_MAX_BYTES + 1));
+      const findings = collectAgentBloatFindings({ repoRoot: root, commandsDir: join(root, "commands") });
+      expect(findings).toContainEqual(
+        expect.objectContaining({
+          path: "README.md",
+          severity: "error",
+          measured: README_MAX_BYTES + 1,
+          threshold: README_MAX_BYTES,
+        }),
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    const text = readFileSync(join(workflowsDir, "pr-lint.yml"), "utf8");
+    type Step = { if?: string; run?: string };
+    const { jobs } = load(text) as { jobs: { lint: { steps: Step[] } } };
+    const commands = jobs.lint.steps.filter((step) => !step.if).map((step) => step.run);
+    expect(commands).toContain("npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts");
+  });
+
   it("finds the workflows", () => {
     expect(workflows.map((w) => w.name)).toContain("ci.yml");
   });

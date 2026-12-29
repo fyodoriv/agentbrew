@@ -120,6 +120,22 @@ describe("scrubReport", () => {
 });
 
 describe("agentbrew report", () => {
+  it("explains how to install a missing gh and keeps the draft", () => {
+    const { home, body } = scratch();
+    const run: Runner = () => ({ status: 1, stdout: "", stderr: "spawnSync gh ENOENT" });
+    const result = report({
+      home,
+      run,
+      log: vi.fn(),
+      title: "Broken sync",
+      bodyFile: body,
+      repo: "example/tool",
+      yes: true,
+    });
+    expect(result.mode).toBe("draft");
+    expect(result.error).toMatch(/gh.*missing.*install.*cli.github.com.*gh auth login/i);
+  });
+
   it("gives the login step when signed out and the duplicate search fails", () => {
     const { home, body } = scratch();
     const { run, calls } = fakeGh({ login: "", timeout: true });

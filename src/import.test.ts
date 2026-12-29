@@ -61,6 +61,8 @@ describe("importFromAgent", () => {
     mockLoadState.mockReturnValue(makeState());
     await importFromAgent("augment");
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("no MCP config"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Nothing imported or synced."));
+    expect(process.exitCode).toBe(1);
   });
 
   it("warns when config file does not exist", async () => {
@@ -68,6 +70,8 @@ describe("importFromAgent", () => {
     mockExistsSync.mockReturnValue(false);
     await importFromAgent("kiro");
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("not found"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Nothing imported or synced."));
+    expect(process.exitCode).toBe(1);
   });
 
   it("imports new servers from agent config", async () => {

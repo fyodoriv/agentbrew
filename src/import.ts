@@ -49,6 +49,12 @@ function printImportResults(agentName: string, imported: McpServer[], skipped: s
   }
 }
 
+/** Exit 1, so the caller does not sync changes that are still pending. */
+function refuseImport(): void {
+  console.log(chalk.yellow("  Nothing imported or synced."));
+  process.exitCode = 1;
+}
+
 function requireImportState(): AgentBrewState | undefined {
   const state = requireState({ quiet: true });
   if (!state) cliError(INIT_REQUIRED);
@@ -70,6 +76,7 @@ export async function importFromAgent(agentName: string): Promise<void> {
   if (!agentDef.mcpConfig) {
     console.error(chalk.yellow(`${agentName} has no MCP config path defined.`));
     console.log(chalk.dim("  This agent doesn't support MCP server configuration. Try a different agent."));
+    refuseImport();
     return;
   }
 
@@ -81,6 +88,7 @@ export async function importFromAgent(agentName: string): Promise<void> {
         `  The agent may not be installed, or hasn't been configured yet.\n  Run the agent once to create its config file, then retry.`,
       ),
     );
+    refuseImport();
     return;
   }
 

@@ -34,6 +34,13 @@ Say it plainly, with a recommendation, when:
 - The goal cannot be checked ("make it better"). Propose a concrete end state.
 - It conflicts with an existing rule, plan, or open question.
 
+A new public name is the user's choice. When the goal asks for a name (an app, a repo, a package),
+use the one question round for it: offer three or four names, each with its meaning, whether a
+stranger can guess what the thing does, and a quick check of domains, registries and existing
+products. Ask before the first commit. Unattended: pick one, record it under **Assumptions**, and
+ask again before anything becomes public. A name you picked alone cost one goal a full rename of
+the repo, folder, command, settings folder and key item.
+
 ## 3. Chunk the work
 
 - Each chunk fits in one sitting (about 15 to 60 minutes) and has one check.

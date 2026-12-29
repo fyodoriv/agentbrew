@@ -122,6 +122,21 @@ describe("remove <source>", () => {
 });
 
 describe("remove -P <skill>", () => {
+  it.each(["skills", "skills/src"])("keeps project code when %s points into the project", async (link) => {
+    const code = write(join(project, "src/main.ts"), "export {}\n");
+    const file = write(join(project, "Agentfile.yaml"), "skills: [src, other]\n");
+    const path = join(project, ".agentbrew", link);
+    mkdirSync(join(path, ".."), { recursive: true });
+    symlinkSync(link === "skills" ? ".." : "../../src", path);
+
+    await run("src", "--project", "--yes");
+
+    expect(existsSync(code)).toBe(true);
+    expect(existsSync(path)).toBe(true);
+    expect(output.join("\n")).toContain("Kept .agentbrew/skills/src");
+    expect(readFileSync(file, "utf8")).not.toContain("src");
+  });
+
   function projectSkill(): { file: string; folder: string } {
     write(join(project, ".agentbrew/skills/demo/SKILL.md"), "demo\n");
     return {

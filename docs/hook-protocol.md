@@ -165,10 +165,21 @@ Optional fields:
   reads `$0`, starts itself again, or must not share a process with other
   checks. `memory-sync-projects-session-end` does this. The ID `dispatch` is
   reserved for the dispatcher's own script.
-  Its lock folder holds one marker for each run. After 900 seconds the next
-  session end reclaims the folder only when no live sync owns a marker. A
-  second guard folder lets one hook at a time take the lock; a guard left by a
-  crash expires after 60 seconds.
+  The memory sync hook creates a marker for each run. After 900 seconds,
+  the next session end can reclaim the lock if it finds no live sync.
+  If the process exists but `ps` cannot read its command, the hook keeps
+  the lock. A separate guard folder serializes lock acquisition. The hook
+  can remove a guard after 60 seconds to recover from a crash.
+
+  **Limit for suspended processes.** The guard covers acquisition only.
+  Two syncs can overlap in either of these cases.
+
+  - A background worker pauses after checking its marker but before writing
+    its process ID. If another hook reclaims the lock while the marker is
+    empty, the worker can resume and recreate its marker in the new lock.
+  - Two hooks see the same expired guard. One removes it and a new hook
+    takes the guard. The other cleanup can then remove the new guard
+    because it checks only the folder name at removal time.
 - `defaultEnabled`: set `false` to make the hook opt-in. Its script still
   deploys, but sync wires it into agent hooks files only on machines whose
   overlay lists the ID under `enabled:`. The PreToolUse:Bash hooks and

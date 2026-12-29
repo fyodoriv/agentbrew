@@ -271,11 +271,36 @@ it.each([true, false])("merges overlapping MCP claims at save time (existing ser
   });
 });
 
+it.each([true, false])("keeps a concurrent MCP claim when the old owner leaves (release last: %s)", (releaseLast) => {
+  withMcpState((project, other) => {
+    const first = join(realpathSync(project), "Agentfile.yaml");
+    const second = join(realpathSync(other), "Agentfile.yaml");
+    const server = { name: "example", source: "agentfile", command: "base", args: [], env: {}, declaredBy: [first] };
+    stateModuleDiskIO.write({ ...defaultState(), mcpServers: [server] });
+    const slow = createStateManager(stateModuleDiskIO);
+    const snapshot = slow.load()!;
+    const added = [{ ...server, command: "other", declaredBy: [first, second] }];
+    snapshot.mcpServers = releaseLast ? [] : added;
+    createStateManager(stateModuleDiskIO).update((state) => {
+      state.mcpServers = releaseLast ? added : [];
+    });
+    slow.save(snapshot);
+    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([{ ...server, command: "other", declaredBy: [second] }]);
+  });
+});
+
 it("skips a linked worktree even when the main checkout declares only MCP servers", () => {
   withMcpState((project, worktree) => {
     writeFileSync(join(worktree, ".git"), `gitdir: ${join(project, ".git", "worktrees", "feature")}\n`);
     applyMcp(project, "stable");
-    expect(applyMcp(worktree, "temporary")?.serversUpdated).toEqual([]);
+    applyMcp(worktree, "temporary");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(applyAgentfile(worktree)?.serversUpdated).toEqual([]);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("Skipped this worktree's Agentfile"));
+    } finally {
+      log.mockRestore();
+    }
     expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([
       { command: "stable", declaredBy: [join(realpathSync(project), "Agentfile.yaml")] },
     ]);

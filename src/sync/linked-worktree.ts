@@ -6,8 +6,8 @@
  */
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
-import { hookOwners } from "../agentfile-hooks.js";
+import { dirname, resolve } from "node:path";
+import { agentfileOwners } from "../agentfile-owners.js";
 import type { AgentBrewState } from "../types.js";
 import { expandHome } from "../utils.js";
 
@@ -48,12 +48,14 @@ export function linkedWorktreeToSkip(dir: string, getState: () => AgentBrewState
     return undefined;
   }
   if (!state) return undefined;
+  // A worktree can itself sit under the main folder. Match the checkout root.
+  if (state.mcpServers?.some((server) => agentfileOwners(server)?.some((file) => dirname(file) === main))) return main;
   const entries = [
     ...(state.skillSourceDirs ?? []),
     ...(state.commandSourceDirs ?? []),
     ...(state.agentSourceDirs ?? []),
   ];
-  const paths = [...entries.map((e) => e.path), ...(state.hooks ?? []).flatMap((hook) => hookOwners(hook) ?? [])];
+  const paths = [...entries.map((e) => e.path), ...(state.hooks ?? []).flatMap((hook) => agentfileOwners(hook) ?? [])];
   return paths.some((path) => isUnder(path, main)) ? main : undefined;
 }
 

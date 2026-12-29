@@ -15,12 +15,12 @@ import {
 } from "./agentfile.js";
 import { setExclusionOwners } from "./agentfile-exclusions.js";
 import { mergeDeclaredHooks, releaseDeletedAgentfiles } from "./agentfile-hooks.js";
+import { mcpDefinitions, serverSettings, withMcpDefinitions } from "./agentfile-mcp-owners.js";
 import {
   agentfileOwner,
   agentfileOwners,
   isDeletedAgentfile,
   isLiveOwner,
-  isWorktreeAgentfile,
   standardAgentfilePath,
 } from "./agentfile-owners.js";
 import { mergeStateSkillDirectories } from "./agentfile-skill-directories.js";
@@ -37,6 +37,7 @@ import {
   removeInstalledSkillStaging,
 } from "./source-skill-prune.js";
 import { loadState, saveState } from "./state.js";
+import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-worktree.js";
 import { indexOfMarkerAtLineStart } from "./sync/marker-utils.js";
 import {
   hashAgentfileRuleBody,
@@ -175,59 +176,40 @@ interface McpDeclaration {
   unknown: Set<string>;
 }
 
-function serverSettings({ command, args, env, url, headers }: McpServerSettings): McpServerSettings {
-  return { command, args, env, url, headers };
+/** A global declaration adopts discovered servers. A project borrows personal settings until release. */
+function claimMcpServer(saved: McpServer, authoritative: boolean): McpServer {
+  if (saved.source !== "discovered" && saved.source !== "user") return saved;
+  if (authoritative) return saved.source === "discovered" ? { ...saved, source: "agentfile" } : saved;
+  if (agentfileOwners(saved)) return saved;
+  return { ...saved, source: "agentfile", personalSettings: { ...serverSettings(saved), source: saved.source } };
+}
+
+function remainingMcpOwners(owners: Map<string, McpServerSettings>, folder: string, declaration?: McpDeclaration) {
+  const remaining = new Map(owners);
+  if (declaration?.release !== false) {
+    for (const owner of owners.keys()) {
+      if (owner === declaration?.file || !isLiveOwner(owner, folder)) remaining.delete(owner);
+    }
+  }
+  return remaining;
 }
 
 /** The last project wins. A global apply refreshes the fallback without overriding a project. */
 function nextServer(saved: McpServer, folder: string, declaration?: McpDeclaration): McpServer | undefined {
   const incoming = declaration?.servers.get(saved.name);
-  const owners = agentfileOwners(saved) ?? [];
-  const remaining = owners.filter((owner) => {
-    if (owner === declaration?.file) return !incoming && !declaration.release;
-    return declaration?.release === false || isLiveOwner(owner, folder);
-  });
+  const owners = mcpDefinitions(saved);
+  const remaining = remainingMcpOwners(owners, folder, declaration);
   if (incoming && declaration) {
-    if (declaration.authoritative) remaining.unshift(declaration.file);
-    else remaining.push(declaration.file);
-  } else {
-    if (saved.source === "discovered" || declaration?.unknown.has(saved.name)) return saved;
-    if (!owners.length) return declaration?.authoritative && declaration.release ? undefined : saved;
-    if (remaining.length === owners.length) return saved;
-    if (!remaining.length) return undefined;
+    remaining.delete(declaration.file);
+    const entry = [declaration.file, serverSettings(incoming)] as const;
+    const ordered = declaration.authoritative ? new Map([entry, ...remaining]) : remaining.set(...entry);
+    const claimed = claimMcpServer(saved, declaration.authoritative);
+    if (claimed === saved && JSON.stringify([...owners]) === JSON.stringify([...ordered])) return saved;
+    return withMcpDefinitions(claimed, ordered);
   }
-  return applyServerSettings(saved, owners, remaining, incoming, declaration?.file);
-}
-
-/** Keep only the inactive settings. Never read another project's file during a sync. */
-function applyServerSettings(
-  saved: McpServer,
-  owners: string[],
-  remaining: string[],
-  incoming?: McpServer,
-  file?: string,
-): McpServer {
-  const previous = owners.at(-1);
-  const settings = (owner: string) => {
-    if (owner === file && incoming) return serverSettings(incoming);
-    if (owner === previous) return serverSettings(saved);
-    return serverSettings(saved.fallbackSettings?.[owner] ?? saved);
-  };
-  const active = settings(remaining[remaining.length - 1]);
-  const fallback = remaining.slice(0, -1).map((owner) => [owner, settings(owner)] as const);
-  const fallbackSettings = fallback.length ? Object.fromEntries(fallback) : undefined;
-  const source = saved.source === "discovered" && incoming ? incoming.source : saved.source;
-  if (
-    source === saved.source &&
-    !serverConfigChanged(saved, active) &&
-    JSON.stringify(owners) === JSON.stringify(remaining) &&
-    JSON.stringify(saved.fallbackSettings) === JSON.stringify(fallbackSettings)
-  )
-    return saved;
-  const next = { ...saved, ...active, source, declaredBy: remaining };
-  if (fallbackSettings) next.fallbackSettings = fallbackSettings;
-  else delete next.fallbackSettings;
-  return next;
+  if (saved.source === "discovered" || declaration?.unknown.has(saved.name)) return saved;
+  if (!owners.size) return declaration?.authoritative && declaration.release ? undefined : saved;
+  return remaining.size === owners.size ? saved : withMcpDefinitions(saved, remaining);
 }
 
 function reconcileMcpServers(state: AgentBrewState, folder: string, declaration?: McpDeclaration) {
@@ -882,7 +864,9 @@ function prepareSelectedAgentfileState(
 ) {
   const quiet = options?.quiet ?? false;
   const release = options?.pruneOwnedDirs !== false;
-  const mcpSelected = preparesAgentfileContent(options, "mcp") && !isWorktreeAgentfile(ownerFile);
+  const main = options?.authoritative ? undefined : linkedWorktreeToSkip(dirname(ownerFile), () => state);
+  const mcpSelected = preparesAgentfileContent(options, "mcp") && !main;
+  if (main && !quiet) console.log(chalk.yellow(`  ${linkedWorktreeWarning(main)}`));
   if (mcpSelected && !quiet) {
     for (const warning of validateAgentfileMcp(agentfile)) {
       console.warn(chalk.yellow(`  ⚠ ${warning.message}`));

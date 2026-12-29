@@ -112,6 +112,8 @@ export interface McpServer extends McpServerSettings {
   declaredBy?: string[];
   /** Settings of inactive declarations, removed as their owners leave local state. */
   fallbackSettings?: Record<string, McpServerSettings>;
+  /** Original local definition while a project overrides a personal server. */
+  personalSettings?: McpServerSettings & { source: "discovered" | "user" };
   /** Git URL this server was installed from (for git-installed servers). */
   gitUrl?: string;
   /** Git ref (branch, tag, or commit) pinned at install time. */

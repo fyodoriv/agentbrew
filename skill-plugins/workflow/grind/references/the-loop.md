@@ -132,7 +132,8 @@ every open PR merged into main, local and remote fully in sync, zero dangling st
 First apply **Publish mode** and **Public writes** from
 [run-guards.md](run-guards.md). In review-only mode, or without approval to
 merge and push, merge and push nothing: do only Step 2, then list the local
-commits (`git log --oneline origin/main..HEAD`) and go to Phase 2.
+commits (`git log --oneline --source --branches --not --remotes`; those on a
+`wip/` branch are set aside, not for pushing) and go to Phase 2.
 
 #### Step 1: Merge every open PR
 

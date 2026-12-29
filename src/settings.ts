@@ -178,12 +178,19 @@ export function builtinCommandsOff(state: AgentBrewState | undefined = loadState
   return state?.builtinCommands === "off";
 }
 
-/**
- * True when the user said no to the background repair job: `autoRepair: off`
- * in state.yaml, or `AGENTBREW_NO_AUTO_SYNC=1` for this process.
- */
+/** The installer reads this same choice through config --json. Only absence uses the default. */
+function savedAutoRepair(value: unknown): "on" | "off" | undefined {
+  if (value === undefined) return undefined;
+  const answer = typeof value === "string" ? value.trim().toLowerCase() : value;
+  if (answer === "on") return "on";
+  if (answer === false || answer === "off" || answer === "false" || answer === "no") return "off";
+  const label = value !== null && typeof value === "object" ? "non-scalar value" : JSON.stringify(value);
+  console.error(`Unknown autoRepair value ${label}. Using off. To save it, run agentbrew config set autoRepair off.`);
+  return "off";
+}
+
 export function autoRepairOptedOut(state: AgentBrewState | undefined = loadState()): boolean {
-  return process.env.AGENTBREW_NO_AUTO_SYNC === "1" || state?.autoRepair === "off";
+  return process.env.AGENTBREW_NO_AUTO_SYNC === "1" || savedAutoRepair(state?.autoRepair) === "off";
 }
 
 /** One row of `agentbrew config`: the value in effect and where it came from. */
@@ -210,7 +217,7 @@ function watchValue(setting: Setting, value: unknown): string {
 }
 
 function rowFor(setting: Setting, state: AgentBrewState | undefined): SettingRow {
-  const stored = state?.[setting.key];
+  const stored = setting.key === "autoRepair" ? savedAutoRepair(state?.autoRepair) : state?.[setting.key];
   const value = isWatchLimit(setting.key) ? watchValue(setting, stored) : stored;
   const isSet = typeof value === "string" && value === String(stored);
   return {

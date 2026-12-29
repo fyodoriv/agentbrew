@@ -39,6 +39,14 @@ function writePrivateFolders(folders: string[]): void {
   writeFileAtomicSync(path, next, { mode: 0o600 });
 }
 
+function logBoardExclusions(state: AgentBrewState, log: (line: string) => void): void {
+  for (const agent of state.agents ?? []) {
+    if (agent.excludedByAgentfiles?.length && (agent.name === "codex" || agent.name === "claude-code")) {
+      log(`  Skipped ${agent.name} (excluded).`);
+    }
+  }
+}
+
 export function syncAgentBoard(options: {
   state: AgentBrewState;
   dryRun: boolean;
@@ -54,6 +62,7 @@ export function syncAgentBoard(options: {
     log.log(`  agent board would be ${action}`);
     return;
   }
+  logBoardExclusions(state, log.log);
   try {
     // `off` before the first install writes nothing.
     if (action === "on" || existsSync(expandHome("~/.config/agentbrew/agent-board"))) {
@@ -65,7 +74,7 @@ export function syncAgentBoard(options: {
       env: {
         ...process.env,
         PYTHONDONTWRITEBYTECODE: "1",
-        AGENTBREW_BOARD_EXCLUDED: [...undetectedAgentNames(state)].join(","),
+        AGENTBREW_BOARD_UNDETECTED: [...undetectedAgentNames(state)].join(","),
       },
     });
     for (const line of (run.stdout ?? "").split("\n").filter(Boolean)) log.log(`  ${line}`);

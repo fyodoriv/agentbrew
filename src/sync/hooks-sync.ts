@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
 import { liveStateHooks } from "../agentfile-hooks.js";
@@ -1050,7 +1050,8 @@ function availableHooks(
     const command = deployedScriptCommand(deployDir, id);
     if (!managed.some((hook) => hook.command === command)) continue;
     const path = join(deployDir, `${id}.sh`);
-    if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+    // The writer refuses links. The agent can still run the regular file a link points to.
+    if (statSync(path, { throwIfNoEntry: false })?.isFile()) {
       opts.log.warn(`Keeping the installed ${id}.sh. Fix the source and rerun agentbrew sync --only hooks.`);
       continue;
     }

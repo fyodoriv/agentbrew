@@ -172,6 +172,8 @@ const UNKNOWN_WINDOW_CHARACTERS = 8_000;
 
 function failedBudget(paths: string[], partial = false) {
   return {
+    partial: true,
+    unreadable: paths,
     error: `Cannot read ${paths.join(", ")}. Restore missing files or check read access, then run agentbrew status.`,
     pluginSkillsExcluded: partial,
   };
@@ -187,10 +189,12 @@ function descriptionBudget(
   const limit = estimated ? UNKNOWN_WINDOW_CHARACTERS : override;
   const totals = new Map<string, number>();
   let characters = 0;
+  let readAny = false;
   for (const skill of collectSkills(sources).skills.values()) {
     const file = resolveDefinitionFile(skill.sourcePath, ".") ?? join(skill.sourcePath, "SKILL.md");
     try {
       const size = parseFrontmatter(readFileSync(file, "utf8")).description?.length ?? 0;
+      readAny = true;
       if (!size) continue;
       characters += size;
       totals.set(skill.sourceLabel, (totals.get(skill.sourceLabel) ?? 0) + size);
@@ -198,24 +202,29 @@ function descriptionBudget(
       failures.add(file);
     }
   }
-  if (failures.size) return failedBudget([...failures], partial);
+  const failure = failures.size ? failedBudget([...failures], partial) : undefined;
+  if (failure && !readAny) return failure;
   const topSources = Array.from(totals, ([source, characters]) => ({ source, characters }))
     .sort((a, b) => b.characters - a.characters || a.source.localeCompare(b.source))
     .slice(0, 3);
-  return { characters, limit, estimated, pluginSkillsExcluded: partial, topSources };
+  return { characters, limit, estimated, partial, pluginSkillsExcluded: partial, topSources, ...failure };
 }
 
 function printDescriptionBudget(budget: ReturnType<typeof descriptionBudget>) {
-  if ("error" in budget) {
-    console.log(`  ${ICON_WARNING} Skill descriptions: ${budget.error}`);
+  const prefix = `  ${ICON_WARNING} Skill descriptions:`;
+  if (!("characters" in budget)) {
+    console.log(`${prefix} ${budget.error}`);
     return;
   }
-  const { characters, limit, estimated, topSources } = budget;
-  if (characters <= limit) return;
+  const { characters, limit, estimated, topSources, error, partial } = budget;
+  const overflow = characters > limit;
+  if (!overflow && !error) return;
   const sources = topSources.map(({ source, characters }) => `${source} ${characters}`).join(", ");
-  console.log(
-    `  ${ICON_WARNING} Skill descriptions: ${characters}/${limit} characters${estimated ? " (estimated limit)" : ""}. Largest sources: ${sources}. Turn off unused built-ins with agentbrew remove <skill> or list unused skills under skillsOff in your Agentfile and run agentbrew sync.`,
-  );
+  const total = `${characters}/${limit} characters${partial ? " (partial)" : ""}${estimated ? " (estimated limit)" : ""}.`;
+  const advice = overflow
+    ? ` Largest sources: ${sources}. Turn off unused built-ins with agentbrew remove <skill> or list unused skills under skillsOff in your Agentfile and run agentbrew sync.`
+    : "";
+  console.log(`${prefix} ${total}${error ? ` ${error}` : ""}${advice}`);
 }
 
 function scanStatusSkills() {

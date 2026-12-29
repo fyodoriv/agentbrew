@@ -78,10 +78,13 @@ function scanExists(path: string, onFailure?: ScanFailure): boolean {
  *  Uses `statSync` (follows symlinks) so source layouts like
  *  trailofbits/skills — where `.codex/skills/<name>` is a relative symlink
  *  into `plugins/<plugin>/skills/<name>` — are recognized as skill entries.
- *  Broken symlinks throw from `statSync` and fall through to the catch. */
+ *  A dangling link has no entry. Other errors reach the scan reporter. */
 function isSkillEntry(entryPath: string, onFailure?: ScanFailure): boolean {
   try {
-    return statSync(entryPath).isDirectory() && scanExists(join(entryPath, "SKILL.md"), onFailure);
+    return (
+      statSync(entryPath, { throwIfNoEntry: false })?.isDirectory() === true &&
+      scanExists(join(entryPath, "SKILL.md"), onFailure)
+    );
   } catch (e) {
     onFailure?.(entryPath);
     logSkipped("sync/skills-sync/isSkillEntry", e);
@@ -193,7 +196,7 @@ export function scanTasksMdSkills(commandsDir: string, onFailure?: ScanFailure):
         const skillPath = join(skillsPath, skill);
         try {
           // statSync follows symlinks — matches the trailofbits fix in isSkillEntry.
-          if (statSync(skillPath).isDirectory()) {
+          if (statSync(skillPath, { throwIfNoEntry: false })?.isDirectory()) {
             skills.push(skillPath);
           }
         } catch (e) {

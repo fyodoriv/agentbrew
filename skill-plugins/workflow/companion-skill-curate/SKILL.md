@@ -1,7 +1,7 @@
 ---
 name: companion-skill-curate
 description: >
-  "any duplicate skills", "check for skill updates", "find new skills", "audit the skill catalog", "what skills should we add". Audit skills. Don't use to install (agentbrew-add-skill).
+  "any duplicate skills", "check for skill updates", "find new skills", "audit the skill catalog", "what skills should we add". Run a read-only audit. Don't use to install (agentbrew-add-skill).
 argument-hint: "[--workspace path] [--scope inventory|duplicates|updates|discovery|all] [--max-discovery 5]"
 triggers:
   - user

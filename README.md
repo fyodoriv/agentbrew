@@ -845,9 +845,11 @@ When installed skill descriptions exceed the estimated list budget,
 largest sources. `--json` includes `skillDescriptionBudget` with
 `characters`, `limit` and `topSources` even when the descriptions fit.
 `estimated` identifies the fallback limit. `pluginSkillsExcluded` tells you
-when status could not load the plugin list. If a skill file or directory
-cannot be read, `error` names the path and recovery step instead of reporting
-a misleading total. Check read access and rerun `agentbrew status`.
+when status could not load the plugin list. Status ignores dangling folder
+links. If a skill file or directory cannot be read, status marks the readable
+total as partial and still warns about overflow. JSON sets `partial` to true,
+lists the paths in `unreadable` and gives recovery advice in `error`.
+If the scan fails entirely, it omits the total. Check read access and rerun `agentbrew status`.
 
 Turn off unused built-ins with `agentbrew remove <skill>`. To keep a skill
 installed but inactive, add it under `skillsOff:` in the global Agentfile,

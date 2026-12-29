@@ -583,6 +583,49 @@ describe("status skills section", () => {
     }
   });
 
+  it.each([4, 10])("keeps a partial total and recovery advice at limit %i", async (limit) => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockGetSkillSources.mockReturnValue([
+      { label: "demo", path: "/skills", scanner: () => ["/skills/readable", "/skills/denied"] },
+    ]);
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("/SKILL.md"));
+    mockReadFileSync.mockImplementation((path) => {
+      if (String(path).endsWith("denied/SKILL.md")) throw new Error("private error detail");
+      return String(path).endsWith("readable/SKILL.md") ? "---\ndescription: hello\n---\n" : "";
+    });
+    vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", String(limit));
+    try {
+      await status({ json: true });
+      const { skillDescriptionBudget: budget } = JSON.parse(String(vi.mocked(console.log).mock.lastCall?.[0]));
+      expect(budget).toMatchObject({
+        partial: true,
+        characters: 5,
+        limit,
+        topSources: [{ source: "demo", characters: 5 }],
+        unreadable: ["/skills/denied/SKILL.md"],
+        error: expect.stringContaining("check read access"),
+      });
+      for (const verbose of [false, true]) {
+        vi.mocked(console.log).mockClear();
+        await status({ verbose });
+        const line = vi
+          .mocked(console.log)
+          .mock.calls.flat()
+          .find((text) => String(text).includes("Skill descriptions"));
+        expect(line).toContain(`5/${limit} characters`);
+        expect(line).toContain("partial");
+        expect(line).toContain("/skills/denied/SKILL.md");
+        expect(line).toContain("check read access");
+        expect(line.includes("agentbrew remove")).toBe(limit < 5);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      mockGetSkillSources.mockReturnValue([]);
+      mockExistsSync.mockReturnValue(false);
+      mockReadFileSync.mockReturnValue("");
+    }
+  });
+
   it("reports only overflowing descriptions, once per winner, with the largest sources", async () => {
     mockLoadState.mockReturnValue({
       agents: [{ name: "claude-code", detected: true, skillsDir: "x" }],

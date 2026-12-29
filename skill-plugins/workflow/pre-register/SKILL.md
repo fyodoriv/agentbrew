@@ -1,7 +1,7 @@
 ---
 name: pre-register
 description: >
-  "hypothesis". Predict results before edits. Skip CI-covered typos.
+  "hypothesis". Predict results before non-trivial edits. Skip CI-covered typos.
 ---
 
 # Pre-register

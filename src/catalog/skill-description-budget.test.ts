@@ -32,12 +32,16 @@ function description(name: string): string {
   return parseFrontmatter(readFileSync(join(folder, "SKILL.md"), "utf8")).description ?? "";
 }
 
+function builtInSkills() {
+  const root = join(import.meta.dirname, "../../skill-plugins");
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap((entry) => scanDirectoryForSkills(join(root, entry.name)));
+}
+
 describe("S29 skill descriptions", () => {
   it("keeps every built-in skill description within 250 characters", () => {
-    const root = join(import.meta.dirname, "../../skill-plugins");
-    const skills = readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .flatMap((entry) => scanDirectoryForSkills(join(root, entry.name)));
+    const skills = builtInSkills();
     expect(skills.length).toBeGreaterThan(0);
     const lengths = skills.map((skill) => skill.description.length);
     const total = lengths.reduce((sum, length) => sum + length, 0);
@@ -51,11 +55,14 @@ describe("S29 skill descriptions", () => {
 
   it("keeps user phrases in the first 100 characters of the skill that answers them", () => {
     const phrases = {
+      grind: ["grind"],
+      "project-audit": ["find work"],
+      "review-pr": ["why is this PR red"],
       "run-goal": ["don't stop until", "keep going until", "here is your goal"],
       "watch-issues": ["keep implementing new tasks", "keep on the lookup"],
       "wrap-up": ["save state"],
       "agentbrew-add-skill": ["add a skill"],
-      "agentbrew-status": ["is everything in sync", "what skills do I have", "check agentbrew"],
+      "agentbrew-status": ["is everything in sync", "what skills do I have", "check agentbrew", "what's deployed"],
       "agentfile-init": ["set up agentbrew", "add agentbrew to this project"],
       "load-project-context": ["what does this repo do and how do I test it"],
       "sourced-calculations": ["can we afford", "how much do we need", "how did you get that"],
@@ -71,9 +78,25 @@ describe("S29 skill descriptions", () => {
       "quota-sprint": ["reset today"],
       "agentbrew-add-mcp": ["connect to X"],
     };
+    const skills = builtInSkills();
     for (const [name, prompts] of Object.entries(phrases)) {
       const visible = description(name).slice(0, 100);
-      for (const phrase of prompts) expect(visible, name).toContain(phrase);
+      for (const phrase of prompts) {
+        expect(visible, name).toContain(phrase);
+        const owners = skills.filter((skill) => skill.description.toLowerCase().includes(phrase.toLowerCase()));
+        expect(
+          owners.map((skill) => skill.name),
+          phrase,
+        ).toEqual([name]);
+      }
+    }
+  });
+
+  it("keeps scope and permission boundaries visible", () => {
+    expect(description("pre-register")).toContain("non-trivial");
+    expect(description("agentbrew-manage-permissions")).toContain("add MCP server permissions");
+    for (const name of ["companion-task-groom", "companion-test-gaps", "companion-skill-curate"]) {
+      expect(description(name)).toMatch(/read-only/i);
     }
   });
 

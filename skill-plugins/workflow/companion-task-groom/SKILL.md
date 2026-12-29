@@ -1,7 +1,7 @@
 ---
 name: companion-task-groom
 description: >
-  "clean up TASKS.md", "groom tasks", "lint tasks". Audit queue quality. Pick via next-task.
+  "clean up TASKS.md", "groom tasks", "lint tasks". Run a read-only queue audit. Pick via next-task.
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt] [--stale-claim-hours 24]"
 triggers:
   - user

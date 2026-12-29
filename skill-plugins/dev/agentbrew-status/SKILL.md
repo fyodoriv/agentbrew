@@ -9,6 +9,7 @@ Check agentbrew health: agents, MCP servers, drift. Use when the user says
 do I have", or "show status".
 
 If `skillDescriptionBudget.error` appears, report the path and repair step.
+Label any readable total as partial and keep the overflow warning.
 Treat an excluded plugin list as partial. Never infer that missing data fits.
 When status warns about skill descriptions, show the total, estimated limit
 and largest sources from `skillDescriptionBudget`. Suggest trimming those

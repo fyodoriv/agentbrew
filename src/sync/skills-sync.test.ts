@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 // The vendor-neutral skills dir must be a real absolute path in tmpdir so the
 // sync code's `symlinkSync(..., expandHome(VENDOR_NEUTRAL_SKILLS_DIR))` calls
@@ -56,6 +56,8 @@ import {
   getSkillSources,
   missingAgentFeatures,
   type SkillsSyncResult,
+  scanSkillDirs,
+  scanTasksMdSkills,
   syncSkills,
 } from "./skills-sync.js";
 
@@ -130,6 +132,20 @@ function createTasksMdSkill(name: string): void {
   mkdirSync(skillDir, { recursive: true });
   writeFileSync(join(skillDir, "SKILL.md"), `# ${name}`);
 }
+
+it.each(["standard", "tasks-md"])("ignores dangling %s entries but reports a link loop", (layout) => {
+  onTestFinished(() => rmSync(testDir, { recursive: true, force: true }));
+  const legacy = layout === "tasks-md";
+  const scan = legacy ? scanTasksMdSkills : scanSkillDirs;
+  const root = join(testDir, "source");
+  const folder = legacy ? join(root, "agent", "skills") : root;
+  createSkill(folder, "working");
+  symlinkSync("missing", join(folder, "stale"));
+  symlinkSync("loop", join(folder, "loop"));
+  const failed = vi.fn();
+  expect(scan(root, failed)).toEqual([join(folder, "working")]);
+  expect(failed.mock.calls).toEqual([[join(folder, "loop")]]);
+});
 
 describe("syncSkills", () => {
   it("deploys skills from all sources to all agents", async () => {

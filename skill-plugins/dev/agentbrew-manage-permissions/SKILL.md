@@ -1,7 +1,7 @@
 ---
 name: agentbrew-manage-permissions
 description: >
-  "allow tool", "add permission", "block tool", "what tools are allowed". Manage Claude Code tool permissions. Add servers via agentbrew-add-mcp.
+  "allow tool", "add permission", "block tool", "add MCP server permissions", "what tools are allowed". Manage Claude Code tool permissions.
 ---
 
 ## What You Do

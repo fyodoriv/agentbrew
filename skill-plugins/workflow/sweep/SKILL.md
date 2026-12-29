@@ -1,12 +1,14 @@
 ---
 name: sweep
 description: >
-  "sweep", "find work", "audit", "full sweep", "what needs fixing". File tasks in parallel. To ship use grind.
+  "sweep", "audit", "full sweep", "what needs fixing". File tasks in parallel. Skip implementation.
 argument-hint: "[focus: stability | testing | docs | deps | dx | perf | vision | all]"
 triggers:
   - user
   - model
 ---
+
+For “find work”, use `project-audit`. To implement the findings, use `grind`.
 
 TASKS-AUDIT.md is a per-session staging buffer, not a queue. Drain findings into TASKS.md P3 in
 one atomic commit at session end. Run this in one session while another session implements

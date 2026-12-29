@@ -19,4 +19,4 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - run: npx vitest run src/sync/{source-failures,instructions-sync,rules-sync}.test.ts -t '#3202' --reporter=verbose
+      - run: npx vitest run src/sync/{skills-sync}.test.ts -t '#3202' --reporter=verbose

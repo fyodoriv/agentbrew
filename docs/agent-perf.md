@@ -59,13 +59,13 @@ snapshots under `~/.config/agentbrew/metrics/` are also kept for 180 days.
 Tool row:
 
 ```json
-{"project":"agentbrew","ts":"2026-10-15T12:00:00Z","sid":"<session id>","tool":"Bash","ms":61234,"ok":true,"key":"npm run verify","id":"toolu_01…","agent":null}
+{"project":"agentbrew","ts":"2026-10-15T12:00:00Z","sid":"<session id>","tool":"Bash","ms":61234,"ok":true,"key":"<command>","id":"toolu_01…","agent":null}
 ```
 
 Attempt row (PreToolUse) and denied row (PermissionDenied, `"ev":"denied"`):
 
 ```json
-{"project":"agentbrew","ts":"2026-10-15T12:00:00Z","sid":"<session id>","ev":"attempt","tool":"Bash","key":"npm run verify","id":"toolu_01…","agent":null}
+{"project":"agentbrew","ts":"2026-10-15T12:00:00Z","sid":"<session id>","ev":"attempt","tool":"Bash","key":"<command>","id":"toolu_01…","agent":null}
 ```
 
 Turn row:
@@ -265,16 +265,16 @@ input-validation error (above) can make that ratio miss.
 {
   "scope": { "project": "agentbrew", "session": null, "days": 7, "since": "…" },
   "toolMs": 0, "calls": 0, "subagentCalls": 0, "failures": 0,
-  "keys": [{ "key": "npm run verify", "count": 0, "sumMs": 0, "p50Ms": 0, "p95Ms": 0, "maxMs": 0, "failures": 0 }],
-  "topKeys": [{ "key": "…", "sumMs": 0, "previousSumMs": 0, "sumChangePct": null }],
-  "slowest": [{ "ts": "…", "key": "…", "ms": 0, "project": "…", "sid": "…", "ok": true }],
-  "failuresByKey": [{ "key": "…", "failures": 0, "count": 0 }],
+  "keys": [{ "key": "<command>", "count": 0, "sumMs": 0, "p50Ms": 0, "p95Ms": 0, "maxMs": 0, "failures": 0 }],
+  "topKeys": [{ "key": "<command>", "sumMs": 0, "previousSumMs": 0, "sumChangePct": null }],
+  "slowest": [{ "ts": "…", "key": "<command>", "ms": 0, "project": "…", "sid": "…", "ok": true }],
+  "failuresByKey": [{ "key": "<command>", "failures": 0, "count": 0 }],
   "humanWait": {
     "calls": 0, "ms": 0, "promptCalls": 0, "longCalls": 0,
-    "longest": [{ "ts": "…", "key": "…", "ms": 0, "reason": "prompt | over 30 min", "project": "…", "sid": "…", "agent": null }]
+    "longest": [{ "ts": "…", "key": "<command>", "ms": 0, "reason": "prompt | over 30 min", "project": "…", "sid": "…", "agent": null }]
   },
   "attempts": 0, "callsWithId": 0, "blocked": 0, "subagentBlocked": 0, "captureRate": null,
-  "blockedKeys": [{ "key": "…", "count": 0 }],
+  "blockedKeys": [{ "key": "<command>", "count": 0 }],
   "previous": { "toolMs": 0, "calls": 0, "toolMsChangePct": null, "callsChangePct": null }
 }
 ```

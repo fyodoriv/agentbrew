@@ -77,7 +77,7 @@ If the MCP isn't in any catalog yet, decide which layer per Step 0, then:
 
 ### Inline `agentbrew install --command ... --args ... --env ...` is a footgun
 
-The flag form (`agentbrew install <name> --command npx --args ... --env KEY=VAL`) adds
+The flag form (`agentbrew install <name> --command npx --args ... --env MODE=demo`) adds
 the server to `~/.config/agentbrew/state.yaml` directly, bypassing both catalogs. This is
 fine for **throwaway local exploration** of a new MCP, but never the right way to ship
 a tool the team should know about — there's no catalog entry, no per-user setup

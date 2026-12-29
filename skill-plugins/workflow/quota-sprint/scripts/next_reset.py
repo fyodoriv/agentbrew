@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 PACIFIC = ZoneInfo("America/Los_Angeles")
 DAY = 86400
 AGE = 6 * 3600
+REPORT_GRACE = 3 * 3600
 LIMIT = 256 * 1024
 BASE = "https://codex-resets.com/api/v1/"
 
@@ -387,9 +388,10 @@ def update(file, rows, now, age, force):
         if announced and answer["reset_type"] == "regular" and answer.get("day"):
             # A late announcement has no ready hour. Use the end of its day.
             ready = answer.get("ready") or answer["scheduled_for"] - 1
-            cache.setdefault("notices", {}).setdefault(
-                str(answer["announced_at"]), {"ready": ready, "seen": now}
+            notice = cache.setdefault("notices", {}).setdefault(
+                str(answer["announced_at"]), {"seen": now}
             )
+            notice["ready"] = ready
         cutoff = now - 30 * DAY
         cache["looks"] = [t for t in cache["looks"] if t >= cutoff]
         cache["events"] = [e for e in cache.get("events", []) if e["at"] >= cutoff]
@@ -424,11 +426,16 @@ def report(cache, now):
             if local(at).date() >= first:
                 print(f"{local(at).isoformat()} weekly: {event['used']}% ({age})")
             continue
+        # Try the reset day first. Only cross midnight within the grace period.
+        day = pacific_day(at)
+        earlier = pacific_day(at - REPORT_GRACE)
+        candidates = (day,) if day == earlier else (day, earlier)
         match = next(
             (
                 k
+                for candidate in candidates
                 for k, v in notices.items()
-                if v["seen"] <= at and pacific_day(v["ready"]) == pacific_day(at)
+                if v["seen"] <= at and pacific_day(v["ready"]) == candidate
             ),
             None,
         )

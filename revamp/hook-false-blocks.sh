@@ -199,9 +199,9 @@ placed() { # weeks, joined
 # One line per hook with a week: hook, since, until, state, decisions, right,
 # wrong, unmarked, kind, sample, replaced. right, wrong and unmarked count the
 # sample only. state: planned, running or ended.
-summary() {
-  local w j p
-  w="$(weeks)" || return 1
+summary() { # [week line already selected by judge]
+  local w="${1:-}" j p
+  if [ -z "$w" ]; then w="$(weeks)" || return 1; fi
   j="$(joined)" || return 1
   p="$(placed "$w" "$j")" || return 1
   awk -F'\t' -v OFS='\t' -v today="$TODAY" -v size="$SAMPLE" '
@@ -261,8 +261,8 @@ cmd_report() {
 cmd_ready() {
   local hook="${1:-}" s line state total right wrong unmarked since till kind sample replaced oldest noun of pct range
   [ -n "$hook" ] || die "ready needs a hook id" 64
-  [ -e "$WEEKS" ] || [ -e "$AUDITS" ] || { echo "$hook: no report-only or audit week yet"; return 1; }
-  s="$(summary)" || die "cannot read the weeks, the hook log or the marks"
+  [ -n "${2:-}" ] || [ -e "$WEEKS" ] || [ -e "$AUDITS" ] || { echo "$hook: no report-only or audit week yet"; return 1; }
+  s="$(summary "${2:-}")" || die "cannot read the weeks, the hook log or the marks"
   line="$(awk -F'\t' -v h="$hook" '$1 == h' <<<"$s")"
   [ -n "$line" ] || { echo "$hook: no report-only or audit week yet"; return 1; }
   IFS=$'\t' read -r _ since till state total right wrong unmarked kind sample replaced <<<"$line"
@@ -393,7 +393,7 @@ cmd_judge() {
   done
   s="$(sample_of "$hook" "$w")" || die "cannot read the weeks, the hook log or the marks"
   # Every decision left out is an incomplete result, in the words of `ready`.
-  [ -n "$s" ] || { cmd_ready "$hook"; return; }
+  [ -n "$s" ] || { cmd_ready "$hook" "$w"; return; }
   left="$(awk -F'\t' '$6 == "unmarked" { n++ } END { print n + 0 }' <<<"$s")"
   [ "$left" = 0 ] || { echo "$hook: $left of the sample have no mark; run judge again or: mark <id> right|wrong"; return 1; }
   echo "$hook: the whole sample has a mark"
@@ -481,7 +481,7 @@ case "$cmd" in
   list) cmd_list "$@" ;;
   mark) cmd_mark "$@" ;;
   report) cmd_report ;;
-  ready) cmd_ready "$@" ;;
+  ready) cmd_ready "${1:-}" ;;
   count) cmd_count ;;
   *) die "unknown command $cmd" 64 ;;
 esac

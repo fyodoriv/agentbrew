@@ -28,6 +28,9 @@ announced Pacific day.
 A failed refresh keeps a good answer for up to 24 hours from its last check.
 For `unknown`, give the cause, next try and weekly date.
 `--report` shows successful checks, usage before resets and reading age over 14 days.
+It checks notices seen by the reset time. The same Pacific day wins.
+During the first three hours after Pacific midnight, the previous day also qualifies.
+If the feed moves a notice, the report uses its latest day and the first time it was seen.
 The optional [reset-watch hook](../../../docs/hook-protocol.md#manifest-schema)
 refreshes stale answers in the background at session start.
 

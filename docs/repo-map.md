@@ -37,8 +37,9 @@ agentbrew/
 
 ## Data Flow
 
-`src/cli.ts` validates the selected modules, then calls `src/sync-snapshot.ts` before workspace generation or
-Agentfile writes. It passes `snapshotHandled` to the runner or pull so the
+`src/cli.ts` validates the selected modules and prepares the workspace merge.
+It calls `src/sync-snapshot.ts` before applying the Agentfile so a failed merge
+keeps the previous rollback point. It passes `snapshotHandled` to the runner or pull so the
 same sync cannot replace its rollback point. Direct calls to the runner
 or update take their own snapshot.
 

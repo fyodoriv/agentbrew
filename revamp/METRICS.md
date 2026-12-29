@@ -258,7 +258,7 @@ All commands are `bash revamp/hook-false-blocks.sh …`. A week is 7 days (UTC);
 
 1. Start the week. A report-only week ends by itself: the day after it, the hook blocks again.
 2. Each week has a random sample of 60 decisions, drawn with a fixed seed. `sample <hook>` prints it. A week with fewer decisions has all of them in its sample.
-3. After the week, `judge <hook>` gives one decision at a time to a second model. `mark <id> right|wrong` sets a mark by hand. The last mark of a decision decides.
+3. After the week, `judge <hook>` gives one decision at a time to a second model. Its final report uses the week selected at the start, even if the sample is empty. `mark <id> right|wrong` sets a mark by hand. The last mark of a decision decides.
 4. `report` prints one line per hook: its week and kind, the decisions the sample stands for, the sample's right, wrong and unmarked, the share of wrong blocks `wrong / (right + wrong)`, its 95% range (Wilson score interval) and the replaced rows. The share shows when the week has ended and the whole sample has a mark.
 5. `ready <hook>` exits 0 at that same point. It exits 2 for a week that starts over 30 days ago: log rotation may have deleted its rows. Before a hook's M6 port starts, `ready <hook>` must exit 0 for a report-only week.
 
@@ -278,7 +278,7 @@ Facts only are: hook, tool name, exit status, "same call passed later: yes or no
 - The word `private` or `data` is in the text, in any case. A folder with that name counts. The macOS system folders do not count: `/private/tmp`, `/private/var` and `/private/etc`, absolute and in lower case.
 - The private-reference pattern or `gitleaks` finds anything in the full text, before any cut. If the facts themselves hit, nothing is sent.
 
-The prompt, the assistant's text and the tool input are not sent as such, but a hook reason or a result can quote a part of them. The scans cover both. The home folder and e-mail addresses are replaced. Both scanners read a pipe, so no file holds the unscanned text. `sample` and `list` run the same check on each logged reason and print `[hidden: private text]` on a hit, or when they cannot scan. The judge needs a personal machine, `codex`, `yq`, `gitleaks` and the private-reference pattern. `judge <hook> --preview` shows the first decision, the vendor and the data, and sends nothing. Outside a terminal it shows no chat text, only counts. The verdict `unsure` leaves no mark.
+The prompt, the assistant's text and the tool input are not sent as such, but a hook reason or a result can quote a part of them. The scans cover both. The home folder and e-mail addresses are replaced. Both scanners read a pipe, so no file holds the unscanned text. `sample` and `list` run the same check on each logged reason and print `[hidden: private text]` on a hit, or when they cannot scan. The judge needs a personal machine, `codex`, `yq`, `gitleaks` and the private-reference pattern. `judge <hook> --preview` shows the first decision, the vendor and the data, and sends nothing. When you redirect a text preview, it shows the vendor and byte and line counts. A redirected facts-only preview also prints the facts. Neither prints chat text. The verdict `unsure` leaves no mark.
 
 **Finding the decision in the chat.** A call counts only when it is the one match: the row's tool, the same turn (between two user messages), and at most 120 seconds before the row. Hook feedback counts only where the program writes it: a tool result or a system record. A user message that quotes a hook never counts. It never guesses:
 

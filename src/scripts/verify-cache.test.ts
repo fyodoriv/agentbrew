@@ -240,13 +240,25 @@ describe("scripts/verify.sh cache", () => {
     SHARD_CACHE_CASE_TIMEOUT_MS,
   );
 
-  it("skips a step whose inputs did not change", () => {
-    const { run, runs } = scratchRepo();
+  it.each(["present", "removed"])("refreshes a cached pass with its marker %s", (marker) => {
+    const { repo, run, runs } = scratchRepo();
     expect(run().status).toBe(0);
-    const second = run();
+    // Simulate a forced rerun deleting the marker between the reader's check and touch.
+    const bin = join(repo, ".git", "bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "touch"),
+      '#!/bin/sh\nfor path do :; done\ncase "$path" in */count/*) rm -f "$path";; esac\nexec /usr/bin/touch "$@"\n',
+      {
+        mode: 0o755,
+      },
+    );
+    const second = run(marker === "removed" ? { PATH: `${bin}:${process.env.PATH}` } : {});
     expect(second.status).toBe(0);
     expect(second.stdout).toContain("count: cached");
     expect(runs()).toBe(1);
+    expect(run().status).toBe(0);
+    expect(runs()).toBe(marker === "removed" ? 2 : 1);
   });
 
   it("re-runs after an edit to one tracked file", () => {

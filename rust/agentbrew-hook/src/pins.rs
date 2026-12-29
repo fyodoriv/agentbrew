@@ -112,7 +112,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/plain-language-prefilter.pl", 0xa014f8d84ab8fef3),
     ("lib/pr-command-target.py", 0x3bc3e50dcf980225),
     ("lib/pr-merge-guard.py", 0x0bd0b97475d6d4e2),
-    ("lib/pr-review.mjs", 0x0fa523c3a12d0db4),
+    ("lib/pr-review.mjs", 0x47df0079cf63a8db),
     ("lib/publish-policy.py", 0xfab366f4ce95b59a),
     ("lib/retry-failed-before-stop.jq", 0x01d38dbba6b7e646),
     ("lib/risky-paths.tsv", 0x0ab605607bd058ca),

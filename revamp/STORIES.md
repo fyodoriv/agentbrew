@@ -90,6 +90,7 @@ Owner decision, 22 December 2026: one review, two for risky changes. The owner w
 1. The PR closes an issue in its own repo or links an existing issue there with a `Part of #N` or `Refs #N` line. Open and closed issues count.
    An owner PR on a `train/` branch of the same repo can use any conventional title and needs no task. The rule checks each member PR on its own.
 2. Every check passed, at least one with success.
+   A successful `local-gate` on the same commit also clears earlier cancellations of other named jobs in its workflow. It never clears a failure in another job.
    For one workflow and check name, a success that started last sets the older runs aside. A newest run that is skipped or neutral sets only cancelled runs aside. Every run counts when a name or start time is missing, or two runs share the last start time.
    S05 and its gauges count a merged train's checks for a member. The owner must have opened and merged a same-repo `train/` PR whose base-to-head comparison includes the member's merged head. A claim in the PR text gives no credit.
    The train needs a successful check and no failing checks on its merged head. A cancelled member run is fine. For each workflow and check name, use the newest success across all qualifying green trains. It clears a member failure only if it started later. Missing names, missing times and ties leave the failure in place.

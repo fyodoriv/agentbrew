@@ -407,10 +407,11 @@ describe("wrap-up open-work.sh", () => {
           {
             author: { login: "rabbit" },
             submittedAt: "2026-10-05T00:00:00Z",
-            body: "Nitpick: outside diff range",
+            body: "Nitpick: outside\ndiff range",
             state: "COMMENTED",
           },
           { author: { login: "dave" }, submittedAt: "2026-10-05T00:00:00Z", body: "", state: "APPROVED" },
+          { author: { login: "erin" }, submittedAt: "2026-10-05T00:00:00Z", body: "NOISE only", state: "COMMENTED" },
         ],
       },
     ];
@@ -427,7 +428,10 @@ describe("wrap-up open-work.sh", () => {
     delete ghEnv.ENV;
     const r = spawnSync("bash", [openWork, work], { env: ghEnv, encoding: "utf-8" });
     expect(r.stdout).toMatch(/reply\s+#9 comment by bob https:\/\/x\.example\.com\/c3/);
-    expect(r.stdout).toMatch(/reply\s+#9 review by rabbit/);
+    // A review has no link. Its line ends at the author: no part of the text.
+    expect(r.stdout).toMatch(/reply\s+#9 review by rabbit$/m);
+    expect(r.stdout).not.toContain("Nitpick");
+    expect(r.stdout).not.toContain("erin");
     expect(r.stdout).not.toContain("alice");
     expect(r.stdout).not.toContain("github-actions");
     expect(r.stdout).not.toContain("carol");

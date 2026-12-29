@@ -11,7 +11,7 @@ record="$SPRINT_DIR/workers/example@project-1"
 mkdir -p "$temp/bin" "$record"
 git init -q -b master "$temp/repo"
 echo baseline > "$temp/repo/package-lock.json"
-echo node_modules/ > "$temp/repo/.gitignore"
+printf 'node_modules/\n.env.local\n' > "$temp/repo/.gitignore"
 git -C "$temp/repo" add -f package-lock.json .gitignore
 git -C "$temp/repo" -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm baseline
 git -C "$temp/repo" worktree add -qb worker "$WT"
@@ -127,6 +127,15 @@ echo staged > "$WT/package-lock.json"
 git -C "$WT" add package-lock.json
 PR=CLOSED; reaped
 PR=none; reaped
+# An ignored file exists only in this workspace, so it stays. A rebuildable one goes.
+build
+echo TOKEN=placeholder > "$WT/.env.local"
+PR=MERGED
+output=$(run)
+[[ $output == *'ignored files present'* && ! -s $CALLS && ! -e $record/reaped && -f $WT/.env.local ]]
+rm "$WT/.env.local"
+build
+reaped
 export FILE_TASK=1
 echo task-fix-example > "$record/task"
 printf 'example/project\trepo-id\ttask-fix-example\n' > "$SPRINT_DIR/queue"

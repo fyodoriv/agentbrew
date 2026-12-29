@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import TOML from "@iarna/toml";
+import { errorMessage } from "../core/errors.js";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import type { Context } from "../core/context.js";
@@ -90,9 +91,27 @@ function getModelTargets(agents: AgentConfig[]): ModelTarget[] {
   }));
 }
 
+class ConfigParseError extends Error {}
+
+/** The 1-based line of a parse error, when the parser gives one. */
+function parseErrorLine(error: unknown, raw: string): number | undefined {
+  const { line, message = "" } = error as { line?: number; message?: string };
+  if (typeof line === "number") return line + 1; // TOML counts from 0.
+  const position = /in JSON at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(message)?.[1];
+  return position === undefined ? undefined : raw.slice(0, Number(position)).split("\n").length;
+}
+
 function readConfigFile(filePath: string, format: ModelConfig["format"]): Record<string, unknown> | undefined {
   const raw = readFileSync(filePath, "utf-8");
-  const parsed: unknown = format === "toml" ? TOML.parse(raw) : JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = format === "toml" ? TOML.parse(raw) : JSON.parse(raw);
+  } catch (error) {
+    // Not the parser's text: it can quote the file, and settings hold secrets.
+    const line = parseErrorLine(error, raw);
+    const where = line ? `${filePath}, line ${line}` : filePath;
+    throw new ConfigParseError(`Invalid ${format.toUpperCase()} in ${where}.`, { cause: error });
+  }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
   return parsed as Record<string, unknown>;
 }
@@ -194,9 +213,10 @@ function logTargetOutcome(outcome: TargetOutcome, agentName: string, run: ModelS
   run.log.log(`  ${run.log.dim("-")} ${agentName} — skipped (${outcome.reason})`);
 }
 
-/** Apply the run to every target, log outcomes, and return the update count. */
-function processModelTargets(targets: ModelTarget[], run: ModelSyncRun): number {
+/** Apply the run to every target and log outcomes. One failure does not stop the others. */
+function processModelTargets(targets: ModelTarget[], run: ModelSyncRun): { updates: number; failures: string[] } {
   let updates = 0;
+  const failures: string[] = [];
   for (const target of targets) {
     try {
       const outcome = syncSingleTarget(target, run);
@@ -205,9 +225,11 @@ function processModelTargets(targets: ModelTarget[], run: ModelSyncRun): number 
     } catch (e) {
       logSkipped(`sync/model-sync/${target.agentName}`, e);
       run.log.warn(`  ⚠ ${target.agentName} — model sync failed (see debug log)`);
+      const reason = e instanceof ConfigParseError ? e.message : errorMessage(e);
+      failures.push(`${target.agentName}: ${reason}`);
     }
   }
-  return updates;
+  return { updates, failures };
 }
 
 /** One agent whose config file does not match the Agentfile's model settings. */
@@ -282,9 +304,10 @@ export async function syncModels(options?: SyncOptions, ctx?: Partial<Context>):
     dryRun,
     log,
   };
-  const updates = processModelTargets(targets, run);
+  const { updates, failures } = processModelTargets(targets, run);
 
   if (!quiet && updates > 0) {
     log.log(log.bold(`\n${dryRun ? "Would apply:" : "Done."} ${updates} model change(s).\n`));
   }
+  if (failures.length > 0) throw new Error(`Model ${dryRun ? "preview" : "sync"} failed. ${failures.join(" ")}`);
 }

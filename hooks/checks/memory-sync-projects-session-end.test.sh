@@ -13,10 +13,16 @@ LOG="$TMP/agentbrew.log"
 mkdir -p "$FAKE_HOME" "$STUB_DIR"
 # This test reads the decision log under its temp HOME.
 export HOOK_DECISIONS_LOG="$FAKE_HOME/.cache/agentbrew/hook-decisions.jsonl"
+unset BASH_ENV ENV AGENTBREW_MEMORY_BIN DOTFILES_MEMORY_AGENTBREW_BIN AGENTBREW_REPO_ROOT
 
 cat >"$STUB_DIR/agentbrew" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >> "$AGENTBREW_LOG"
+# A test keeps the sync alive while this file exists (at most about 20 s).
+for _ in $(seq 1 400); do
+  [ -e "${AGENTBREW_STUB_HOLD:-}" ] || break
+  sleep 0.05
+done
 if [ -n "${AGENTBREW_MEMORY_SYNC_RECEIPT_PATH:-}" ]; then
   mkdir -p "$(dirname "$AGENTBREW_MEMORY_SYNC_RECEIPT_PATH")"
   cat >"$AGENTBREW_MEMORY_SYNC_RECEIPT_PATH" <<EOF
@@ -274,6 +280,164 @@ if wait_for_log_lines 2 && wait_for_success && wait_for_outcome "ok" && wait_for
 else
   FAIL=$((FAIL + 1))
   FAIL_DETAILS+=("Test 10: expected retry after a degraded child")
+fi
+
+reset_runtime
+lock="$FAKE_HOME/.cache/agentbrew/memory-sync-projects.lock"
+export AGENTBREW_STUB_HOLD="$TMP/hold"
+: >"$AGENTBREW_STUB_HOLD"
+run_hook '{"hook_event_name":"SessionEnd"}'
+wait_for_log_lines 1
+touch -t 202001010000 "$lock"
+run_hook '{"hook_event_name":"SessionEnd"}'
+if grep -q '"reason":"sync already running"' "$HOOK_DECISIONS_LOG" 2>/dev/null && wait_for_log_lines 1; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: an aged lock of a live sync was taken over")
+fi
+# A later run now holds the lock. The first run must leave it.
+rm -rf "$lock"
+mkdir -p "$lock"
+: >"$lock/owner.later"
+rm -f "$AGENTBREW_STUB_HOLD"
+wait_for_success
+sleep 0.5
+if [ -e "$lock/owner.later" ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: a finished sync removed the marker of a later run")
+fi
+# The same for a later run that has made its folder but not yet its marker.
+reset_runtime
+: >"$AGENTBREW_STUB_HOLD"
+run_hook '{"hook_event_name":"SessionEnd"}'
+wait_for_log_lines 1
+rm -rf "$lock"
+mkdir -p "$lock"
+rm -f "$AGENTBREW_STUB_HOLD"
+wait_for_success
+sleep 0.5
+if [ -d "$lock" ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: a finished sync removed the lock of a later run")
+fi
+unset AGENTBREW_STUB_HOLD
+AGENTBREW_STUB_HOLD_FILE="$TMP/hold"
+
+# The process number of a killed sync can belong to another process later.
+reset_runtime
+mkdir -p "$lock"
+printf '%s\n' "$$" >"$lock/owner.killed"
+touch -t 202001010000 "$lock"
+run_hook '{"hook_event_name":"SessionEnd"}'
+if wait_for_sync && wait_for_success && wait_for_no_lock; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: expected sync when the process number was reused")
+fi
+
+# Stubs that force the order of two takeovers and hide a process identity.
+RACE_DIR="$TMP/race"
+mkdir -p "$RACE_DIR"
+cat >"$RACE_DIR/stat" <<'STUB'
+#!/bin/bash
+/usr/bin/stat "$@"
+rc=$?
+if [ "$rc" = 0 ] && [ -n "${STUB_STAT_HOLD:-}" ]; then
+  : >"$STUB_STAT_HOLD.seen"
+  for _ in $(seq 1 400); do
+    [ -e "$STUB_STAT_HOLD" ] || break
+    sleep 0.05
+  done
+fi
+exit "$rc"
+STUB
+cat >"$RACE_DIR/nohup" <<'STUB'
+#!/bin/bash
+[ -z "${STUB_NOHUP_SKIP:-}" ] || exit 0
+exec /usr/bin/nohup "$@"
+STUB
+cat >"$RACE_DIR/ps" <<'STUB'
+#!/bin/bash
+[ -z "${STUB_PS_FAIL:-}" ] || exit 1
+exec /bin/ps "$@"
+STUB
+chmod +x "$RACE_DIR"/*
+
+scheduled_count() {
+  grep -c '"reason":"scheduled background project-memory sync"' "$HOOK_DECISIONS_LOG" 2>/dev/null
+}
+
+# Both hooks find the same stale lock; the first pauses after it read the age.
+reset_runtime
+mkdir -p "$lock"
+touch -t 202001010000 "$lock"
+: >"$TMP/stat-hold"
+rm -f "$TMP/stat-hold.seen"
+(PATH="$RACE_DIR:$PATH" STUB_STAT_HOLD="$TMP/stat-hold" run_hook '{"hook_event_name":"SessionEnd"}') &
+first=$!
+for _ in $(seq 1 200); do
+  [ -e "$TMP/stat-hold.seen" ] && break
+  sleep 0.05
+done
+# The second one's sync has not started yet, so its marker is still empty.
+PATH="$RACE_DIR:$PATH" STUB_NOHUP_SKIP=1 run_hook '{"hook_event_name":"SessionEnd"}'
+rm -f "$TMP/stat-hold"
+wait "$first"
+if [ "$(scheduled_count)" = 1 ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: two hooks took over one stale lock (scheduled $(scheduled_count))")
+fi
+wait_for_success
+
+# A sync whose lock was taken over before it started does not run.
+reset_runtime
+mkdir -p "$lock"
+env BASH_ENV= ENV= HOME="$FAKE_HOME" PATH="$STUB_DIR:$PATH" AGENTBREW_LOG="$LOG" bash "$SCRIPT" --run-background \
+  "$lock/owner.gone" "$(receipt_path)" "$(last_success_path)" 2026-09-24T12:00:00Z >/dev/null 2>&1
+if [ ! -e "$LOG" ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: a sync without its marker ran")
+fi
+
+reset_runtime
+: >"$AGENTBREW_STUB_HOLD_FILE"
+export AGENTBREW_STUB_HOLD="$AGENTBREW_STUB_HOLD_FILE"
+run_hook '{"hook_event_name":"SessionEnd"}'
+wait_for_log_lines 1
+touch -t 202001010000 "$lock"
+PATH="$RACE_DIR:$PATH" STUB_PS_FAIL=1 run_hook '{"hook_event_name":"SessionEnd"}'
+if [ "$(scheduled_count)" = 1 ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: a failed ps counted a live sync as ended")
+fi
+rm -f "$AGENTBREW_STUB_HOLD"
+wait_for_success
+wait_for_no_lock
+unset AGENTBREW_STUB_HOLD
+
+# A guard that a crash left behind expires.
+reset_runtime
+mkdir -p "$lock.guard"
+touch -t 202001010000 "$lock.guard"
+run_hook '{"hook_event_name":"SessionEnd"}'
+run_hook '{"hook_event_name":"SessionEnd"}'
+if wait_for_sync && wait_for_success && wait_for_no_lock && [ ! -e "$lock.guard" ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: a left guard did not expire")
 fi
 
 echo ""

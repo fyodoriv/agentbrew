@@ -147,7 +147,9 @@ function addSchemaCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): vo
 }
 
 function addBackupCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): void {
-  const backupPath = (deps.newestBackup ?? (() => newestBackupInDir(resolveMemoryBackupsDir())))();
+  const backupPath = (
+    deps.newestBackup ?? (() => newestBackupInDir(resolveMemoryBackupsDir(), resolveMemoryDbPath()))
+  )();
   if (!backupPath) {
     checks.push({ name: "backup", ok: false, detail: "newest backup missing" });
     return;
@@ -258,7 +260,7 @@ export async function runMemoryDoctor(deps: MemoryDoctorDeps = {}): Promise<Memo
 export function buildMemoryStatusJson(): Record<string, unknown> {
   const dbPath = resolveMemoryDbPath();
   const backupsDir = resolveMemoryBackupsDir();
-  const newest = newestBackupInDir(backupsDir);
+  const newest = newestBackupInDir(backupsDir, dbPath);
   const projectSync = readProjectMemorySyncLedger();
   const schedulerReceipt = readProjectMemorySyncSchedulerReceipt();
   return {

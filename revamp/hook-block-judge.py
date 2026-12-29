@@ -58,7 +58,9 @@ ESCAPE = re.compile(r"\\+(?:[bfnrt]|u[0-9a-fA-F]{4})")
 
 
 def private_folder(text):
-    return PRIVATE_PATH.search(SYSTEM_PATH.sub(r"\1\2/system", ESCAPE.sub(" ", text))) is not None
+    """True when the raw text or the text with its escapes as spaces names a private folder."""
+    return any(PRIVATE_PATH.search(SYSTEM_PATH.sub(r"\1\2/system", form))
+               for form in (text, ESCAPE.sub(" ", text)))
 
 
 def goal_judge():

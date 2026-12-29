@@ -1294,6 +1294,26 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     expect(mockWriteFileSync.mock.calls.some((call) => String(call[0]).includes(".claude.json"))).toBe(true);
   });
 
+  it.each([
+    ["claude-desktop", "http://127.0.0.1:8098/mcp"],
+    ["goose", undefined],
+  ] as const)("names docs when %s has no compatible writer", async (agent, url) => {
+    const state = claudeOnly([makeServer({ name: "docs", url })]);
+    state.agents = [makeMcpAgentDef(agent)];
+    const ctx = createTestContext(state);
+    const warn = vi.spyOn(ctx.logger, "warn");
+    const log = vi.spyOn(ctx.logger, "log");
+
+    await syncMcpServers({ verbose: true, prune: false }, ctx);
+
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`docs.*${agent}`)));
+    expect(mockWriteFileSync.mock.calls.some(([, data]) => String(data).includes('"docs"'))).toBe(false);
+    if (agent === "goose") {
+      expect(log.mock.calls.flat().join(" ")).not.toContain("directly for goose");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("mcpm"));
+    }
+  });
+
   it("still skips read-only yaml intersection clients (goose)", () => {
     const agents = [makeMcpAgentDef("goose"), makeMcpAgentDef("codex")];
     const names = getMcpTargetAgents(agents, { mcpmAvailable: false }).map((a) => a.name);

@@ -417,6 +417,12 @@ describe("readToml", () => {
 });
 
 describe("extractServersFromToml", () => {
+  it("imports Codex forwarded names without replacing explicit values", () => {
+    const docs = { command: "docs-mcp", env_vars: ["DOCS_WORKSPACE", "MODE"], env: { MODE: "local" } };
+    const [server] = extractServersFromToml({ mcp_servers: { docs } }, "mcp_servers");
+    expect(server.env).toEqual({ DOCS_WORKSPACE: "${DOCS_WORKSPACE}", MODE: "local" });
+  });
+
   it("extracts servers from TOML config", () => {
     const config: TomlConfig = {
       mcpServers: {

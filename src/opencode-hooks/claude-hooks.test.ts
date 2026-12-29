@@ -60,6 +60,18 @@ afterEach(() => {
 const read = async () => (await import("node:fs")).readFileSync(log, "utf-8");
 
 describe("claude-hooks OpenCode adapter", () => {
+  it("reads user hooks from the configured Claude folder by default", async () => {
+    delete process.env.CLAUDE_HOOKS_SETTINGS;
+    vi.stubEnv("CLAUDE_CONFIG_DIR", dir);
+    try {
+      const p = await plugin();
+      await p["tool.execute.before"]({ tool: "bash", sessionID: "s", callID: "c" }, { args: { command: "echo ok" } });
+      expect(await read()).toContain("PreToolUse Bash");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("PreToolUse blocks with exit 2 and maps tool name + args", async () => {
     const p = await plugin();
     await expect(

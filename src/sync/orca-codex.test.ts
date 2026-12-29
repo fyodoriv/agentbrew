@@ -101,6 +101,18 @@ describe("sync for Codex in Orca", () => {
     expect(existsSync(missing)).toBe(false);
   });
 
+  it("refuses variable arguments in Orca as well as terminal Codex", async () => {
+    const { runtime } = homes();
+    mkdirSync(runtime, { recursive: true });
+    const state = loadState()!;
+    state.mcpServers!.push({ ...state.mcpServers![0], name: "docs", args: ["--dir", "${DOCS_DIR}"] });
+    const ctx = createTestContext(state);
+    const warn = vi.spyOn(ctx.logger, "warn");
+    await syncMcpServers({}, ctx);
+    expect(TOML.parse(readFileSync(join(runtime, "config.toml"), "utf-8")).mcp_servers).not.toHaveProperty("docs");
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/docs.*orca/i));
+  });
+
   it("leaves the Orca directory absent when Orca has no home", async () => {
     await syncMcpServers({ quiet: true });
     await syncRules({ quiet: true });

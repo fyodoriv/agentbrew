@@ -59,6 +59,14 @@ describe("direct entry per agent format", () => {
     expect(entry("opencode", inArgs).command).toEqual(["npx", "--dir", "{env:FIXTURE_DIR}"]);
   });
 
+  it("converts the OpenCode executable alongside its arguments", () => {
+    expect(entry("opencode", { ...inArgs, command: "${FIXTURE_BIN}" }).command).toEqual([
+      "{env:FIXTURE_BIN}",
+      "--dir",
+      "{env:FIXTURE_DIR}",
+    ]);
+  });
+
   it("codex forwards a same-name variable by name", () => {
     const written = entry("codex", sameName);
     expect(written.env_vars).toEqual(["FIXTURE_TOKEN"]);

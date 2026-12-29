@@ -650,6 +650,17 @@ describe("perf gate has no silent pass", () => {
     expect(existsSync(join(cacheDir(), "lock"))).toBe(false);
   });
 
+  it("lifecycle regression: takes over a lock older than the process using its PID", () => {
+    const pid = join(cacheDir(), "lock", "pid");
+    mkdirSync(join(cacheDir(), "lock"), { recursive: true });
+    writeFileSync(pid, String(process.pid));
+    utimesSync(pid, 1, 1);
+    writeFileSync(join(fix, "tool.sh"), QUICKER);
+    const result = gate([], { PERF_GATE_LOCK_WAIT: "2" });
+    expect(result.status, result.all).toBe(0);
+    expect(existsSync(pid)).toBe(false);
+  });
+
   it("waits for a lock with no pid in it or a live owner, and exits 2 when the wait ends", () => {
     writeFileSync(join(fix, "tool.sh"), QUICKER);
     mkdirSync(join(cacheDir(), "lock"), { recursive: true });

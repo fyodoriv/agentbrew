@@ -736,7 +736,7 @@ async function replaceOldVersions(
   store: ClaudeProjectMemoryStore,
   run: SyncRun,
   outcome: StoreOutcome,
-): Promise<boolean> {
+): Promise<string[]> {
   const prior = run.nextStores[store.id];
   const changed = changedFiles(store, prior);
   const before = await storeRows(client, store);
@@ -783,22 +783,22 @@ async function deleteUnusedRows(
   plans: FileCleanup[],
   run: SyncRun,
   outcome: StoreOutcome,
-): Promise<boolean> {
+): Promise<string[]> {
   const candidates = plans.filter((plan) => plan.stale.length > 0);
-  if (candidates.length === 0) return false;
+  if (candidates.length === 0) return [];
 
   const files = run.inventory.complete ? readKnownFiles(run.inventory.stores) : undefined;
   if (!files || !hasStableInventory(run)) {
     outcome.unsaved = [...new Set([...(outcome.unsaved ?? []), ...candidates.map((plan) => plan.name)])];
-    return false;
+    return [];
   }
 
-  let retainedRemoval = false;
+  const retained: string[] = [];
   for (const plan of candidates) {
     const others = files.filter((file) => file.path !== plan.path).map((file) => file.text);
-    if (await deleteFileRows(client, plan, others, run, outcome)) retainedRemoval = true;
+    if (await deleteFileRows(client, plan, others, run, outcome)) retained.push(plan.name);
   }
-  return retainedRemoval;
+  return retained;
 }
 
 async function deleteFileRows(
@@ -808,10 +808,10 @@ async function deleteFileRows(
   run: SyncRun,
   outcome: StoreOutcome,
 ): Promise<boolean> {
-  let retainedRemoval = false;
+  let retained = false;
   for (const row of stale) {
     if (isRowStillUsed(row, others)) {
-      retainedRemoval ||= removed === true;
+      retained = true;
       continue;
     }
     // A store can appear while the previous delete is in flight.
@@ -821,7 +821,7 @@ async function deleteFileRows(
     }
     if (await client.memoryDelete(row.id)) outcome.deleted = (outcome.deleted ?? 0) + 1;
   }
-  return retainedRemoval;
+  return retained;
 }
 
 function failureDetail(error: unknown): Pick<ProjectMemorySyncStoreResult, "detail" | "error"> {
@@ -840,24 +840,27 @@ async function syncStore(
   const { nextStores, now, inventory } = run;
   const base = { slug: store.slug, files: store.fileCount };
   const outcome: StoreOutcome = {};
-  let retainedRemoval: boolean;
+  let retained: string[];
   try {
     if (store.directoryMissing) {
       const { notSure } = await storeRows(client, store);
       return { ...base, status: "skipped", ...missingProjectDetails(store), notSure };
     }
-    retainedRemoval = await replaceOldVersions(client, store, run, outcome);
+    retained = await replaceOldVersions(client, store, run, outcome);
   } catch (error) {
     return { ...base, ...outcome, status: "skipped", ...failureDetail(error) };
   }
   if (outcome.unsaved) return { ...base, ...outcome, status: "skipped", detail: "not-saved" };
+  // Keep the store current, but revisit these files when the last other copy may have changed.
+  const files = { ...store.files };
+  for (const name of retained) delete files[fingerprint([name])];
   nextStores[store.id] = {
     fingerprint: store.fingerprint,
     fileCount: store.fileCount,
-    files: store.files,
+    files,
     reconciled: true,
     ...ledgerIdentity(store, store.fingerprint),
-    ...(retainedRemoval ? { retainedRemovalFingerprint: inventory.fingerprint } : {}),
+    ...(retained.length > 0 ? { retainedRemovalFingerprint: inventory.fingerprint } : {}),
     lastSyncedAt: now().toISOString(),
     chunksStored: outcome.chunksStored ?? 0,
   };

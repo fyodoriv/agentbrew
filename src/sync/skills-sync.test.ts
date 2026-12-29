@@ -240,6 +240,31 @@ describe("syncSkills", () => {
     expect(manifest.localSkillLinks[target]).toBe(source);
   });
 
+  it("#3202 repairs a moved skill link when another source cannot be scanned", async () => {
+    const healthy = join(testDir, "healthy");
+    const oldPath = join(healthy, "review");
+    const newPath = join(healthy, "skills", "review");
+    createSkill(join(healthy, "skills"), "review");
+    const target = join(claudeSkillsDir, "review");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(oldPath, target);
+    const manifest = { hashes: {}, localSkillLinks: { [target]: oldPath } };
+    const broken = join(testDir, "broken");
+    writeFileSync(broken, "Not a directory");
+    mockLoadState.mockReturnValue({
+      agents: [],
+      catalogVersion: "fixture",
+      skillSourceDirs: [
+        { label: "healthy", path: healthy },
+        { label: "broken", path: broken },
+      ],
+    });
+
+    await expect(syncSkills({ quiet: true, prune: true }, { manifest })).rejects.toThrow(broken);
+    expect(readlinkSync(target)).toBe(newPath);
+    expect(manifest.localSkillLinks[target]).toBe(newPath);
+  });
+
   it("#3202 keeps a recorded skill link after a failed source scan", async () => {
     const root = join(testDir, "source");
     const source = join(root, "review");

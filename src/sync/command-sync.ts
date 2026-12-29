@@ -1013,6 +1013,13 @@ export async function addCommand(sourcePath: string): Promise<void> {
   const fileName = basename(expanded);
   const target = join(commandsDir, fileName);
   const content = readFileSync(expanded, "utf-8");
+  // The target can be the only copy of a command the owner wrote.
+  if (existsSync(target) && readFileSync(target, "utf-8") !== content) {
+    cliError(
+      `${fileName} already exists. Kept your command: ${target}. To replace it, move that file aside and retry.`,
+    );
+    return;
+  }
   writeFileSync(target, content, "utf-8");
 
   console.log(`${ICON_SUCCESS} Command added: ${fileName}`);

@@ -7824,6 +7824,37 @@ hfb_facts_only() { # the judge preview holds no chat text
   mkdir -p "$T/zz-internal-term/app"; hfb_transcript NEXT-RESULT s1 "$T/zz-internal-term/app"; hfb_facts_only
 }
 
+@test "hook false blocks: chat text of one vendor never goes to the other vendor's program" {
+  hfb_judge_fixture; hfb_block s1; hfb_transcript CLAUDE-NEXT
+  hfb_block codex-1; hfb_codex_chat codex-1
+  hfb judge detached-start-needs-watch; [ "$status" -eq 0 ]
+  grep -q CLAUDE-NEXT "$T/sent-claude"; grep -q CODEX-NEXT "$T/sent-codex"
+  run grep CLAUDE-NEXT "$T/sent-codex"; [ "$status" -eq 1 ]
+  run grep CODEX-NEXT "$T/sent-claude"; [ "$status" -eq 1 ]
+}
+
+@test "hook false blocks: an escaped letter does not hide a private name" {
+  hfb_judge_fixture; hfb_block s1
+  local text
+  for text in 'cat \u0070rivate/report' 'see zz-inte\u0072nal-term'; do
+    hfb_transcript "$text"; hfb_facts_only
+  done
+}
+
+@test "hook false blocks: one judge run keeps the week it started with" {
+  hfb_judge_fixture; hfb_block s1; hfb_transcript NEXT-RESULT
+  cat >"$T/bin/claude" <<STUB
+#!/bin/sh
+if [ "\$1" = auth ]; then echo '{"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}'; exit 0; fi
+cat >/dev/null
+f='$T/home/.local/state/revamp/hook-audit-weeks.tsv'
+sed 's/2026-11-28/2026-12-07/; s/2026-12-04/2026-12-13/' "\$f" | tail -n 1 >>"\$f"
+echo "Verdict: wrong"
+STUB
+  hfb judge detached-start-needs-watch; [ "$status" -eq 0 ]
+  [[ "$output" == *"the whole sample has a mark"* ]]
+}
+
 @test "hook false blocks: sample and list show no private reason" {
   export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07
   hfb_scanners

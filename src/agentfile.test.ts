@@ -755,7 +755,10 @@ describe("applyAgentfile", () => {
     mockLoadState.mockReturnValue(state);
     const result = applyAgentfile(tmpDir, { quiet: true });
     expect(result?.serversAdded).toEqual([]);
-    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(state.mcpServers).toMatchObject([{ declaredBy: [join(realpathSync(tmpDir), "Agentfile")] }]);
+    expect(mockSaveState).toHaveBeenCalledTimes(1);
+    applyAgentfile(tmpDir, { quiet: true });
+    expect(mockSaveState).toHaveBeenCalledTimes(1);
   });
 
   it("adds sources from Agentfile", () => {
@@ -1168,7 +1171,9 @@ describe("applyAgentfile — authoritative mode", () => {
 
     expect(result?.serversRemoved).toEqual([]);
     expect(result?.serversUpdated).toEqual([]);
-    expect(state.mcpServers).toEqual([{ ...custom, env: {}, source: "agentfile" }]);
+    expect(state.mcpServers).toEqual([
+      { ...custom, env: {}, source: "agentfile", declaredBy: [join(realpathSync(tmpDir), "Agentfile.yaml")] },
+    ]);
     expect(state.declinedMcpServers).toEqual(["playwright"]);
   });
 

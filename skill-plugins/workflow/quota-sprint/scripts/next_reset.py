@@ -8,6 +8,7 @@ import http.client
 import json
 import math
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -19,7 +20,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-NY = ZoneInfo("America/New_York")
 PACIFIC = ZoneInfo("America/Los_Angeles")
 DAY = 86400
 AGE = 6 * 3600
@@ -32,6 +32,8 @@ def path():
 
 
 def epoch(value):
+    # Python 3.9 reads only three or six fraction digits.
+    value = re.sub(r"\.(\d+)", lambda m: "." + m[1][:6].ljust(6, "0"), value)
     stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
     if stamp.tzinfo is None:
         raise ValueError("missing time zone")
@@ -39,7 +41,11 @@ def epoch(value):
 
 
 def local(stamp):
-    return dt.datetime.fromtimestamp(stamp, NY)
+    return dt.datetime.fromtimestamp(stamp).astimezone()
+
+
+def pacific_day(stamp):
+    return dt.datetime.fromtimestamp(stamp, PACIFIC).date()
 
 
 def clean(text, limit):
@@ -220,7 +226,7 @@ def describe(cache, now):
     if not answer or not 0 <= now - cache.get("checked", 0) < DAY:
         cause = "answer expired" if answer else "no cached answer"
         answer = {"state": "unknown", "error": cause}
-    elif answer.get("expires", now + 1) <= now:
+    elif min(answer.get(k, now + 1) for k in ("expires", "scheduled_for")) <= now:
         answer = {"state": "none"}
     if cache.get("error"):
         answer["error"] = cache["error"]
@@ -239,8 +245,6 @@ def describe(cache, now):
             for e in cache.get("events", [])
         ):
             answer.update(state="none", confirmed=True)
-        elif ready and now >= ready + DAY:
-            answer["state"] = "none"
         elif ready and now >= ready + AGE:
             answer["fallback"] = True
         elif ready and weekly:
@@ -285,7 +289,11 @@ def valid_cache(cache):
         or type(answer.get("announced_at")) is not int
     ):
         return False
-    if any(type(answer[k]) is not int for k in ("ready", "expires") if k in answer):
+    if any(
+        type(answer[k]) is not int
+        for k in ("ready", "expires", "scheduled_for")
+        if k in answer
+    ):
         return False
     window = cache.get("window")
     if window is not None and any(
@@ -375,9 +383,12 @@ def update(file, rows, now, age, force):
                 if not cache.get("error"):
                     cache["looks"].append(now)
         answer = describe(cache, now)
-        if answer.get("ready") and answer["state"] == "announced":
+        announced = answer["state"] == "announced"
+        if announced and answer["reset_type"] == "regular" and answer.get("day"):
+            # A late announcement has no ready hour. Use the end of its day.
+            ready = answer.get("ready") or answer["scheduled_for"] - 1
             cache.setdefault("notices", {}).setdefault(
-                str(answer["announced_at"]), {"ready": answer["ready"], "seen": now}
+                str(answer["announced_at"]), {"ready": ready, "seen": now}
             )
         cutoff = now - 30 * DAY
         cache["looks"] = [t for t in cache["looks"] if t >= cutoff]
@@ -400,7 +411,7 @@ def report(cache, now):
             if first <= local(t).date() <= today
         }
     )
-    print(f"Looks: {len(days)}/14 days (New York)", *days)
+    print(f"Looks: {len(days)}/14 days (local time)", *days)
     notices = cache.get("notices", {}).copy()
     for event in cache.get("events", []):
         at = event["at"]
@@ -417,7 +428,7 @@ def report(cache, now):
             (
                 k
                 for k, v in notices.items()
-                if v["seen"] <= at and abs(v["ready"] - at) <= DAY
+                if v["seen"] <= at and pacific_day(v["ready"]) == pacific_day(at)
             ),
             None,
         )
@@ -474,6 +485,8 @@ def main():
         if line(answer):
             print(line(answer))
     elif args.json:
+        if "text" in answer:
+            answer["feed_data"] = {k: answer.pop(k) for k in ("text", "author", "url")}
         print(json.dumps(answer))
     else:
         print(answer["state"], line(answer))

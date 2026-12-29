@@ -109,6 +109,18 @@ beforeEach(() => {
 });
 
 describe("init", () => {
+  it("keeps a rediscovered server's project owners and personal fallback", async () => {
+    const found = { name: "example", command: "project", args: [], env: {}, source: "discovered" };
+    const personalSettings = { command: "personal", source: "user" as const, args: [], env: {} };
+    const saved = { ...found, source: "agentfile", declaredBy: ["/project/Agentfile.yaml"], personalSettings };
+    mockLoadState.mockReturnValue({ agents: [], catalogVersion: "0", mcpServers: [saved] });
+    mockDetectAgents.mockReturnValue([{ name: "codex", detected: true, skillsDir: "skills" }]);
+    mockDiscoverAllSkills.mockReturnValue(new Map());
+    mockDiscoverMcpServers.mockReturnValue([found]);
+    await init({ skipInstall: true, skipSync: true });
+    expect(mockSaveState).toHaveBeenCalledWith(expect.objectContaining({ mcpServers: [saved] }));
+  });
+
   it("refreshes recommended install + sync when state already exists (no more 'already initialized' early exit)", async () => {
     // Previously `init` exited early with "already initialized" when state existed,
     // forcing users to manually run `install --recommended && sync` to refresh.

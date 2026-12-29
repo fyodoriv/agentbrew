@@ -1,6 +1,8 @@
 import io
 import json
+import os
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -143,7 +145,7 @@ class ResetCases(unittest.TestCase):
         self.assertEqual(late["target"], self.row()["reset"])
         self.assertIn("unconfirmed", reset.line(late))
         self.assertEqual(reset.describe(cache, self.now + 86401)["state"], "unknown")
-        passed = answer["scheduled_for"] + 60
+        passed = answer["scheduled_for"] - 60
         self.assertTrue(reset.describe(cache, passed)["fallback"])
         for used, shift in [(59, 0), (65, 3601), (60, 3600)]:
             copy = cache.copy()
@@ -309,3 +311,88 @@ class ResetCases(unittest.TestCase):
             fetch.assert_called_once()
             self.assertEqual(reset.path().stat().st_mode & 0o777, 0o600)
             self.assertEqual(len(reset.load(reset.path())["looks"]), 1)
+
+    def test_report_matches_late_announcement(self):
+        event = self.status["data"]["scheduled_reset"]
+        event["announced_at"] = "2027-01-14T02:00:00Z"
+        seen = reset.epoch("2027-01-14T02:30:00Z")
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(reset, "path", return_value=Path(root) / "state"),
+        ):
+            answer = reset.parse(self.status, self.history, seen)
+            reset.save(reset.path(), {"looks": [], "answer": answer, "checked": seen})
+            reset.check([], seen)
+            cache = reset.load(reset.path())
+        cache["events"] = [{"at": seen + 5400, "used": 40}]
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            reset.report(cache, seen + 7200)
+        self.assertIn("announced 2.0h ahead", out.getvalue())
+
+    def test_passed_day_is_cleared(self):
+        self.status["data"]["scheduled_reset"]["announced_at"] = "2027-01-13T23:00:00Z"
+        answer = reset.parse(self.status, self.history, self.now)
+        end = answer["scheduled_for"]
+        cache = {"answer": answer, "checked": end - 60}
+        self.assertEqual(reset.describe(cache, end - 1)["state"], "announced")
+        self.assertEqual(reset.describe(cache, end)["state"], "none")
+
+    def test_times_use_machine_zone(self):
+        self.addCleanup(time.tzset)
+        with patch.dict(os.environ, {"TZ": "Asia/Tokyo"}):
+            time.tzset()
+            self.assertEqual(reset.local(self.now).strftime("%H %Z"), "23 JST")
+
+    def test_any_fraction_length_is_read(self):
+        with patch.object(reset.dt, "datetime", wraps=reset.dt.datetime) as stamps:
+            for given, read in (("1", "100000"), ("123456789", "123456")):
+                stamp = f"2027-01-13T14:00:00.{given}Z"
+                self.assertEqual(reset.epoch(stamp), self.now)
+                stamps.fromisoformat.assert_called_with(
+                    f"2027-01-13T14:00:00.{read}+00:00"
+                )
+
+    def test_json_marks_feed_words(self):
+        answer = reset.parse(self.status, self.history, self.now)
+        cache = {"looks": [], "answer": answer, "checked": self.now}
+        with (
+            patch.object(reset, "load", return_value=cache),
+            patch.object(reset, "check", return_value=reset.describe(cache, self.now)),
+            patch("usage.orca_accounts", return_value={}),
+            patch("usage.read", return_value=[]),
+            patch("sys.argv", ["reader", "--json"]),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            reset.main()
+        result = json.loads(out.getvalue())
+        self.assertNotIn("text", result)
+        self.assertEqual(result["feed_data"]["text"], answer["text"])
+
+    def test_report_matches_only_its_own_day(self):
+        notices = {}
+        for day, key in (("13", "1"), ("14", "2")):
+            ready = reset.epoch(f"2027-01-{day}T22:21:00Z")
+            notices[key] = {"ready": ready, "seen": ready - 3600}
+        at = ready - 1200
+        cache = {"looks": [], "notices": notices, "events": [{"at": at, "used": 40}]}
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            reset.report(cache, at + reset.DAY)
+        self.assertIn("seen 0.7h ahead", out.getvalue())
+        first = reset.local(notices["1"]["ready"]).isoformat()
+        self.assertIn(f"{first} unconfirmed", out.getvalue())
+
+    def test_first_check_after_reset_saves_no_notice(self):
+        answer = reset.parse(self.status, self.history, self.now)
+        at = answer["ready"]
+        cache = {"looks": [], "answer": answer, "checked": at}
+        cache["events"] = [{"at": at, "used": 40}]
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(reset, "path", return_value=Path(root) / "state"),
+        ):
+            reset.save(reset.path(), cache)
+            reset.check([], at + 60)
+            cache = reset.load(reset.path())
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            reset.report(cache, at + reset.DAY)
+        self.assertNotIn("unconfirmed", out.getvalue())

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -201,10 +201,79 @@ it("adopts an unchanged legacy MCP entry on project apply and still prunes uncla
   });
 });
 
+it("retains workspace-only MCP state through the project apply without a generated file", () => {
+  withMcpState((project, machine) => {
+    const generated = join(machine, "generated");
+    mkdirSync(generated);
+    const temporary = join(machine, "workspace-Agentfile.yaml");
+    const selected = { quiet: true, scopeAgentfileContent: true, syncModules: ["mcp"] };
+    const workspace = { ...selected, authoritative: true, agentfileBaseDir: generated };
+    writeFileSync(temporary, "mcp: [{name: example, command: merged}]");
+    expect(applyAgentfile(temporary, workspace)?.serversAdded).toEqual(["example"]);
+    rmSync(temporary);
+    applyAgentfile(project, selected);
+    const file = join(realpathSync(generated), "workspace-Agentfile.yaml");
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "merged", declaredBy: [file] }]);
+    writeFileSync(temporary, "mcp: []");
+    expect(applyAgentfile(temporary, workspace)?.serversRemoved).toEqual(["example"]);
+  });
+});
+
+it.each(["bare repository", "main without an Agentfile"])("accepts worktree servers for a %s", (kind) => {
+  withMcpState((main, worktree) => {
+    const git = kind === "bare repository" ? main : join(main, ".git");
+    writeFileSync(join(worktree, ".git"), `gitdir: ${join(git, "worktrees", "feature")}\n`);
+    expect(applyMcp(worktree, "local")?.serversAdded).toEqual(["example"]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "local" }]);
+  });
+});
+
+it.each([
+  "user",
+  "discovered",
+])("restores the original %s MCP transport and headers after a project override", (source) => {
+  withMcpState((project, machine) => {
+    const original = {
+      name: "example",
+      source,
+      command: "",
+      args: [],
+      env: {},
+      url: "https://tools.example.com/mcp",
+      headers: { "X-Example": "Keep-Case" },
+    };
+    stateModuleDiskIO.write({ ...defaultState(), mcpServers: [original] });
+    applyMcp(project, "local");
+    applyMcp(machine, undefined, true);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "local" }]);
+    expect(applyMcp(project)?.serversRemoved).toEqual([]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([original]);
+  });
+});
+
+it.each([true, false])("merges overlapping MCP claims at save time (existing server: %s)", (existing) => {
+  withMcpState((project, other) => {
+    const server = { name: "example", source: "agentfile", command: "base", args: [], env: {} };
+    const base = existing ? [server] : [];
+    stateModuleDiskIO.write({ ...defaultState(), mcpServers: base });
+    const slow = createStateManager(stateModuleDiskIO);
+    const snapshot = slow.load()!;
+    const first = join(realpathSync(project), "Agentfile.yaml");
+    const second = join(realpathSync(other), "Agentfile.yaml");
+    snapshot.mcpServers = [{ ...server, command: "slow", declaredBy: [first] }];
+    createStateManager(stateModuleDiskIO).update((state) => {
+      state.mcpServers = [{ ...server, command: "fast", declaredBy: [second] }];
+    });
+    slow.save(snapshot);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "slow", declaredBy: [second, first] }]);
+    applyMcp(project);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "fast", declaredBy: [second] }]);
+  });
+});
+
 it("skips a linked worktree even when the main checkout declares only MCP servers", () => {
   withMcpState((project, worktree) => {
     writeFileSync(join(worktree, ".git"), `gitdir: ${join(project, ".git", "worktrees", "feature")}\n`);
-    expect(applyMcp(worktree, "temporary")?.serversAdded).toEqual([]);
     applyMcp(project, "stable");
     expect(applyMcp(worktree, "temporary")?.serversUpdated).toEqual([]);
     expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([
@@ -226,8 +295,8 @@ it("preserves discovered servers, managed memory and saved settings for an unkno
     expect(applyAgentfile(machine, { quiet: true, authoritative: true })?.serversRemoved).toEqual([]);
     expect(stateModuleDiskIO.read()?.mcpServers).toEqual([discovered, unknown, memory]);
     applyMcp(project, "local");
-    expect(applyMcp(project)?.serversRemoved).toEqual(["example"]);
-    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([unknown, memory]);
+    expect(applyMcp(project)?.serversRemoved).toEqual([]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([discovered, unknown, memory]);
   });
 });
 

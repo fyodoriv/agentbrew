@@ -1,0 +1,35 @@
+name: Focused review regressions
+on:
+  push:
+    branches: [ci/agentbrew-3197-proof]
+permissions:
+  contents: read
+env:
+  DO_NOT_TRACK: "1"
+  AGENTBREW_EVENTS: "0"
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Confirm the baseline failures
+        run: |
+          git restore --source=59ccd9f31ad6dfd28e7b9d9e2328a2f72611d481 -- src/portable.ts src/cli.ts
+          result="$RUNNER_TEMP/red.json"
+          if npx vitest run src/portable.test.ts src/cli-sync-build-health.test.ts -t 'one-dot credentials|lists known modules' --reporter=json --outputFile="$result"; then
+            exit 1
+          fi
+          jq -e '[.testResults[].assertionResults[] | select(.status=="failed") | .title] | sort | length==2 and any(startswith("rejects one-dot")) and any(startswith("lists known modules"))' "$result"
+      - name: Check the repairs and pull diagnostic
+        if: success() || failure()
+        run: |
+          git restore --source=HEAD -- src/portable.ts src/cli.ts
+          npx vitest run src/portable.test.ts src/cli-sync-build-health.test.ts src/sync/pull-source-caches.test.ts -t 'one-dot credentials|lists known modules|reports Agentfile refusal|checks assignments in Markdown|exports every tracked Markdown|a failed workspace'

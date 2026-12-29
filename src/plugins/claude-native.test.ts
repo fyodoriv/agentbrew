@@ -1156,6 +1156,26 @@ describe("scoped native facet publication", () => {
     expect(console.log).toHaveBeenCalledWith("Restored the fixture-server launcher.");
   });
 
+  it("explains how to retry launcher publication after a failed pull", async () => {
+    const { buildProgram } = await import("../cli.js");
+    const { update } = await import("../update.js");
+    const prior = process.exitCode;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      installFacetFixture();
+      vi.mocked(update).mockImplementationOnce(async () => {
+        process.exitCode = 1;
+      });
+      await buildProgram().exitOverride().parseAsync(["node", "test", "sync", "--pull", "--no-recommended"]);
+      expect(process.exitCode).toBe(1);
+      expect(existsSync(nativeFacetPaths().launcher)).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/launchers.*agentbrew sync --pull/));
+    } finally {
+      warn.mockRestore();
+      process.exitCode = prior;
+    }
+  });
+
   it("keeps both sync routes out of an interrupted publication", async () => {
     installFacetFixture();
     const owner = join(home, ".agentbrew-native-publication.lock");

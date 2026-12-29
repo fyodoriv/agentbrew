@@ -15,8 +15,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
       - run: npm ci
-      - run: npx vitest run src/install-script.test.ts src/sync/board-sync.test.ts src/hooks/deploy-only.test.ts src/plugins/claude-native.test.ts src/sync/hooks-sync.test.ts src/cli-sync-pull.test.ts
+      - name: Reproduce review findings on the test-only revision
+        run: |
+          git switch --detach c1f70f0cf7fe6bab0530a42b4d9949247ff9978d
+          if npx vitest run src/settings.test.ts src/install-script.test.ts src/sync/board-sync.test.ts src/hooks/deploy-only.test.ts src/plugins/claude-native.test.ts -t 'keeps saved|keeps repair off|skips excluded Codex|protective hook linked|retry launcher publication'; then
+            echo "Expected the review cases to fail before the fix."
+            exit 1
+          fi
+      - name: Check the repaired revision
+        run: |
+          git switch --detach "$GITHUB_SHA"
+          npx vitest run src/settings.test.ts src/install-script.test.ts src/sync/board-sync.test.ts src/hooks/deploy-only.test.ts src/plugins/claude-native.test.ts src/sync/hooks-sync.test.ts src/cli-sync-pull.test.ts

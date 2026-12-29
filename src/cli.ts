@@ -348,7 +348,11 @@ async function runPreparedSync(
 ): Promise<boolean> {
   const early = await handleSyncEarlyExits(options);
   if (early === "stopped") return false;
-  if (early === "deployed" && process.exitCode) return true;
+  if (early === "deployed" && process.exitCode) {
+    if (!options.dryRun)
+      console.warn("Pull failed. Plugin launchers were not refreshed. Fix the errors and rerun agentbrew sync --pull.");
+    return true;
+  }
 
   const syncModules = options.only === undefined ? undefined : modules.map(({ name }) => name);
   if (!options.dryRun && !(await emitNativePluginOutput(syncModules))) return false;

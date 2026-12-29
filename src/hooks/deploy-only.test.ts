@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
@@ -76,6 +76,26 @@ hooks:
   await run();
   expect(readFileSync(settings, "utf8")).toContain("team-note");
   expect(readFileSync(join(defaultDeployDir(), "team-note.sh"), "utf8")).toBe(script);
+});
+
+it("keeps a protective hook linked to a working script when the copy fails", async () => {
+  writeFileSync(overlay, "version: 1\n");
+  const target = join(defaultDeployDir(), "sample.sh");
+  const working = join(root, "working.sh");
+  await syncHooks({ quiet: true });
+  writeFileSync(working, script);
+  rmSync(target);
+  symlinkSync(working, target);
+  const logger = { ...createLogger(true), warn: vi.fn() };
+  try {
+    await syncHooks({}, { logger });
+    expect(logger.warn.mock.calls.flat().join("\n")).toContain("Keeping the installed sample.sh");
+    expect(readFileSync(join(homedir(), ".claude", "settings.json"), "utf8")).toContain("sample");
+    expect(readlinkSync(target)).toBe(working);
+    expect(readFileSync(working, "utf8")).toBe(script);
+  } finally {
+    rmSync(target, { force: true });
+  }
 });
 
 it("removes the registration and keeps the script through repeated pruning", async () => {

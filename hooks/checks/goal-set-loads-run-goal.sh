@@ -73,6 +73,12 @@ SESSION_ID="$(json_get "$INPUT" '.session_id')"
 case "$SESSION_ID" in
   "" | *[!A-Za-z0-9_-]*) SESSION_ID="" ;;
 esac
+# Oversized IDs are display placeholders only. Never use them as state file names.
+context_id="$SESSION_ID"
+if (( ${#SESSION_ID} > 100 )); then
+  context_id='<session_id>'
+  SESSION_ID=""
+fi
 
 CONDITION="${PROMPT#/goal}"
 CONDITION="${CONDITION#"${CONDITION%%[![:space:]]*}"}"
@@ -115,20 +121,20 @@ fi
 # Count bytes even for non-ASCII paths. Keep long overrides from crowding out the rules.
 goal_context() {
   local LC_ALL=C paths="" source="" text
-  text="First load the run-goal skill. Post the contract. Before execution, create a plan artifact in outputs, update the same artifact at each milestone and reuse on resume. Private or no tools? Give private local report path and reason. Goal check line with evidence when a criterion changes, and for each criterion at the end. 3 judges at 8/10+ each. Retro skill edits in scope for every goal. Ship only with standing approval or explicit consent. Try writing first. If read-only, cite error and task in a repo you can write. Retro and closing message: Accomplished:, Why useful:, Next task:."
+  text="First load the run-goal skill. Post the contract. Before execution, create a plan artifact in outputs, update the same artifact at each milestone and reuse on resume. Private or no tools? Give private local report path and reason. Goal check line with evidence when a criterion changes, and for each criterion at the end. Run judges by the run-goal rules. Retro skill edits in scope for every goal. Ship only with standing approval or explicit consent. Try writing first. If read-only, cite error and task in a repo you can write. Retro and closing message: Accomplished:, Why useful:, Next task:."
   if [ -n "$SOURCE_DIR" ]; then
     source=" run-goal source: $SOURCE_DIR"
   fi
-  if [ -n "$SESSION_ID" ]; then
-    paths=" Write (pre-approved): $STATE_DIR/$SESSION_ID.contract.md before edits and $STATE_DIR/$SESSION_ID.retro.md at close."
-    if (( ${#text} + ${#paths} + ${#source} > 1000 )); then
-      paths=" Write (pre-approved) under $STATE_DIR/$SESSION_ID with suffix .contract.md before edits and .retro.md at close."
-      if (( ${#text} + ${#paths} + ${#source} > 1000 )); then
-        paths=" Write (pre-approved) in RUN_GOAL_STATE_DIR with prefix $SESSION_ID and suffix .contract.md before edits or .retro.md at close."
+  if [ -n "$context_id" ]; then
+    paths=" Write (pre-approved): $STATE_DIR/$context_id.contract.md before edits and $STATE_DIR/$context_id.retro.md at close."
+    if (( ${#text} + ${#paths} + ${#source} >= 1000 )); then
+      paths=" Write (pre-approved) under $STATE_DIR/$context_id with suffix .contract.md before edits and .retro.md at close."
+      if (( ${#text} + ${#paths} + ${#source} >= 1000 )); then
+        paths=" Write (pre-approved) in RUN_GOAL_STATE_DIR with prefix $context_id and suffix .contract.md before edits or .retro.md at close."
       fi
     fi
   fi
-  if (( ${#text} + ${#paths} + ${#source} > 1000 )); then source=""; fi
+  if (( ${#text} + ${#paths} + ${#source} >= 1000 )); then source=""; fi
   CONTEXT="$text$paths$source"
 }
 goal_context

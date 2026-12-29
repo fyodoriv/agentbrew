@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -37,6 +37,22 @@ describe("load-project-context skill contract", () => {
       expect(listing.match(/^ {2}(?:AGENTS|CLAUDE)\.md$/gm)).toEqual(
         linked ? ["  AGENTS.md"] : ["  AGENTS.md", "  CLAUDE.md"],
       );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  // The old scan still compared hidden aliases and removed them from the overflow count.
+  it("stops comparing file identities when the listing is full", () => {
+    const repo = mkdtempSync(join(tmpdir(), "guides-"));
+    try {
+      const docs = join(repo, "docs");
+      mkdirSync(docs);
+      for (let i = 0; i < 40; i++) writeFileSync(join(docs, `design-${i}.md`), "guide");
+      symlinkSync("design-0.md", join(docs, "design-extra.md"));
+      const listing = execFileSync("bash", ["templates/scripts/load-project-context.sh", repo], { encoding: "utf8" });
+      expect(listing).toContain("+1 more (capped at 40 entries)");
+      expect(listing).not.toContain("design-extra.md");
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

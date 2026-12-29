@@ -41,6 +41,11 @@ listed_files=()
 
 # Keep the first name for each physical file, including hard links.
 add_file() {
+  # Hidden names count toward overflow without any file identity checks.
+  if [ "${#entries[@]}" -ge "$MAX_ENTRIES" ]; then
+    entries+=("$1")
+    return 0
+  fi
   local j=0
   while [ "$j" -lt "${#listed_files[@]}" ]; do
     [[ "$root/$1" -ef "$root/${listed_files[$j]}" ]] && return 0

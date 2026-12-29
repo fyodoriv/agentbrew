@@ -1,14 +1,17 @@
 ---
 name: competitor-spot-check
 description: >
-  Search the current repo's `competitors/` and `docs/competition/` directories for prior art on a proposed feature, before filling the `Competitor prior art` field in a PR body or before proposing the feature at all. "Have competitors shipped this?" Don't use for strategy or adding competitors.
+  Search the current repo's `competitors/` and `docs/competition/` directories for prior art on a proposed feature.
+  Use for review of a pull request with a missing citation or "Have competitors shipped this?" Don't use for strategy or adding competitors.
 ---
 
 # competitor-spot-check
 
+Search before filling the `Competitor prior art` field in a PR body or before proposing the feature at all.
+
 Use when about to propose a feature, when filling a PR's `## Vision trace` block, when reviewing a PR that lacks a citation, or when a user mentions "have competitors shipped this." Don't use for general competitive analysis (that's `strategic-review`, if installed) or for adding a new competitor to the corpus (that's `companion-competitor-watch`).
 
-> The companion to the `pr-vision-trace` CI gate. Greps the repo's competitive corpus for a feature name and surfaces prior art so the agent / human filling the PR's `Competitor prior art` field has something concrete to cite.
+> The companion to the `pr-vision-trace` CI gate. It surfaces prior art so the agent / human filling the PR's `Competitor prior art` field has something concrete to cite.
 
 ## Why this exists
 
@@ -80,12 +83,12 @@ The CI gate accepts both forms (≥3 chars of substantive text); the difference 
 
 - **Repo has no competitive corpus**: the script reports `no competitive corpus in this repo`. The PR template's competitor line should then say `N/A — repo has no competitive corpus (deployment manifest / pure tooling)`. That's a legitimate opt-out.
 - **Feature description has only stopwords**: the script asks for more specific terms.
-- **Competitor docs are huge** (mcpm-sh-vs-agentbrew.md is 49 KB): the script greps with `-l` to surface file matches, then with `-n` to get line context. Hit count is meaningful even when content is too long to print.
+- **Competitor docs are huge**: the script greps with `-l` to surface file matches, then with `-n` to get line context. Hit count is meaningful even when content is too long to print.
 
 ## Relationship to the larger system
 
 - The `load-project-context` rule + Claude Code SessionStart hook auto-load the competitive corpus into context at session start.
-- `companion-competitor-watch` keeps the corpus refreshed (filed P3 tasks when a competitor ships something new).
+- `companion-competitor-watch` keeps the corpus refreshed.
 - `competitor-spot-check` (this skill) is the query layer over the loaded corpus.
 - `pr-vision-trace` CI gate enforces that every PR body cites the result.
 

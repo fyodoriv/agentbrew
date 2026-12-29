@@ -84,6 +84,7 @@ The hook runs the installed
 `~/.config/agentbrew/scripts/load-project-context.sh` at the repository root.
 It adds a document list and a reminder to use the configured memory tools.
 When guide names link to the same file, only the first name in reading order appears.
+Once the list is full, the helper counts remaining names without comparing files.
 The agent performs recall through those tools. The interpreter
 starts with an isolated environment before any modules load. This hook uses
 Perl and skips the shared endpoint PATH bootstrap. The helper
@@ -828,9 +829,11 @@ other clear aliases, and on machines where `run-goal` is not installed. So
 installing the skill (`agentbrew install run-goal`) is the only opt-in step.
 New to goals? The skill opens with a "Quick start" (see
 `skill-plugins/workflow/run-goal/SKILL.md`).
-The reminder fits in 1,000 bytes. It names the contract and retro files,
-includes the skill source for normal UUID sessions and keeps the session
-ID even when a long state path needs a shorter prefix. Try the retro update first. If the write fails,
+The reminder stays below 1,000 bytes and refers to the configured run-goal
+judge rules. It names the contract and retro files and includes the skill
+source for normal UUID sessions. IDs over 100 characters appear as
+`<session_id>` and do not create session files.
+Try the retro update first. If the write fails,
 record the error and a task in a writable repo.
 In real `claude -p` sessions, `/goal <condition>` made the agent call the
 `run-goal` skill as its first tool in 3 of 3 runs. With

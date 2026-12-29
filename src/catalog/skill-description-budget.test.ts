@@ -51,6 +51,11 @@ describe("S29 skill descriptions", () => {
     }
   });
 
+  // The review trigger used to appear only after the skill had already loaded.
+  it("routes reviews with missing citations to competitor-spot-check", () => {
+    expect(description("competitor-spot-check")).toContain("review of a pull request with a missing citation");
+  });
+
   it.each(routes)("keeps the trigger and exclusion for %s", (name, trigger, exclusion) => {
     const [when, avoid] = description(name).split(/don't use/i);
     expect(when).toContain(trigger);

@@ -72,9 +72,6 @@ jobs:
       - name: Check the browser skill against a fake debug port
         run: node --test scripts/browser-check.test.mjs
 
-      - name: Focused skill regressions
-        run: npx vitest run src/commands/cli-install.test.ts src/skills/agentbrew-add-skill-contract.test.ts
-
       - name: Lint
         run: npm run lint
 

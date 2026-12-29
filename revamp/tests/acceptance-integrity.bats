@@ -7770,6 +7770,21 @@ hfb_facts_only() { # the judge preview holds no chat text
   done
 }
 
+@test "hook false blocks: an escaped new line or tab does not hide a private name" {
+  hfb_judge_fixture; hfb_block s1
+  local name gap file="$T/home/.claude/projects/p/s1.jsonl"
+  for name in private data; do
+    for gap in $'\n' $'\n\t'; do
+      hfb_transcript NEXT-RESULT
+      jq -c --arg c "cd ~/apps/x$gap$name/report.sh" 'walk(if . == "INPUT-SENTINEL" then $c else . end)' "$file" >"$file.new"
+      mv "$file.new" "$file"; hfb_facts_only
+    done
+  done
+  # a result can hold escaped text too: the private pattern reads it unescaped
+  printf "OSS_READINESS_INTERNAL_PATTERN='(^|[^a-z])zz-internal-term'\n" >"$T/home/.config/oss-readiness/oss-readiness.env"
+  hfb_transcript '{"out":"a\nzz-internal-term"}'; hfb_facts_only
+}
+
 @test "hook false blocks: sample and list show no private reason" {
   export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07
   hfb_scanners

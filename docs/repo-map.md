@@ -120,8 +120,8 @@ shared-rules.md                  →  rules-sync.ts                →  Managed 
                                                                       `HEADED_RULE_AGENTS` (native-rules.ts) get a heading.
                                                                       Status checks the same writer.
 ~/.config/agentbrew/commands/    →  command-sync.ts              →  Source text written by agentbrew, through each
-                                                                      agent's transform
-installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
+                                                                      detected agent's transform
+installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — skip excluded and readsFrom agents)
 install <name> --refresh        →  skills/targeted-refresh.ts  →  verified staged directory exchange (no sync)
                                  →  repair.ts                    →  Failed skill destinations in the repair summary
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.

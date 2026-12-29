@@ -1262,8 +1262,8 @@ function preserveUnavailableSkillPaths(
       .map(([dest]) => dest),
   );
   for (const directory of dirs) protectUnavailableSkillEntries(paths, directory, unavailable, names);
-  // Even a readable winner may change when the missing part of the scan returns.
-  for (const dest of partialTargets ?? []) if (!isMissingTarget(dest)) paths.add(dest);
+  // Keep working destinations. Links into failed sources are protected above even if broken.
+  for (const dest of partialTargets ?? []) if (existsSync(dest)) paths.add(dest);
   return paths;
 }
 

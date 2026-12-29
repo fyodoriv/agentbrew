@@ -282,7 +282,7 @@ The prompt, the assistant's text and the tool input are never sent. The home fol
 
 **Finding the decision in the chat.** A call counts only when it is the one match: the row's tool, the same turn (between two user messages), and at most 120 seconds before the row. Hook feedback counts only where the program writes it: a tool result or a system record. A user message that quotes a hook never counts. It never guesses:
 
-- No chat is found, two agents hold the session, two hooks acted within the same second, or none or several places fit: the decision is marked `not-judged:<reason>`. Expect this often for a would-block of a Stop hook: its row names no tool.
+- No chat is found, two agents hold the session, two hooks acted within the same second (would-blocks only), or none or several places fit: the decision is marked `not-judged:<reason>`. Expect this often for a would-block of a Stop hook: its row names no tool.
 - Nothing after the next user message is used.
 - The next rows of the same seeded order replace a left-out one in the sample. The `replaced` column of `report` counts them.
 - A mark by the owner always wins. The judge keeps every existing mark. One judge run works at a time, and `--limit N` allows at most N model calls.

@@ -147,6 +147,14 @@ def exit_of(text):
     return found.group(1) if found else None
 
 
+HOOK_MARK = re.compile(r"\[hook [\w.-]+\]")
+
+
+def proven(result):
+    """A success the program itself shows. Claude and Kimi flag a failure; Codex gives an exit code."""
+    return result.get("proven", not result["error"])
+
+
 def codex_events(entry):
     at = seconds(entry.get("timestamp"))
     body = entry.get("payload")
@@ -164,8 +172,10 @@ def codex_events(entry):
                "input": as_text(body.get("input") or body.get("arguments") or body.get("action"))}
     elif kind.endswith("_call_output"):
         text = text_of(body.get("output"))
+        code = exit_of(text)
         yield {"kind": "result", "t": at, "id": body.get("call_id"), "text": text,
-               "error": exit_of(text) not in (None, "0")}
+               "error": code not in (None, "0"),
+               "proven": code == "0" and not HOOK_MARK.search(text)}  # a refused call has no exit code
     elif kind == "message":
         yield from message_events(at, body.get("role"), text_of(body.get("content")))
 
@@ -346,15 +356,21 @@ def facts(hook, decision, epoch, tool, events=None, index=None, call=None):
         passed = "no"
         result = result_of(events, call) if call else None
         if result:
-            status = exit_of(result["text"]) or ("error" if result["error"] else "0")
+            if HOOK_MARK.search(result["text"]) and not proven(result):
+                status = "blocked"
+            else:
+                status = exit_of(result["text"]) or ("error" if result["error"] else
+                                                     "0" if proven(result) else "unknown")
         for later in events[index + 1:]:
             if later["kind"] == "user":
                 break
             if call and later["kind"] == "call" and (later["name"], later["input"]) == (call["name"], call["input"]):
                 done = result_of(events, later)
-                if done and not done["error"]:
+                if done and proven(done):
                     passed, until = "yes", str(max(0, done["t"] - epoch))
                     break
+                if done and not done["error"] and not HOOK_MARK.search(done["text"]):
+                    passed = "unknown"  # no refusal, no failure and no proof
     kind = "refusal" if decision == "block" else "would-block"
     return (f"Hook: {hook}\nOnly facts are given. The chat text stays on this computer.\nKind: {kind}\n"
             f"Tool: {tool if tool == 'none' else tool_name(tool)}\nExit status: {status}\n"
@@ -395,9 +411,9 @@ def decide(row):
                 f"Hook reason:\n{shorten(logged)[:200]}\nNext tool: {after_name}\n"
                 f"Result of the next call:\n{shorten(after_text)}\n")
         shown = [logged, last, after_text]
-    raw = "\n".join(part for part in shown if part)  # the full text, for the scans
     shown += [e["text"] for e in events if e["kind"] == "cwd"]
     shown += [e["input"] for e in (call, following) if e]
+    raw = "\n".join(part for part in shown if part)  # all of it for the local scans; inputs are not sent
     if vendor not in OVERRIDES:  # Kimi: facts only, always
         return "codex", None, known, ""
     if names_another(vendor, found) or any(private_folder(part) for part in shown):

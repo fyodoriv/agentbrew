@@ -109,7 +109,8 @@ marks() {
 
 # Every would-block row of a real session: id, epoch, timestamp, hook, session,
 # reason, decision, rank, crowded, tool. Block rows too once an audit week exists.
-# The id is the first 12 hex digits of the row's sha256; the rank orders the
+# The id is the first 12 hex digits of the row's sha256 (an equal later row adds
+# its number); the rank orders the
 # random sample (fixed seed). crowded is 1 when another hook blocked or would
 # have blocked in the same session and second. A wanted row that cannot be parsed
 # fails the read: it could be a decision.
@@ -120,7 +121,7 @@ rows() {
 import calendar, hashlib, json, re, sys, time
 wanted = sys.argv[1].split(",")
 needles = [b"\"would-block\"", b"\"block\""]
-rows, acted = [], {}
+rows, acted, equal = [], {}, {}
 for raw in sys.stdin.buffer:
     if not any(n in raw for n in needles):
         continue
@@ -149,7 +150,10 @@ for raw in sys.stdin.buffer:
         continue
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", hook):
         sys.exit(3)
-    ident = hashlib.sha256(raw).hexdigest()[:12]
+    # Equal rows (whole seconds) are told apart by their place among the equal ones.
+    # That place stays when the log rotates; the first keeps the plain id.
+    equal[raw] = place = equal.get(raw, 0) + 1
+    ident = hashlib.sha256(raw if place == 1 else raw + b"#%d" % place).hexdigest()[:12]
     rows.append(((session, epoch), [ident, str(epoch), ts[:19] + "Z", hook, session,
                  clean(row.get("reason", "")), row["decision"],
                  hashlib.sha256(("1675:" + ident).encode()).hexdigest()[:16]],

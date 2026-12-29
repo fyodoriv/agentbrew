@@ -85,14 +85,14 @@ jobs:
           printf 'scope=gate-%s-%s-%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Restore the gate step cache
-        # Only the fixture job can start from a previous snapshot. Verification
-        # looks for this attempt's passes and runs the full plan on a miss.
+        # Re-running failed jobs can reuse an earlier attempt of this run.
+        # Only the fixture job can restore passes from other runs.
         if: steps.gate-image.outputs.scope != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gate-cache
           key: ${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}-hook-fixtures
-          restore-keys: ${{ github.job == 'hook-fixtures' && format('{0}-', steps.gate-image.outputs.scope) || '' }}
+          restore-keys: ${{ steps.gate-image.outputs.scope }}-${{ github.job == 'verify' && format('{0}-', github.run_id) || '' }}
 
       - name: Prepare the gate trace and cache
         run: |
@@ -114,8 +114,14 @@ jobs:
           printf 'VERIFY_PLAN=%s/gate-probe.plan\nNO_CACHE=1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Gate (npm run verify)
+        if: needs.hook-fixtures.result != 'failure'
         timeout-minutes: ${{ inputs.gate_timeout_probe && 1 || 40 }}
         run: npm run verify
+
+      - name: Run remaining checks after a fixture failure
+        if: needs.hook-fixtures.result == 'failure'
+        timeout-minutes: 40
+        run: npm run verify -- --without-hook-fixtures
 
       - name: Record an interrupted gate step
         if: always() && env.AGENTBREW_GATE_TRACE != ''
@@ -151,7 +157,7 @@ jobs:
   verify:
     name: verify (macos-latest)
     needs: hook-fixtures
-    if: ${{ !inputs.gate_timeout_probe }}
+    if: ${{ !cancelled() && !inputs.gate_timeout_probe }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps: *verify-steps

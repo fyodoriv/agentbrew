@@ -488,6 +488,7 @@ describe("hosted workflows", () => {
     const hooks = jobs["hook-fixtures"];
     expect(hooks?.["runs-on"]).toBe("macos-latest");
     expect(hooks.if).toBe("${{ !inputs.gate_timeout_probe }}");
+    expect(jobs.verify.if).toBe("${{ !cancelled() && !inputs.gate_timeout_probe }}");
     expect(hooks.steps).toEqual(jobs.verify.steps);
     const plan = hooks.steps.find((step) => step.if === "github.job == 'hook-fixtures'");
     const gate = readFileSync(join(workflowsDir, "..", "..", "scripts", "verify.sh"), "utf8");
@@ -503,7 +504,9 @@ describe("hosted workflows", () => {
     ]);
     const verify = jobs.verify.steps.find((s) => s.run === "npm run verify");
     expect(verify).toBeDefined();
-    expect(verify?.if).toBeUndefined();
+    expect(verify?.if).toBe("needs.hook-fixtures.result != 'failure'");
+    const rest = jobs.verify.steps.find((s) => s.run === "npm run verify -- --without-hook-fixtures");
+    expect(rest?.if).toBe("needs.hook-fixtures.result == 'failure'");
     const uploads = hooks.steps.filter((s) => s.with?.name?.includes("macos-latest-attempt-"));
     expect(uploads.map((s) => s.with?.name)).toEqual([
       "hook-fixtures-macos-latest-attempt-${{ github.run_attempt }}",
@@ -528,7 +531,7 @@ describe("hosted workflows", () => {
       "${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}-hook-fixtures",
     );
     expect(restore?.with["restore-keys"]).toBe(
-      "${{ github.job == 'hook-fixtures' && format('{0}-', steps.gate-image.outputs.scope) || '' }}",
+      "${{ steps.gate-image.outputs.scope }}-${{ github.job == 'verify' && format('{0}-', github.run_id) || '' }}",
     );
     expect(restoreIndex).toBeLessThan(gate);
     expect(saveIndex).toBeGreaterThan(gate);

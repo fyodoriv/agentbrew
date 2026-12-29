@@ -15,6 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UnreadableFileError } from "../core/unreadable-file.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -549,10 +550,22 @@ describe("explicit pull source bytes (#780)", () => {
     expect(git(repo, "rev-parse", "HEAD")).toBe(before);
   });
 
-  it("does not claim candidate verification when its updater refuses and an earlier error is already present", async () => {
+  it.each([
+    { refusal: "updater", message: "retained runtime" },
+    { refusal: "Agentfile", message: "fixture/Agentfile.yaml, line 2" },
+  ])("reports $refusal refusal despite an earlier error", async ({ refusal, message }) => {
     const { repo } = fixture();
     runtime.root = repo;
     runtime.update.mockResolvedValue("refused-before-publication");
+    if (refusal === "Agentfile") {
+      runtime.update.mockRejectedValueOnce(
+        new UnreadableFileError("fixture/Agentfile.yaml", {
+          reason: "invalid YAML",
+          mark: { line: 1 },
+          snippet: "hidden",
+        }),
+      );
+    }
     process.exitCode = 1;
     const state = {
       ...defaultState(),
@@ -563,7 +576,9 @@ describe("explicit pull source bytes (#780)", () => {
     saveState(state);
     const logs = vi.spyOn(console, "log");
     expect(await pullReadCheckouts(state, [], { dryRun: false })).toEqual({ skipped: 0, failed: 1 });
-    expect(logs.mock.calls.flat().join("\n")).not.toContain("verified candidate update");
+    const output = logs.mock.calls.flat().join("\n");
+    expect(output).toContain(message);
+    expect(output).not.toMatch(/verified candidate update|hidden/);
   });
 
   it("refreshes source bytes and receipts without publishing an excluded MCP runtime", async () => {

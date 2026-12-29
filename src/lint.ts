@@ -57,6 +57,7 @@ import {
   getInstructionsSourcePath,
   inspectInstructionsPath,
 } from "./sync/instructions-sync.js";
+import { reportSweepOptions } from "./sync/mcp-ownership.js";
 import { getRulesFileTargets } from "./sync/rules-sync.js";
 import { findRuleSkillsNotDeployed, getSkillSources } from "./sync/skills-sync.js";
 import { AGENT_DEFINITIONS } from "./types.js";
@@ -748,15 +749,7 @@ function lintBarePlaceholders(): { errors: number } {
   return { errors: sweep.length };
 }
 
-/**
- * Scan every detected agent's MCP config for Playwright entries missing `--isolated`.
- *
- * Mirrors the drift check (`checkPlaywrightIsolatedDrift`) but runs as part of `agentbrew
- * lint` so CI / `npm run verify` fail when an entry is missing the flag. Doesn't
- * auto-fix — that's the drift+sync path. Lint's job is to fail loudly so a regression
- * (e.g. a new project gets a playwright entry via Claude Code's UI without `--isolated`)
- * shows up in the verify gate before it bites a user.
- */
+/** Report missing flags only where sync can add them. */
 function lintPlaywrightIsolated(): { errors: number } {
   console.log("");
   console.log(chalk.bold("Playwright --isolated\n"));
@@ -769,10 +762,9 @@ function lintPlaywrightIsolated(): { errors: number } {
     console.log(`  ${chalk.dim("○")} skipped — state.yaml structural issues reported above`);
     return { errors: 0 };
   }
-  const detected = state.agents.filter((a) => a.detected);
-  const sweep = sweepPlaywrightIsolated({ dryRun: true, detected });
+  const sweep = sweepPlaywrightIsolated(reportSweepOptions(state));
   if (sweep.length === 0) {
-    console.log(`  ${ICON_SUCCESS} every detected agent's Playwright MCP entries use --isolated`);
+    console.log(`  ${ICON_SUCCESS} managed Playwright MCP entries use --isolated`);
     return { errors: 0 };
   }
   let total = 0;
@@ -802,10 +794,9 @@ function lintCatalogPins(): { errors: number } {
     console.log(`  ${chalk.dim("○")} skipped — state.yaml structural issues reported above`);
     return { errors: 0 };
   }
-  const detected = state.agents.filter((agent) => agent.detected);
-  const sweep = sweepCatalogPins({ dryRun: true, detected });
+  const sweep = sweepCatalogPins(reportSweepOptions(state));
   if (sweep.length === 0) {
-    console.log(`  ${ICON_SUCCESS} every detected agent's catalog MCP entries are on the catalog's pin`);
+    console.log(`  ${ICON_SUCCESS} managed catalog MCP entries match their pins`);
     return { errors: 0 };
   }
   let total = 0;
@@ -1037,8 +1028,7 @@ function validateBarePlaceholdersSilent(): string[] {
 function validatePlaywrightIsolatedSilent(): string[] {
   const state = loadState();
   if (!state || !Array.isArray(state.agents)) return [];
-  const detected = state.agents.filter((a) => a.detected);
-  return sweepPlaywrightIsolated({ dryRun: true, detected }).map(
+  return sweepPlaywrightIsolated(reportSweepOptions(state)).map(
     (r) =>
       `${r.agentName}: ${r.findings.length} Playwright MCP entr${r.findings.length === 1 ? "y" : "ies"} missing --isolated — persistent profile collides under concurrent multi-agent use`,
   );
@@ -1047,8 +1037,7 @@ function validatePlaywrightIsolatedSilent(): string[] {
 function validateCatalogPinsSilent(): string[] {
   const state = loadState();
   if (!state || !Array.isArray(state.agents)) return [];
-  const detected = state.agents.filter((agent) => agent.detected);
-  return sweepCatalogPins({ dryRun: true, detected }).map(
+  return sweepCatalogPins(reportSweepOptions(state)).map(
     (result) =>
       `${result.agentName}: ${result.findings.length} outdated catalog MCP entr${result.findings.length === 1 ? "y" : "ies"}`,
   );

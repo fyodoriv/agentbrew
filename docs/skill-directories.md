@@ -57,6 +57,42 @@ Hand-written choices win, even when they prevent the list from fitting.
 Run `agentbrew doctor` to check a fresh session and `agentbrew sync` to repair it.
 Use a Codex version with `app-server` skill discovery and `debug prompt-input`.
 
+## Skill list budget
+
+When installed skill descriptions exceed the estimated list budget,
+`agentbrew status` and `--verbose` show the character total, limit and
+largest sources. `--json` includes `skillDescriptionBudget` with
+`characters`, `limit` and `topSources` even when the descriptions fit.
+`estimated` identifies the fallback limit. `pluginSkillsExcluded` tells you
+when status could not load the plugin list. Status ignores dangling folder
+links. If a skill file or directory cannot be read, status marks the readable
+total as partial and still warns about overflow. JSON sets `partial` to true,
+lists the paths in `unreadable` and gives recovery advice in `error`.
+If the scan fails entirely, it omits the total. The separate
+`skillInventoryStatus` field reports whether skill names are `complete`,
+`partial` or `unavailable`. When a source is unreadable, status marks the
+count as partial or unavailable and skips claims about unmatched disabled
+skills. Description totals include every paragraph in a YAML value.
+Check read access and rerun `agentbrew status`.
+
+Turn off unused built-ins with `agentbrew remove <skill>`. To keep a skill
+installed but inactive, add it under `skillsOff:` in the global Agentfile,
+then run `agentbrew sync`.
+
+Status counts the selected, enabled skills in the sync inventory once per
+name. It excludes names and paths, so a list can still overflow.
+
+These limits were checked on 2026-12-29.
+
+- [Claude Code](https://code.claude.com/docs/en/skills#skill-descriptions-are-cut-short)
+  uses 1% of model context by default. Status honors a positive
+  `SLASH_COMMAND_TOOL_CHAR_BUDGET` character override.
+- [Codex](https://learn.chatgpt.com/docs/build-skills#context-budget-for-the-initial-skill-list)
+  uses 2% of known context or 8,000 characters when unknown. Status uses
+  that fallback without an override because it has no live model context.
+  Codex can omit descriptions entirely. The separate 12,000-character
+  [agentbrew sync policy](../src/sync/codex-skill-budget.ts) reserves room for paths and headings.
+
 ## Turn a skill off
 
 Every installed skill adds its description to every chat. List the skills you

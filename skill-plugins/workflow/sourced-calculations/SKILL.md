@@ -1,10 +1,7 @@
 ---
 name: sourced-calculations
 description: >
-  Use before computing budgets, forecasts, savings, capacity, effort or affordability.
-  Triggers include "how did you get that", "can we afford", "project", "forecast" and "how
-  much do we need". Show sources, steps and assumptions. Don't use when only reading a
-  figure from a source.
+  "can we afford", "how much do we need", "how did you get that", "forecast", "project". Show sources and math. Don't use when only reading a figure.
 ---
 
 # Sourced calculations

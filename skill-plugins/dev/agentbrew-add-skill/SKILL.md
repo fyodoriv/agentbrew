@@ -1,9 +1,7 @@
 ---
 name: agentbrew-add-skill
 description: >
-  Add a skill source to agentbrew so it deploys to all agents. Use for "add a skill",
-  "install skill" or "I want all agents to have X" from GitHub, local folders or the
-  catalog. Don't use for creating skills from scratch.
+  "add a skill", "install skill", "I want all agents to have X". Install skills. Publish via agentbrew-add-catalog-source.
 ---
 
 Add a skill source to agentbrew so it deploys to all agents. Handles GitHub

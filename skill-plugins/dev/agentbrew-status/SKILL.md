@@ -1,11 +1,20 @@
 ---
 name: agentbrew-status
 description: >
-  Check agentbrew health: agents, MCP servers, drift. Use when the user says
-  "what's deployed", "check agentbrew", "is everything in sync", "what skills
-  do I have", or "show status". Also maps the setup and the commands the user
-  can type ("show my setup", "what commands can I type").
+  "is everything in sync", "what skills do I have", "check agentbrew", "what's deployed", "show status", "show my setup", "what commands can I type". Check agentbrew health, deployed skills and MCP drift. For repairs use sync-agent-config.
 ---
+
+Check agentbrew health: agents, MCP servers, drift. Use when the user says
+"what's deployed", "check agentbrew", "is everything in sync", "what skills
+do I have", or "show status".
+
+If `skillDescriptionBudget.error` appears, report the path and repair step.
+Label any readable total as partial and keep the overflow warning.
+Treat an excluded plugin list as partial. Never infer that missing data fits.
+When status warns about skill descriptions, show the total, estimated limit
+and largest sources from `skillDescriptionBudget`. Suggest trimming those
+sources or disabling unused skills. A missing warning does not prove that
+names, paths and descriptions all fit the current model.
 
 ## What You Do
 

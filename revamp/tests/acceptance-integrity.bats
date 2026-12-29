@@ -7509,6 +7509,7 @@ echo "Verdict: wrong"
 STUB
   done
   printf '#!/bin/sh\n: >"%s"\n' "$T/kimi-called" >"$T/bin/kimi"
+  mkdir -p "$T/home/app"   # the chats' working folder
   chmod +x "$T/bin/yq" "$T/bin/gitleaks" "$T/bin/codex" "$T/bin/claude" "$T/bin/kimi"
 }
 hfb_tty() { # hfb with a terminal as its output
@@ -7520,7 +7521,7 @@ hfb_block() { # session: one block row in an ended audit week
   hfb_row 2026-12-01T10:00:00.000Z detached-start-needs-watch "$1" block
 }
 hfb_transcript() { # result of the next call [session] [cwd]
-  jq -nc --arg next "$1" --arg cwd "${3:-/srv/app}" '
+  jq -nc --arg next "$1" --arg cwd "${3:-$T/home/app}" '
     def at($s): "2026-12-01T10:00:" + $s + "Z";
     {type: "user", timestamp: at("00.000"), cwd: $cwd, message: {content: "PROMPT-SENTINEL"}},
     {type: "assistant", timestamp: at("00.100"), message: {content: [{type: "text", text: "TEXT-SENTINEL"},
@@ -7533,7 +7534,7 @@ hfb_transcript() { # result of the next call [session] [cwd]
 }
 hfb_codex_chat() { # session [cwd, "" for none]
   mkdir -p "$T/home/.codex/sessions/2026/12/01"
-  jq -nc --arg cwd "${2-/srv/app}" '
+  jq -nc --arg cwd "${2-$T/home/app}" '
     def at($s): "2026-12-01T10:00:" + $s + "Z";
     (if $cwd == "" then empty else {type: "session_meta", payload: {cwd: $cwd}} end),
     def item($s; $p): {timestamp: at($s), type: "response_item", payload: $p};
@@ -7593,7 +7594,8 @@ hfb_marked() { # mark by
   rm "$T/home/.local/state/revamp/hook-block-marks.tsv"
   : >"$T/home/.cache/agentbrew/hook-decisions.jsonl"; hfb_block s1
   local cwd
-  for cwd in /srv/private/app /srv/data; do
+  for cwd in "$T/srv/private/app" "$T/srv/data"; do
+    mkdir -p "$cwd"
     hfb_transcript "NEXT-RESULT" s1 "$cwd"
     hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]
     [[ "$output" == "Would go to: claude (facts)"* && "$output" == *"Tool: Bash"* && "$output" == *"Same call passed later: no"* ]]
@@ -7716,6 +7718,17 @@ hfb_quiet_chat() { # session, seconds of each call...
   # the user's own ~/.codex/config.toml is not a project file
   : >"$T/home/.codex/config.toml"; hfb_codex_chat codex-1 "$T/home/app"
   hfb judge detached-start-needs-watch --preview; [[ "$output" == "Would go to: codex (text)"* ]]
+}
+
+@test "hook false blocks: a deleted worktree means facts only" {
+  local v
+  for v in codex claude; do
+    hfb_judge_fixture; : >"$T/home/.cache/agentbrew/hook-decisions.jsonl"; hfb_block "gone-$v"; mkdir -p "$T/wt-$v"
+    if [ "$v" = codex ]; then hfb_codex_chat "gone-$v" "$T/wt-$v"; else hfb_transcript NEXT-RESULT "gone-$v" "$T/wt-$v"; fi
+    hfb judge detached-start-needs-watch --preview; [[ "$output" == "Would go to: $v (text)"* ]]
+    rmdir "$T/wt-$v"
+    hfb judge detached-start-needs-watch --preview; [[ "$output" == "Would go to: $v (facts)"* ]]
+  done
 }
 
 @test "hook false blocks: a result of a later turn is not sent" {

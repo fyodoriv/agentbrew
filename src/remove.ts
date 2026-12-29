@@ -17,7 +17,7 @@ import { readClaudePluginRecords, removeClaudePlugin } from "./catalog/claude-pl
 import { removeRuleFromSharedRules } from "./catalog/install-other.js";
 import { loadCatalog } from "./catalog/types.js";
 import { clean, detectItemTypes } from "./clean.js";
-import { heldOutside, isOneFolderName } from "./core/folder-name.js";
+import { isManagedCopy, isOneFolderName } from "./core/folder-name.js";
 import { setSetting } from "./settings.js";
 import { projectSkillRelativePath } from "./skills/copy-skill-directory.js";
 import { requireState, saveState } from "./state.js";
@@ -252,11 +252,11 @@ function reportRuleRemoval(name: string): void {
 export async function removeProjectItem(name: string, options?: RemoveOptions): Promise<void> {
   const directory = process.cwd();
   // A project skill loses files too, so ask as the global `remove` does.
-  const copy = join(directory, projectSkillRelativePath(name));
+  const copy = projectSkillRelativePath(name);
   const losesFiles =
     isOneFolderName(name) &&
-    existsSync(copy) &&
-    !heldOutside(directory, copy) &&
+    existsSync(join(directory, copy)) &&
+    isManagedCopy(directory, copy) &&
     !removeFromAgentfile(directory, name, "mcp", true) &&
     removeFromAgentfile(directory, name, "skills", true);
   if (losesFiles && !options?.dryRun && !options?.yes) {

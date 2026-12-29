@@ -2,13 +2,6 @@ name: File preservation checks
 on:
   push:
     branches: [fix/3157-preserve-files]
-    paths:
-      - .github/workflows/focused-3157.yml
-      - src/add-source.ts
-      - src/remove-promises.test.ts
-      - src/install-script.test.ts
-      - src/plugins/plugins.test.ts
-      - src/commands/failed-install.test.ts
 permissions:
   contents: read
 jobs:

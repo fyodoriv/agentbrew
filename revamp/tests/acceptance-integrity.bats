@@ -7409,6 +7409,7 @@ hfb_id() { bash "$REAL_DIR/hook-false-blocks.sh" list | awk -F'\t' -v n="$1" 'NR
   hfb_row 2026-12-06T11:00:00.000Z hook-b "" # a fixture run without a session: not counted
   hfb_row 2026-12-06T12:00:00.000Z hook-b s1 block # a real block is not a would-block
   hfb_row 2026-12-05T10:00:00.000Z hook-a # after hook-a's week: outside its count
+  hfb_scanners
   hfb list; [ "$status" -eq 0 ]; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 4 ]
   [[ "$output" == *$'\ts1\tblocked: rm -rf ~/scratch/x'* ]]
   hfb list --hook hook-b; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 1 ]
@@ -7485,6 +7486,13 @@ hfb_audit() { # "hook since until"...
   hfb ready hook-a; rm "$T/bin/sort"; [ "$status" -eq 2 ]; [[ "$output" == *"cannot read"* ]]
 }
 
+hfb_scanners() { # a private pattern, and a secret scanner that finds nothing
+  export HOME="$T/home"
+  mkdir -p "$T/home/.config/oss-readiness"
+  printf 'OSS_READINESS_INTERNAL_PATTERN=zz-internal-term\n' >"$T/home/.config/oss-readiness/oss-readiness.env"
+  printf '#!/bin/sh\ncat >/dev/null\n' >"$T/bin/gitleaks"; chmod +x "$T/bin/gitleaks"
+}
+
 # Synthetic personal account, tools and transcript for the judge.
 hfb_judge_fixture() {
   export REVAMP_NOW_EPOCH=1796650000 RUN_GOAL_JUDGE_PERSONAL=1 RUN_GOAL_JUDGE_VENDORS=2 HOME="$T/home" REVAMP_HOME="$T/home"
@@ -7492,11 +7500,11 @@ hfb_judge_fixture() {
     ANTHROPIC_BASE_URL OPENAI_BASE_URL OPENAI_API_BASE CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX
   mkdir -p "$T/home/.config/agentbrew" "$T/home/.config/oss-readiness" "$T/home/.codex" "$T/home/.claude/projects/p"
   printf 'team: null\n' >"$T/home/.config/agentbrew/state.yaml"
-  printf 'OSS_READINESS_INTERNAL_PATTERN=fixture-private-word\n' >"$T/home/.config/oss-readiness/oss-readiness.env"
+  printf 'OSS_READINESS_INTERNAL_PATTERN=zz-internal-term\n' >"$T/home/.config/oss-readiness/oss-readiness.env"
   python3 -I -c 'import base64,json,sys; c=base64.urlsafe_b64encode(json.dumps({"https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}).encode()).decode().rstrip("="); json.dump({"auth_mode":"chatgpt","tokens":{"id_token":"x."+c+".x"}}, open(sys.argv[1],"w"))' "$T/home/.codex/auth.json"
   printf '#!/bin/sh\nexit 0\n' >"$T/bin/yq"
-  # records the mode of the scan file
-  printf '#!/bin/sh\nls -l review | cut -c1-10 >>"%s"\ncat >/dev/null\n' "$T/scan-mode" >"$T/bin/gitleaks"
+  # records any file the scan leaves in its folder
+  printf '#!/bin/sh\nfind . -type f >>"%s"\ncat >/dev/null\n' "$T/scan-files" >"$T/bin/gitleaks"
   local v
   for v in codex claude; do
     cat >"$T/bin/$v" <<STUB
@@ -7605,10 +7613,10 @@ hfb_marked() { # mark by
 
 @test "hook false blocks: a scan hit sends facts only" {
   hfb_judge_fixture; hfb_block s1
-  hfb_transcript "fixture-private-word"
+  hfb_transcript "zz-internal-term"
   hfb judge detached-start-needs-watch; [ "$status" -eq 0 ]
   grep -q 'Only facts are given' "$T/sent-claude"
-  run grep -E 'fixture-private-word|Nothing in this call' "$T/sent-claude"; [ "$status" -eq 1 ]
+  run grep -E 'zz-internal-term|Nothing in this call' "$T/sent-claude"; [ "$status" -eq 1 ]
 }
 
 # A report-only chat: the hook logs a would-block and nothing is refused.
@@ -7733,7 +7741,7 @@ hfb_facts_only() { # the judge preview holds no chat text
   local marker=zzfake-0123456789-made-up-token
   printf '#!/bin/sh\nif grep -q %s; then exit 1; fi\n' "$marker" >"$T/bin/gitleaks"
   hfb_transcript "$(hfb_long "$marker" 980)"; hfb_facts_only
-  hfb_transcript "$(hfb_long fixture-private-word 990)"; hfb_facts_only
+  hfb_transcript "$(hfb_long zz-internal-term 990)"; hfb_facts_only
   : >"$T/home/.cache/agentbrew/hook-decisions.jsonl"
   hfb_weeks "detached-start-needs-watch 2026-11-28 2026-12-04"
   rm "$T/home/.local/state/revamp/hook-audit-weeks.tsv"
@@ -7748,6 +7756,38 @@ hfb_facts_only() { # the judge preview holds no chat text
   for text in '{"path": "private"}' 'ls private' 'git -C data log' 'cat Private/a.csv'; do
     hfb_transcript "$text"; hfb_facts_only
   done
+}
+
+@test "hook false blocks: only an absolute lower-case system path is not a private folder" {
+  hfb_judge_fixture; hfb_block s1
+  local text
+  for text in 'cat ./Private/tmp/x' 'ls work/private/var/x' 'cat ~/private/tmp/x' 'ls /Private/tmp/x' 'ls "$HOME"/private/etc/x'; do
+    hfb_transcript "$text"; hfb_facts_only
+  done
+  for text in 'ls /private/tmp/x' '{"path": "/private/var/x"}' 'D=/private/etc'; do
+    hfb_transcript "$text"
+    hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]; [[ "$output" == "Would go to: claude (text)"* ]]
+  done
+}
+
+@test "hook false blocks: sample and list show no private reason" {
+  export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07
+  hfb_scanners
+  printf '#!/bin/sh\nif grep -q zzfake-made-up-token; then exit 1; fi\n' >"$T/bin/gitleaks"
+  hfb_weeks "hook-a 2026-11-28 2026-12-04"
+  local reason s=0
+  for reason in 'blocked: cat ~/Private/payroll.csv' "$(printf '%0300d' 0) zzfake-made-up-token" \
+    'blocked: see zz-internal-term' 'blocked: a plain reason'; do
+    s=$((s + 1)); hfb_row "2026-12-01T10:00:0$s.000Z" hook-a "s$s" would-block "$reason"
+  done
+  local cmd
+  for cmd in list 'sample hook-a'; do
+    hfb $cmd; [ "$status" -eq 0 ]
+    [ "$(grep -c '\[hidden: private text\]$' <<<"$output")" -eq 3 ]
+    [[ "$output" == *"blocked: a plain reason"* && "$output" != *payroll* && "$output" != *internal-term* && "$output" != *0000000000* ]]
+  done
+  rm "$T/home/.config/oss-readiness/oss-readiness.env" # nothing to scan with: every reason is hidden
+  hfb list; [ "$status" -eq 0 ]; [[ "$output" != *"a plain reason"* && "$output" == *"[hidden: private text]"* ]]
 }
 
 @test "hook false blocks: an owner mark wins, also one made while the model answers" {
@@ -7849,7 +7889,7 @@ STUB
   hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]
   [[ "$output" == "Would go to: claude (text)"* && "$output" == *"not a terminal"* && "$output" == *" bytes, "* ]]
   [[ "$output" != *NEXT-RESULT* && "$output" != *"Nothing in this call"* ]]
-  [ "$(sort -u "$T/scan-mode")" = "-rw-------" ]
+  [ -e "$T/scan-files" ]; [ ! -s "$T/scan-files" ] # the scanners read a pipe
 }
 
 @test "hook false blocks: start and audit for one hook cannot both succeed" {

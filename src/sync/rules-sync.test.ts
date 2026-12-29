@@ -420,6 +420,20 @@ describe("syncRules", () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("up to date"));
   });
 
+  it("#3202 rejects compact sync when a managed rules write fails", async () => {
+    mockLoadState.mockReturnValue({ agents: [], catalogVersion: "test" });
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation((p) =>
+      String(p).includes("shared-rules") ? "new rules" : `${START_MARKER}\nold rules\n${END_MARKER}`,
+    );
+    mockWriteIfChanged.mockImplementationOnce(() => {
+      throw new Error("EACCES");
+    });
+
+    await expect(syncRules({ compact: true })).rejects.toThrow(/Rules deployment failed.*write access.*retry/i);
+    expect(mockWriteIfChanged.mock.calls.length).toBeGreaterThan(1);
+  });
+
   it("continues when writeIfChanged throws for one agent", async () => {
     mockLoadState.mockReturnValue({
       agents: [],

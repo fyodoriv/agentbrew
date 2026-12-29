@@ -170,9 +170,16 @@ describe("handOverDirectServers", () => {
     run({ agent: agentNamed("claude-desktop") });
     expect(claudeEntries()).toEqual({ mcpm_fixture: wrapper });
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("${FIXTURE_TOKEN}");
+    expect(warnings[0]).toContain("variable references");
     // Another client still points at the definition, so it stays.
     expect(existsSync(uninstallLog())).toBe(false);
+  });
+
+  it("does not blame a forwarded Codex variable when an argument blocks setup", () => {
+    run({ agent: agentNamed("codex"), input: { ...server, args: ["--dir", "${DIR}"] } });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("variable references");
+    expect(warnings[0]).not.toMatch(/FIXTURE_TOKEN|DIR/);
   });
 
   it("never writes or prints the value of a variable", () => {

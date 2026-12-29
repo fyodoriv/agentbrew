@@ -1317,6 +1317,20 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     }
   });
 
+  it.each([false, true])("explains Goose variable limits once with mcpm available: %s", async (mcpm) => {
+    mockIsMcpmAvailable.mockReturnValue(mcpm);
+    const state = claudeOnly([makeServer({ name: "docs", env: { TOKEN: "${TOKEN}" } })]);
+    state.agents = [makeMcpAgentDef("goose")];
+    const ctx = createTestContext(state);
+    const warn = vi.spyOn(ctx.logger, "warn");
+
+    await syncMcpServers({}, ctx);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/goose .*docs.*cannot fill .*variable references/));
+    expect(warn.mock.calls[0][0]).not.toMatch(/mcpm|TOKEN/);
+  });
+
   it("groups skipped Goose servers into one warning", async () => {
     const state = claudeOnly([makeServer({ name: "docs" }), makeServer({ name: "tasks" })]);
     state.agents = [makeMcpAgentDef("goose")];

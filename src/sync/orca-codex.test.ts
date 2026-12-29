@@ -114,6 +114,25 @@ describe("sync for Codex in Orca", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("codex, codex (Orca) (docs)"));
   });
 
+  it("keeps a refused Orca entry on upgrade and prunes a retired managed entry", async () => {
+    const { runtime } = homes();
+    mkdirSync(runtime, { recursive: true });
+    const file = join(runtime, "config.toml");
+    const entries = () => TOML.parse(readFileSync(file, "utf-8")).mcp_servers;
+    const state = loadState()!;
+    const docs = { ...state.mcpServers![0], name: "docs", args: ["--dir", "old"] };
+    saveState({ ...state, mcpServers: [docs, { ...docs, name: "retired" }] });
+    await syncMcpServers({ quiet: true });
+    expect(entries()).toHaveProperty("retired");
+
+    saveState({ ...state, mcpServers: [{ ...docs, args: ["--dir", "${DOCS_DIR}"] }] });
+    await syncMcpServers({ quiet: true, prune: true });
+
+    const after = entries();
+    expect(after).toMatchObject({ docs: { command: docs.command, args: docs.args } });
+    expect(after).not.toHaveProperty("retired");
+  });
+
   it("leaves the Orca directory absent when Orca has no home", async () => {
     await syncMcpServers({ quiet: true });
     await syncRules({ quiet: true });

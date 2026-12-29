@@ -199,6 +199,9 @@ It edits only the values that changed, so the person's own text keeps its exact 
 Hook sync passes the state's undetected agent names to the board installer
 and sandbox discovery. This keeps Agentfile exclusions in effect for both.
 
+After a script deployment error, hook sync keeps an installed script or
+omits its registration and reports the missing file.
+
 If a hook settings write fails, `agentbrew sync` records an error that names the
 file and exits with code 1. Other hook targets can still sync. The failed target
 keeps its previous managed hook keys and IDs so a retry can remove stale hooks.

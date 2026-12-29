@@ -21,6 +21,55 @@ Built-in skill baselines: `docs/skill-baselines.json`. Rule ids and thresholds: 
 
 **Optional runtime tools** (graceful skip when not installed): `bunx ccusage claude daily --json`, `openusage daily --json --since $(date +%F)`. See [`docs/competition/token-usage-tools.md`](competition/token-usage-tools.md).
 
+## Fix lint findings
+
+`agentbrew lint` fails when the install lacks its built-in skills folder (`skill-plugins/dev`). Reinstall agentbrew then.
+
+`agentbrew lint` warns about instructions that rely on a skill disabled by [`skillsOff`](skill-directories.md#turn-a-skill-off). It reports the file and line so you can remove the pointer or add an "if installed" fallback.
+
+In a packaged install, this check covers only the shipped hooks and rule templates. A source checkout also includes skill instructions, commands and `docs/shared-rules.md`.
+
+`agentbrew lint` fails when a deployed global instruction file exceeds 21,370 bytes, and warns above 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. It also fails when agentbrew's own text in the file exceeds 12 KiB ([byte budgets](rule-ownership.md#byte-budgets)). Move detailed procedures into on-demand files or skills, then sync.
+
+The error names the source to edit for each part of the file.
+
+- **shared rules**: `~/.config/agentbrew/shared-rules.md` (the block between `<!-- agentbrew:start -->` and `<!-- agentbrew:end -->`).
+- **agentbrew template**: `templates/AGENTS.md` (the block between the `agentbrew:instructions` markers).
+- **your text outside the agentbrew markers**: the deployed file itself.
+
+If a start marker has no matching end marker (or the reverse, or the end comes first), sync leaves that file unchanged and reports an error with the file path and line. Add the missing marker or remove the stray one, then sync again.
+
+The error also lists the three largest `##` sections. Move those into skills first. When two agents get the same text, the second one prints only `same text as <agent>`.
+
+## What the snapshot captures
+
+- projected deployed rules tokens and soft-token headroom
+- `alerts[]` (low headroom / over-threshold)
+- top H2 sections from shared-rules, and the shared-rules byte count
+- agent/MCP/skill/command inventory from `agentbrew status`
+- optional ccusage daily JSON with `runtime.ccusage.today` rollup
+- optional openusage daily JSON with `runtime.openusage.today` rollup
+
+The `deployed` block splits the real Claude Code rules file (`~/.claude/CLAUDE.md`) by its agentbrew markers: agentbrew instructions, personal text outside the markers, shared rules, catalog rules, and team rules.
+
+It gives each source's share and lists any long line that appears in two sources, so you can see what to move into a skill or keep in one place. The `lintPassed`, `lintErrors`, and `lintWarnings` fields, like the `Config:` line in `agentbrew status`, use the same checks and counts as `agentbrew lint`, in every mode.
+
+**What stays native, and why.** Runtime usage comes from standard tools: ccusage (Claude) and openusage (multi-provider). agentbrew only runs them and keeps their JSON.
+
+The rest is agentbrew-specific, so no standard tool computes it. The projected size of the deployed rules file (`rules-hygiene.ts`), the top shared-rules sections, the agent/MCP/skill inventory from `agentbrew status`, headroom alerts, and the capture throttle.
+
+## Automatic refresh
+
+| Trigger | Min interval | Mode |
+|---------|--------------|------|
+| SessionStart hook (`context-budget-measure`, opt-in via hooks overlay `enabled:`) | 6h | background, `--quick` (static-only) |
+| `agentbrew sync --pull` post-sync | 24h | inline, static-only |
+| Cron/launchd (`scripts/measure-context-budget.sh`) | weekly | full (optional ccusage) |
+
+Set `HOOK_BYPASS_CONTEXT_BUDGET_MEASURE=1` to skip a scheduled capture. Run `agentbrew measure context` to refresh at any time.
+
+Before trimming rules, load the `context-budget` skill or the deployed `templates/rules/context-budget-hygiene.mdc` and read `~/.config/agentbrew/metrics/latest.json`. The weekly audit is `context-budget-weekly-audit` in [RECURRING.md](../RECURRING.md).
+
 ## Skill descriptions at startup
 
 The S29 comparison counts characters in trimmed, YAML-decoded descriptions

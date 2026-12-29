@@ -1,9 +1,7 @@
 ---
 name: wrap-up
 description: >
-  Wrap up the current session across repos. Ship ready work and save the rest in a safe
-  draft pull request with a task per pending item. Use for "wrap up", "wrap it up", "save
-  state" or when ending a session, especially in the cloud.
+  "save state", "wrap up", "wrap it up". Ship ready work and draft the rest with tasks. For context use handoff.
 argument-hint: "[extra repo paths]"
 ---
 

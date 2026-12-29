@@ -1,9 +1,7 @@
 ---
 name: strategic-review
 description: >
-  Assess project direction and architecture, including build/buy/kill decisions, for
-  "should we pivot?", "what architecture changes are needed?", "strategic review", "is this
-  the right direction?" or "what's the big picture?". Don't use for bug reports, code audits, implementation or a specific PR.
+  "should we pivot?", "what architecture changes are needed?", "strategic review", "is this the right direction?", "what's the big picture?". Assess direction. Don't use for code audits.
 ---
 
 ## Role

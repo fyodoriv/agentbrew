@@ -1,9 +1,7 @@
 ---
 name: karpathy-disciplines
 description: >
-  Use at the start of any implementation or bugfix task, or when a diff grows beyond the
-  request. Think before coding, keep it simple, make surgical changes and verify the goal.
-  Don't use for pure research, planning-only work, or one-line typo fixes.
+  Keep implementation and bug fixes focused at kickoff or when scope grows. Don't use for research, plans or typos.
 ---
 
 # Karpathy disciplines

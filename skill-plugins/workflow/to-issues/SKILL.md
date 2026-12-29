@@ -1,9 +1,7 @@
 ---
 name: to-issues
 description: >
-  Convert a plan, spec, or PRD into independently-grabbable tasks or GitHub
-  issues using vertical slices. Classifies each as AFK (agent-executable) or
-  HITL (human required). Use after /spec or /plan to produce actionable work.
+  Split a plan, spec or PRD into independent tasks or GitHub issues after planning. Flag work that needs a person.
 argument-hint: "[plan or spec to decompose]"
 ---
 

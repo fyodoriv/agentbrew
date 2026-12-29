@@ -1,9 +1,7 @@
 ---
 name: browser-forms
 description: >
-  Drive web forms and setup in the user's browser. Use for settings, sign-up, API tokens
-  or secrets entered on a site. Stop at the sensitive step and hand off with numbered
-  steps per tab. Don't use for browser test automation or reading pages only.
+  Fill web forms for setup, sign-up or settings. Stop at sensitive steps and give numbered steps per tab. Don't use for tests or reading only.
 ---
 
 # Browser forms

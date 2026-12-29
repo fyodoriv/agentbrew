@@ -1,6 +1,7 @@
 ---
 name: quota-sprint
-description: Pace Orca backlog workers across Codex, Claude and Kimi subscription windows. Use for "when does Codex reset" or "is there a reset today". Use /quota-sprint with GitHub repositories and an issue query to plan, launch Orca chats, checkpoint and continue at lower effort.
+description: >
+  "is there a reset today", "when does Codex reset". Pace Orca workers.
 argument-hint: "[owner/repo ...] [issue query] [model, effort, cap or reset override]"
 ---
 

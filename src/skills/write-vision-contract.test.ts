@@ -24,8 +24,13 @@ function evalById(id: number) {
 
 describe("write-vision skill contract", () => {
   it("pins decision-framework role, doctrines, and wrong-tool boundaries", () => {
-    requireTerms(skillText, [
+    const [, frontmatter, body] = skillText.split(/^---$/m);
+    requireTerms(frontmatter, [
       "name: write-vision",
+      "Write or revise VISION.md when users, competitors or markets change",
+      "Don't use for one-off analysis",
+    ]);
+    requireTerms(body, [
       /Don't use for code-level bugs \(use project-audit, if installed\)/,
       /one-shot strategic analysis with no durable output \(use strategic-review, if installed\)/,
       "## The four non-negotiable doctrines",

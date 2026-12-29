@@ -1,10 +1,7 @@
 ---
 name: confirm-setup-works
 description: >
-  After setup of a token, secret, routine, scheduled job, environment variable or
-  integration, run a real end-to-end check without printing secrets. Fix failures before
-  claiming it works. Don't use for code changes covered by a test suite
-  (verification-before-completion).
+  After setup, verify a real end-to-end run without printing secrets. Fix failures first. Don't use for code covered by tests.
 ---
 
 # Confirm setup works

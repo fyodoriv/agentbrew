@@ -8,7 +8,7 @@
     "lines": 99
   },
   "agentbrew-add-mcp": {
-    "tokens": 1823,
+    "tokens": 2037,
     "lines": 163
   },
   "agentbrew-add-skill": {
@@ -20,7 +20,7 @@
     "lines": 95
   },
   "agentbrew-status": {
-    "tokens": 754,
+    "tokens": 1124,
     "lines": 71
   },
   "agentfile-init": {
@@ -72,7 +72,7 @@
     "lines": 205
   },
   "competitor-spot-check": {
-    "tokens": 1049,
+    "tokens": 1250,
     "lines": 82
   },
   "context-budget": {
@@ -144,7 +144,7 @@
     "lines": 137
   },
   "sync-agent-config": {
-    "tokens": 1059,
+    "tokens": 1279,
     "lines": 98
   },
   "to-issues": {

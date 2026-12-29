@@ -1,9 +1,7 @@
 ---
 name: local-llm-warmup
 description: >
-  Set up local models on Apple Silicon. Use for "make opencode use a local model", "warm
-  up local models at login", "run agents offline" or "configure my Mac for local-only
-  coding". Don't use for picking a cloud provider or for non-Apple-Silicon hardware.
+  "make opencode use a local model", "warm up local models at login", "run agents offline", "configure my Mac for local-only coding". Apple Silicon setup only.
 ---
 
 The stack also works with other OpenAI-compatible agents.

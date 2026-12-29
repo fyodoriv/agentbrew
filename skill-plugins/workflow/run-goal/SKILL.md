@@ -1,12 +1,13 @@
 ---
 name: run-goal
 description: >
-  Use a goal contract for every /goal <condition>, "Goal set:", Stop hook goal, "work
-  until done", "don't stop until", "keep going until" or "here is your goal". Work through
-  proof and retro. Don't use for /goal clear, bare /goal status or a one-command question.
+  "don't stop until", "keep going until", "here is your goal", "Goal set:", "work until done". Run a /goal contract. Skip clear, status and one-command questions.
 ---
 
 # Run a goal
+
+Treat “don't stop until”, “keep going until” and “here is your goal” as goal
+requests. Follow the contract through proof and retro.
 
 Use this skill every time a goal is set, even for a simple goal or a `<command-name>/goal`
 event. Ask at most one short round of questions. Work until the goal is met or hopelessly

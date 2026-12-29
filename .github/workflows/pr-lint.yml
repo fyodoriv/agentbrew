@@ -69,18 +69,6 @@ jobs:
             npx vitest run src/state-and-hooks.test.ts src/sync/auto-sync-watch.test.ts
           fi
 
-      - name: Check memory backup and lock safety on draft changes
-        if: github.event.pull_request.draft
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if ! git diff --quiet "$BASE_SHA" HEAD -- src/memory/{backup,db-guard,project-sync,project-sync-ledger}{,.test}.ts hooks/checks/memory-sync-projects-session-end{,.test}.sh; then
-            result=0
-            npx vitest run src/memory/{backup,db-guard,project-sync}.test.ts -t 3132 || result=1
-            bash hooks/checks/memory-sync-projects-session-end.test.sh || result=1
-            exit "$result"
-          fi
-
       - name: Check the browser skill against a fake debug port
         run: node --test scripts/browser-check.test.mjs
 

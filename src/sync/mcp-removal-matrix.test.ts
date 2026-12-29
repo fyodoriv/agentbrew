@@ -424,6 +424,26 @@ it("keeps a command changed during a refused update through the next removal", a
   expect(adapter.readEntries(path, key).testsrv).toEqual(mine);
 });
 
+it("keeps a Codex timeout edited between planning and the locked write", () => {
+  const { agent, path, key, adapter } = fixture("codex", "same");
+  const prior = { command: "node", args: ["old.js"] };
+  const edited = { ...prior, startup_timeout_sec: 42 };
+  const save = (entry: typeof prior) => writeFileSync(path, stringify({ [key]: { testsrv: entry } }));
+  save(prior);
+  const manifest = { hashes: {}, mcpEntryOwners: { "codex/testsrv": entryRecord(prior) } };
+  const ownership = createMcpOwnership(manifest, [agent], { managed: new Set([server.name]), persist: true });
+  const racing: typeof adapter = Object.create(adapter);
+  racing.writeChanges = (...args) => {
+    save(edited);
+    adapter.writeChanges!(...args);
+  };
+  const result = syncWithAdapter(racing, path, [server], agent.name, { mcpKey: key, manifest, ownership });
+  expect(result.error).toContain("changed during sync");
+  ownership.commit();
+  expect(adapter.readEntries(path, key).testsrv).toEqual(edited);
+  expect(manifest.mcpEntryOwners["codex/testsrv"]).toBe(entryRecord(prior));
+});
+
 it("rejects an edit after the ownership snapshot and does not adopt it on commit", () => {
   const { agent, adapter, path, key, original } = fixture("codex", "same");
   const record = `codex/${wrapper}`;

@@ -122,7 +122,9 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       or, without a hash, the complete expected entry.
                                                                       Removal uses lazyCatalogLaunches just like sync.
                                                                       Old launch receipts can authorize updates only.
-                                                                      JSON writes merge changed entries under the lock.
+                                                                      JSON and Codex TOML writes compare each target under
+                                                                      the lock with its value when sync planned the write.
+                                                                      A concurrent edit stops the write and keeps the edit.
                                                                       Each app records the hash of the entry it wrote.
                                                                       Placeholder, CA, GitHub launcher and memory repairs
                                                                       update that hash after a successful write. Removal

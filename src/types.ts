@@ -174,6 +174,7 @@ export interface McpFormatAdapter {
     mcpKey: string,
     changes: Map<string, Record<string, unknown> | undefined>,
     headerReceipts?: CodexHeaderReceipts,
+    before?: ReadonlyMap<string, Record<string, unknown> | undefined>,
   ): void;
   readHeaderReceipts?(configPath: string): CodexHeaderReceipts | undefined;
 

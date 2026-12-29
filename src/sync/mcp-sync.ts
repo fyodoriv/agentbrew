@@ -631,9 +631,7 @@ function writeSyncDiff(
   },
 ) {
   const writes = diff.actions.filter((action) => action.type !== "prune");
-  const before = adapter.writeChanges
-    ? undefined
-    : new Map(writes.map(({ serverName }) => [serverName, structuredClone(entries[serverName])]));
+  const before = new Map(writes.map(({ serverName }) => [serverName, structuredClone(entries[serverName])]));
   for (const action of diff.actions) {
     if (action.type !== "prune") continue;
     const name = action.serverName;
@@ -643,7 +641,7 @@ function writeSyncDiff(
   applyDiffToEntries(entries, writes, adapter);
   if (adapter.writeChanges && (writes.length || headerReceipts)) {
     const changes = new Map(writes.map(({ serverName }) => [serverName, entries[serverName]]));
-    adapter.writeChanges(expanded, mcpKey, changes, headerReceipts);
+    adapter.writeChanges(expanded, mcpKey, changes, headerReceipts, before);
   } else if (writes.length) {
     const changes = Object.fromEntries(writes.map(({ serverName }) => [serverName, entries[serverName]]));
     adapter.writeEntries(expanded, changes, mcpKey, before);

@@ -1298,9 +1298,9 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     ["claude-desktop", "http://127.0.0.1:8098/mcp"],
     ["goose", undefined],
   ] as const)("names docs when %s has no compatible writer", async (agent, url) => {
-    const state = claudeOnly([makeServer({ name: "docs", url })]);
+    const state = claudeOnly([makeServer({ name: "docs", command: url ? "" : "docs-mcp", args: [], url })]);
     state.agents = [makeMcpAgentDef(agent)];
-    const ctx = createTestContext(state);
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
     const warn = vi.spyOn(ctx.logger, "warn");
     const log = vi.spyOn(ctx.logger, "log");
 

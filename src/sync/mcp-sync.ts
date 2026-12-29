@@ -793,6 +793,37 @@ function getMcpPermissionAgents(stateAgents: AgentConfig[]): AgentConfig[] {
   }));
 }
 
+/** A failed read cannot prove the server is gone. The JSON adapter's discovery read tolerates errors. */
+function stillConfigured(agent: AgentConfig, name: string): boolean {
+  if (!agent.mcpConfig) return true;
+  const path = expandHome(agent.mcpConfig);
+  const key = agent.mcpKey ?? "mcpServers";
+  if (!agent.mcpFormat || agent.mcpFormat === "json") {
+    return getConfiguredServerNames(readMcpJsonStrict(path), key).includes(name);
+  }
+  return Object.hasOwn(getAdapter(agent).readEntries(path, key), name);
+}
+
+/** Explicit removal must never add grants for other servers. Keep the grant if the app still uses it. */
+export function revokeRemovedMcpPermission(state: AgentBrewState, name: string, log: Logger): void {
+  const grant = `mcp__${name}__*`;
+  for (const agent of getMcpPermissionAgents(state.agents)) {
+    if (!agent.mcpPermissionsConfig) continue;
+    if (agent.name === "claude-code" && keepsClaudePermissions(state)) continue;
+    try {
+      const path = expandHome(agent.mcpPermissionsConfig.file);
+      const config = readMcpJsonStrict(path);
+      const permissions = config.permissions;
+      if (!Array.isArray(permissions?.allow) || !permissions.allow.includes(grant)) continue;
+      if (stillConfigured(agent, name) || getConfiguredServerNames(config, agent.mcpKey).includes(name)) continue;
+      permissions.allow = permissions.allow.filter((entry) => entry !== grant);
+      writeMcpJson(path, config);
+    } catch (error) {
+      log.warn(`  ${agent.name} — could not revoke ${grant}: ${errorMessage(error)}`);
+    }
+  }
+}
+
 function readDeployedServerNames(agent: AgentConfig): string[] {
   if (!agent.mcpConfig) return [];
   try {

@@ -99,6 +99,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       `mcpPermissionsConfig` also writes permissions.allow
                                                                       for Claude Code. Pruning uses managedMcpServers
                                                                       from the manifest to preserve untracked grants.
+                                                                      After native removal, mcp-sync-commands.ts revokes
+                                                                      the managed wildcard if the app no longer uses it.
                                                                       Post-sync endpoint and mcpm cleanup also use
                                                                       managedMcpServers and honor `--no-prune`.
 Agentfile rules                  →  agentfile-apply.ts           →  Merge and cleanup use the same whole-rule check in

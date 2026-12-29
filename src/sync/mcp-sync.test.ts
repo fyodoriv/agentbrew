@@ -1375,6 +1375,16 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     expect(JSON.parse(configFiles[settings]).permissions.allow).toEqual(keep);
   });
 
+  it.each(["keep", "untracked"])("leaves permission settings alone for %s grants", async (kind) => {
+    const { ctx, settings } = removalFixture();
+    if (kind === "keep") ctx.stateManager.current!.claudePermissions = "keep";
+    else ctx.manifest.managedMcpServers = [];
+    const before = JSON.stringify({ permissions: { allow: ["mcp__testsrv__*"] } });
+    configFiles[settings] = before;
+    await removeMcpServer("testsrv", ctx);
+    expect(configFiles[settings]).toBe(before);
+  });
+
   it.each(["edited", "unrecorded"])("keeps and names an %s entry while removing the recorded copy", async (kind) => {
     const { ctx, json, toml } = removalFixture();
     if (kind === "edited") configFiles[json] = configFiles[json].replace("server.js", "mine.js");

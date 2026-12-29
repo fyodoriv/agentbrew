@@ -17,6 +17,7 @@ import {
   getMcpTargetAgents,
   getNativeHttpTargetAgents,
   requiresNativeHttpTransport,
+  revokeRemovedMcpPermission,
   syncMcpServers,
 } from "./mcp-sync.js";
 
@@ -200,6 +201,7 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
     return;
   }
 
+  const manifest = ctx?.manifest ?? loadManifest();
   const [removed] = state.mcpServers.splice(index, 1);
   state.declinedMcpServers = [...new Set([...(state.declinedMcpServers ?? []), name])];
   if (ctx) ctx.state.save(state);
@@ -215,7 +217,8 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
   if (mcpmAvailable && isManagedMemoryServer(removed)) {
     mcpAgents.push(...getNativeHttpTargetAgents(state.agents).filter((agent) => agent.name === "codex"));
   }
-  pruneRemovedServer(removed, state.agents, mcpAgents, { mcpmAvailable, manifest: ctx?.manifest, log });
+  pruneRemovedServer(removed, state.agents, mcpAgents, { mcpmAvailable, manifest, log });
+  if (manifest.managedMcpServers?.includes(name)) revokeRemovedMcpPermission(state, name, log);
   log.log("");
 }
 
@@ -227,7 +230,7 @@ function pruneRemovedServer(
   server: McpServer,
   agents: AgentConfig[],
   mcpAgents: AgentConfig[],
-  { mcpmAvailable, manifest, log }: { mcpmAvailable: boolean; manifest?: Manifest; log: Logger },
+  { mcpmAvailable, manifest, log }: { mcpmAvailable: boolean; manifest: Manifest; log: Logger },
 ): void {
   const direct = mcpSetupRoute(server) === "direct";
   const nativeHttp = mcpmAvailable && requiresNativeHttpTransport(server);
@@ -244,7 +247,7 @@ function pruneRemovedServer(
     log,
   );
 
-  const receipts = direct ? ((manifest ?? loadManifest()).directMcpLaunches ?? {}) : {};
+  const receipts = manifest.directMcpLaunches ?? {};
   const reason = direct ? "it is your own entry" : "its URL differs from the one agentbrew wrote";
   pruneOwnEntries(server, guarded, log, reason, (agent, entry) =>
     direct ? isOwnDirectEntry(agent, server, entry, receipts) : entry.url === server.url,

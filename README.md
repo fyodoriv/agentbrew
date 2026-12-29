@@ -295,7 +295,7 @@ If a catalog install reports that setup is missing, it exits with status 1. Run 
 
 - `import --from <agent>` cannot find or read that agent's config. It does not sync.
 - The sync after `init` or `install` fails. The run says `Sync incomplete` and names the error.
-- `mcp setup` cannot save a variable. The value lasts for that session only. Check write permissions and retry.
+- `mcp setup` cannot save a variable. The value lasts for that session only. Fix the reason it prints, then retry.
 - `sync` or `sync --dry-run` cannot parse an agent's model settings file. The error names the file and line.
 
 A first `sync` on a new machine installs the recommended set. `--no-recommended` skips it.

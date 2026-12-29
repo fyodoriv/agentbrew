@@ -143,7 +143,7 @@ describe("setupServerEnvVars when the shell file cannot be written", () => {
       await expect(setupServerEnvVars(makeServer())).resolves.toBe(true);
       const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
       expect(printed).toContain("0 of 1 var(s) saved");
-      expect(printed).toContain("Check write permissions and retry.");
+      expect(printed).toContain("Fix the reason above, then retry.");
       expect(printed).not.toContain("✓ 1 var(s) saved");
       expect(printed).not.toContain("test-server configured.");
       expect(process.exitCode).toBe(1);

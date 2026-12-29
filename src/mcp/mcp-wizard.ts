@@ -152,7 +152,7 @@ export function appendToShellConfig(varName: string, value: string): boolean {
 export function reportUnsavedVars(saved: number, total: number): void {
   process.exitCode = 1;
   const where = getShellConfigPath();
-  console.log(chalk.yellow(`    ⚠ ${saved} of ${total} var(s) saved to ${where}. Check write permissions and retry.`));
+  console.log(chalk.yellow(`    ⚠ ${saved} of ${total} var(s) saved to ${where}. Fix the reason above, then retry.`));
 }
 
 // ── Wizard helpers ───────────────────────────────────────────────────────────

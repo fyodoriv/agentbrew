@@ -2032,6 +2032,12 @@ mod tests {
     }
 
     #[test]
+    fn localized_task_title_still_requires_anchor() {
+        let task = bash("gh issue create --title 'Café' -l tasks.md --body 'Hypothesis: faster\nMeasurement: time\nSuccess: 1s\nPivot: 2s'");
+        assert_eq!(decide("tasks-md-backend-guard", &[], &task), Err(Stop::Fallback));
+    }
+
+    #[test]
     fn no_binary_screenshots_splits_its_three_lines_as_the_script_does() {
         // An empty command leaves two lines, so the tool name is read as the command.
         let empty = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":""}}"#;

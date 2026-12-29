@@ -352,9 +352,10 @@ there is for coordinators only.
 
 A worker that waits for a review or a hosted run cannot report HANDOFF. So
 count its compactions before you send its next message. For Claude, count the
-lines with `"subtype":"compact_boundary"` in the newest `*.jsonl` of its folder
-under `~/.claude/projects` (the folder path with `-` for each other character).
-At 4 or more, do not send the message to that chat. Start a fresh chat in the
+lines with `"subtype":"compact_boundary"` in the newest `*.jsonl` that holds its
+brief, in its folder under `~/.claude/projects`. The name of that folder is the
+path of the workspace, with `-` for each character that is not a letter or a
+digit. At 4 or more, do not send the message to that chat. Start a fresh chat in the
 same folder with `orca agent launch --worktree path:<folder>` and the agent,
 `--model`, `--effort` and stop line of the first launch. Its prompt holds the
 first brief, the last words of the old chat and the new message, and says that

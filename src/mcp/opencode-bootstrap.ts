@@ -540,7 +540,11 @@ type V2OllamaModel = {
   body?: Record<string, unknown>;
   limit?: { context?: number; output?: number };
 };
-type LegacyOllamaProvider = { name?: string; models?: Record<string, LegacyOllamaModel> };
+type LegacyOllamaProvider = {
+  name?: string;
+  options?: Record<string, unknown>;
+  models?: Record<string, LegacyOllamaModel>;
+};
 type V2OllamaProvider = {
   [key: string]: unknown;
   name?: string;
@@ -613,24 +617,23 @@ export function buildOpencodeProviderConfig(
   runtimeMajor: 1 | 2 = 1,
   contextTokens = 40960,
 ): Record<string, unknown> {
-  const config: Record<string, unknown> = {
-    ...existing,
-    provider: {
-      ollama: {
-        npm: "@ai-sdk/openai-compatible",
-        name: "Ollama (local)",
-        options: { baseURL: OLLAMA_URL },
-        models: { [model]: { name: model } },
-      },
-    },
-    model: `ollama/${model}`,
-  };
-  if (runtimeMajor === 2) {
-    const legacy = (existing.provider as { ollama?: LegacyOllamaProvider } | undefined)?.ollama ?? {};
+  const provider = { ...(existing.provider as { ollama?: LegacyOllamaProvider } | undefined) };
+  const legacy = provider.ollama ?? {};
+  const config: Record<string, unknown> = { ...existing, provider, model: `ollama/${model}` };
+  if (runtimeMajor === 1) {
+    provider.ollama = {
+      ...legacy,
+      npm: "@ai-sdk/openai-compatible",
+      name: legacy.name ?? "Ollama (local)",
+      options: { ...legacy.options, baseURL: OLLAMA_URL },
+      models: { ...legacy.models, [model]: { name: model, ...legacy.models?.[model] } },
+    };
+  } else {
     const existingV2 = (existing.providers as { ollama?: V2OllamaProvider } | undefined)?.ollama ?? {};
     const existingModel = existingV2.models?.[model];
     const legacyModel = legacy.models?.[model];
     const models: Record<string, V2OllamaModel> = {
+      ...existingV2.models,
       [model]: buildV2OllamaModel(model, contextTokens, existingModel, legacyModel),
     };
     if (model.startsWith("qwen3:")) {
@@ -650,11 +653,8 @@ export function buildOpencodeProviderConfig(
         models,
       },
     };
-    const legacyConfigProvider = config.provider as Record<string, unknown> | undefined;
-    if (legacyConfigProvider) {
-      delete legacyConfigProvider.ollama;
-      if (Object.keys(legacyConfigProvider).length === 0) delete config.provider;
-    }
+    delete provider.ollama;
+    if (Object.keys(provider).length === 0) delete config.provider;
   }
   if (typeof config.small_model !== "string") delete config.small_model;
   return config;

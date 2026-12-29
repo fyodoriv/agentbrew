@@ -795,16 +795,16 @@ describe("fix", () => {
     expect(logOutput).not.toContain("Fixed 3 issue(s)");
   });
 
-  it("snapshots agent configs before repair (non-fatal on failure)", async () => {
+  it("stops repair before any step if the snapshot fails", async () => {
     mockLoadState.mockReturnValue(makeState());
-    mockSnapshotAgentConfigs.mockImplementation(() => {
+    mockSnapshotAgentConfigs.mockImplementationOnce(() => {
       throw new Error("disk full");
     });
 
-    await fix(); // should not throw
+    await expect(fix()).rejects.toThrow(/Repair stopped.*disk full.*retry/);
 
     expect(mockSnapshotAgentConfigs).toHaveBeenCalledOnce();
-    expect(mockSyncMcpServers).toHaveBeenCalledOnce(); // repair continues
+    expect(mockSyncMcpServers).not.toHaveBeenCalled();
   });
 
   // Regression suite for sync-idempotent-and-complete issue 4: every drift type

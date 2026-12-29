@@ -11,6 +11,8 @@ vi.mock("node:fs", () => ({
   readlinkSync: vi.fn(),
 }));
 
+vi.mock("./ops.js", () => ({ snapshotAgentConfigs: vi.fn() }));
+
 vi.mock("./state.js", () => {
   const loadState = vi.fn();
   return { loadState, requireState: loadState };

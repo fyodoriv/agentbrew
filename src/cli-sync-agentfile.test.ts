@@ -314,6 +314,7 @@ describe("sync --pull requested owner policy", () => {
     expect(update).toHaveBeenCalledWith({
       snapshotHandled: true,
       pruneGlobalAgentfileSkills: false,
+      prune: false,
       dryRun: false,
       requestedSkills: ["skill-creator"],
     });

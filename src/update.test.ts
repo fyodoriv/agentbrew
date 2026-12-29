@@ -324,7 +324,7 @@ describe("update", () => {
     mockSyncRules.mockRejectedValueOnce(new Error("rules exploded"));
     const previousExitCode = process.exitCode;
     try {
-      await update();
+      await expect(update()).resolves.toBe("partial");
       expect(mockSyncInstructions).toHaveBeenCalledOnce();
       expect(vi.mocked(clearSyncErrors)).not.toHaveBeenCalled();
       const collector = vi.mocked(saveSyncErrors).mock.calls[0]?.[0];

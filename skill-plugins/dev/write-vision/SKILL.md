@@ -8,7 +8,7 @@ description: >
 ---
 
 Define the delegate→contribute→absorb strategy for each competitor.
-Without project-audit or strategic-review, inspect the code or architecture directly.
+If project-audit or strategic-review is not installed, inspect the code or architecture directly.
 
 ## Role
 

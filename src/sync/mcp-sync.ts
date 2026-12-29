@@ -63,7 +63,7 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
-import { blockedForNativeSync, handOverDirectServers, skippedMcpLine } from "./mcp-handover.js";
+import { blockedForNativeSync, handOverDirectServers, skippedMcpLine, VARIABLE_SKIP_REASON } from "./mcp-handover.js";
 import { createMcpOwnership, holdsOnly, type McpOwnership, sweepGate } from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
@@ -1132,6 +1132,7 @@ function releaseNamesWithoutServers(state: AgentBrewState, ctx: Partial<Context>
 
 function nativeSkipReason(agent: AgentConfig, server: McpServer): string | undefined {
   if (agent.mcpFormat === "yaml") {
+    if (mcpSetupRoute(server) === "direct") return VARIABLE_SKIP_REASON;
     return requiresNativeHttpTransport(server) ? "no native HTTP writer" : "mcpm is required";
   }
   if (server.url && STDIO_ONLY_MCP_AGENTS.has(agent.name)) return "only stdio is supported";

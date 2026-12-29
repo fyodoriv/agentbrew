@@ -174,8 +174,10 @@ A damaged manifest stops the save with a `ConfigError` and stays unchanged.
 
 ### MCP format limits
 
-Without mcpm, sync names each server it skips for Goose. Its YAML adapter
-can only read. Native Claude Desktop writes accept stdio only. Codex in
+The Goose YAML adapter can only read. Sync recommends mcpm for servers
+that mcpm can install. Servers with variable references need direct setup,
+so sync reports the Goose limitation even when mcpm is installed.
+Native Claude Desktop writes accept stdio only. Codex in
 Orca rejects the same unsupported variable references as terminal Codex.
 Sync groups skipped server names by client and reason. When both Codex
 targets skip the same servers, they share a warning.

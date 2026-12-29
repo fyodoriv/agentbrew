@@ -13,7 +13,7 @@ import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
 import { contentHash } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { matchesCatalogPinnedLaunch } from "../mcp/catalog-pin-sweep.js";
-import { canSetUpDirectly, placeholderNames } from "../mcp/direct-setup.js";
+import { canSetUpDirectly } from "../mcp/direct-setup.js";
 import { applyResilientToValue } from "../mcp/env-vars.js";
 import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
 import { AGENT_DEFINITIONS, type AgentConfig, type McpServer } from "../types.js";
@@ -148,6 +148,9 @@ function retireMcpmDefinition(server: McpServer): void {
   delegateMcpUninstall({ serverName: server.name, agents: [...MCP_INTERSECTION_AGENTS] });
 }
 
+export const VARIABLE_SKIP_REASON =
+  "this app cannot fill their variable references. Next step: add them in the app's MCP settings";
+
 export function skippedMcpLine(client: string, servers: McpServer[], reason: string): string {
   const names = servers.map((server) => server.name).join(", ");
   const noun = servers.length === 1 ? "server" : "servers";
@@ -174,8 +177,7 @@ function warnBlocked(blocked: Blocked, warn: HandoverOptions["warn"], orca: McpS
     }
   }
   for (const [client, servers] of blocked) {
-    const variables = [...new Set(servers.flatMap(placeholderNames))].map((name) => `\${${name}}`).join(", ");
-    warn(skippedMcpLine(client, servers, `cannot fill ${variables}. Next step: add them in the app's MCP settings`));
+    warn(skippedMcpLine(client, servers, VARIABLE_SKIP_REASON));
   }
 }
 

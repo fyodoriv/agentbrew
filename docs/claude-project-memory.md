@@ -24,8 +24,8 @@ any current memory file or linked file, in any store, still holds its text.
 If a current file or link cannot be read, sync keeps the rows. Before each
 delete, sync checks the project file tree again. If a store appears or returns
 during cleanup, sync defers the pending deletes and checks the new tree on the
-next run. Sync also rechecks rows it kept from removed files when the project
-file tree changes.
+next run. When the project file tree changes, sync rechecks shared rows from
+edited or removed files. It drops a row once the last copy disappears.
 `sync-projects --dry-run` shows the likely deletes without writing the ledger.
 
 A known missing memory folder pauses cleanup in all projects. The same applies

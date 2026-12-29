@@ -1141,6 +1141,12 @@ function logPreSyncHeader(
   const label = options.dryRun ? "Dry run — MCP servers" : `Syncing ${servers.length} MCP servers...`;
   log.log(log.bold(`\n${label}\n`));
   logMcpDelegatedAgents(state.agents, log, options.mcpmAvailable);
+  for (const agent of getMcpmIntersectionAgents(state.agents)) {
+    if (!STDIO_ONLY_MCP_AGENTS.has(agent.name)) continue;
+    for (const server of options.mcpmAvailable ? servers.filter(requiresNativeHttpTransport) : servers) {
+      if (server.url) log.warn(`  Skipping MCP "${server.name}" in ${agent.name}: only stdio is supported.`);
+    }
+  }
   // Pre-sync gate: surface hardcoded secrets before the per-agent writes propagate them.
   warnHardcodedSecrets(servers, log);
 }
@@ -1213,7 +1219,7 @@ function fanOutMcpWrites(
   const { dryRun, prune, managedNames, mcpmAvailable, manifest, warn, ownership } = options;
   const nativeOnly = servers.filter(requiresNativeHttpTransport);
   const direct = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "direct");
-  const stdioServers = servers.filter((server) => !requiresNativeHttpTransport(server));
+  const stdioServers = servers.filter((server) => !server.url);
   const memory = servers.find(isManagedMemoryServer);
   const pruneCodexMemory =
     prune &&

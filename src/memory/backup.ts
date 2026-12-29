@@ -12,6 +12,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  type Stats,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -226,21 +227,23 @@ export function backupIsFresh(path: string, maxAgeSec: number, nowSec?: number):
 
 const MEMORY_BACKUP_NAME = /^agentbrew-memory_\d{8}_\d{6}(?:_[1-9]\d*)?\.db$/u;
 
-/** Empty reservations and symlinks are never snapshots. */
-function backupEntry(directory: string, name: string) {
+/** Empty reservations, symlinks and the live database are never snapshots. */
+function backupEntry(directory: string, name: string, live?: Stats) {
   if (!MEMORY_BACKUP_NAME.test(name)) return undefined;
   const full = join(directory, name);
   const file = lstatSync(full, { throwIfNoEntry: false });
-  return file?.isFile() && file.size > 0 ? { full, file } : undefined;
+  if (!file?.isFile() || file.size === 0) return undefined;
+  return live && file.dev === live.dev && file.ino === live.ino ? undefined : { full, file };
 }
 
-export function newestBackupInDir(backupsDir: string): string | undefined {
+export function newestBackupInDir(backupsDir: string, sourceDb?: string): string | undefined {
   if (!existsSync(backupsDir)) return undefined;
+  const live = sourceDb ? statSync(sourceDb, { throwIfNoEntry: false }) : undefined;
   let newest: string | undefined;
   let newestMtime = -1;
   for (const entry of readdirSync(backupsDir)) {
     try {
-      const backup = backupEntry(backupsDir, entry);
+      const backup = backupEntry(backupsDir, entry, live);
       if (backup && backup.file.mtimeMs >= newestMtime) {
         newestMtime = backup.file.mtimeMs;
         newest = backup.full;
@@ -318,11 +321,8 @@ export function pruneMemoryBackups(
   const source = options?.sourceDb ? statSync(options.sourceDb) : undefined;
   const readable = readdirSync(backupsDir)
     .flatMap((entry) => {
-      const backup = backupEntry(backupsDir, entry);
-      if (!backup) return [];
-      const { full, file } = backup;
-      if (source && file.dev === source.dev && file.ino === source.ino) return [];
-      return [{ full, mtime: file.mtimeMs }];
+      const backup = backupEntry(backupsDir, entry, source);
+      return backup ? [{ full: backup.full, mtime: backup.file.mtimeMs }] : [];
     })
     .sort((a, b) => b.mtime - a.mtime)
     .flatMap(({ full }) => {

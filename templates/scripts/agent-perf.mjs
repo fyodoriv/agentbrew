@@ -30,6 +30,7 @@
 // Per-step stats include every row. Human wait (a prompt, a question, a call
 // over 30 min) is kept apart from tool time. No dependencies; Node 20+.
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -339,11 +340,85 @@ function callOutcomes(pairRows) {
   return { done, attempted, denied };
 }
 
-/** Split the tried calls with no completion into main-thread and subagent ones. */
-function countBlocked(tried, { done, denied }, runningSince) {
-  const byKey = new Map();
+/**
+ * The text that starts a refused call's result: a guard, auto mode, a permission
+ * rule or the person stopped it, or the host never started it. Keep it in step
+ * with `refusal` in hooks/lib/retry-failed-before-stop.jq. Only the start of the
+ * text counts, because output can quote these words.
+ */
+const REFUSAL = new RegExp(
+  "^(?:PreToolUse:[A-Za-z0-9_.-]+ hook error:" +
+    "|Subagent spawn denied by a plugin:" +
+    "|Permission for this (?:action|command|tool use) (?:was|has been) denied" +
+    // A long command pushes " has been denied" past the text read, so its start is enough.
+    "|Permission to use [A-Za-z_][A-Za-z0-9_.:-]*(?: with command | has been denied)" +
+    "|The user doesn.t want to (?:proceed|take this action)" +
+    "|(?:<tool_use_error>)?(?:Error: )?No such tool available" +
+    "|(?:<tool_use_error>)?Tool call skipped:" +
+    "|(?:<tool_use_error>)?File is in a directory that is denied by your permission settings\\.)",
+);
+
+/** The session viewer's database (https://github.com/kenn-io/agentsview). */
+function viewerDbPath() {
+  return join(homedir(), ".agentsview", "sessions.db");
+}
+
+const sqlList = (values) => values.map((value) => `'${String(value).replaceAll("'", "''")}'`).join(",");
+
+/** The viewer's rows for `pairs` ([sid, id]). Throws when it cannot be read. */
+function viewerResults(dbPath, pairs) {
+  // The viewer puts the host before some session ids.
+  const sids = [...new Set(pairs.flatMap(([sid]) => [sid, `codex:${sid}`]))];
+  const sql = `select c.session_id as sid, c.tool_use_id as id, e.status as status,
+    substr(coalesce(nullif(e.content, ''), c.result_content, ''), 1, 400) as head,
+    e.session_id is not null or coalesce(c.result_content_length, 0) > 0 as has_result
+    from tool_calls c
+    left join messages m on m.id = c.message_id
+    left join tool_result_events e on e.session_id = c.session_id
+      and e.tool_call_message_ordinal = m.ordinal and e.call_index = c.call_index
+    where c.session_id in (${sqlList(sids)}) and c.tool_use_id in (${sqlList(pairs.map(([, id]) => id))});`;
+  const out = execFileSync("sqlite3", ["-readonly", "-json", "-cmd", ".timeout 20000", dbPath], {
+    input: sql,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  return JSON.parse(out.trim() || "[]");
+}
+
+/** A result with no event has no status, so only its text can tell. */
+const isRefusal = ({ status, head }) => (status === null || status === "errored") && REFUSAL.test(head);
+
+/**
+ * The calls (callId keys) whose result in the session viewer is not a refusal:
+ * they have no end row, but nothing shows that they were refused. Read-only.
+ * Null when the viewer cannot be read, so the answer is never a false 0.
+ */
+export function ranInViewer(calls, dbPath = viewerDbPath()) {
+  if (!existsSync(dbPath)) return null;
+  const wanted = new Set(calls);
+  const pairs = [...wanted].map((call) => call.split("\u0000"));
+  const rows = [];
+  try {
+    for (let i = 0; i < pairs.length; i += 500) rows.push(...viewerResults(dbPath, pairs.slice(i, i + 500)));
+  } catch {
+    return null;
+  }
+  const results = rows
+    .filter((row) => row.has_result)
+    .map((row) => ({ ...row, call: `${row.sid.replace(/^codex:/, "")}\u0000${row.id}` }))
+    .filter((row) => wanted.has(row.call));
+  const refused = new Set(results.filter(isRefusal).map((row) => row.call));
+  return new Set(results.map((row) => row.call).filter((call) => !refused.has(call)));
+}
+
+/**
+ * Split the tried calls with no completion into blocked main-thread calls,
+ * unknown ones (`findRan` names them) and subagent ones.
+ */
+function countBlocked(tried, { done, denied }, { runningSince, findRan }) {
+  const open = [];
   let subagentBlocked = 0;
-  let blocked = 0;
   for (const [call, { key, main, ts }] of tried) {
     if (done.has(call)) continue;
     if (!main) {
@@ -351,13 +426,23 @@ function countBlocked(tried, { done, denied }, runningSince) {
       continue;
     }
     if (!denied.has(call) && Date.parse(ts) > runningSince) continue;
+    open.push({ call, key });
+  }
+  // A denied row is a refusal record, so the viewer is not asked about it.
+  const ran = findRan?.(open.map(({ call }) => call).filter((call) => !denied.has(call)));
+  const byKey = new Map();
+  let blocked = 0;
+  for (const { call, key } of open) {
+    if (ran?.has(call)) continue;
     blocked += 1;
     byKey.set(key, (byKey.get(key) ?? 0) + 1);
   }
   const blockedKeys = [...byKey.entries()]
     .map(([key, count]) => ({ key, count }))
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
-  return { subagentBlocked, blocked, blockedKeys };
+  // Undefined: not asked. Null: asked, but the viewer could not be read.
+  const unknown = findRan && (ran ? open.length - blocked : null);
+  return { subagentBlocked, blocked, blockedKeys, unknown };
 }
 
 /**
@@ -373,17 +458,18 @@ function countBlocked(tried, { done, denied }, runningSince) {
  * and its completion row under another, so a per-project view passes every
  * loaded row here; each call still counts under the project of its own row.
  */
-export function pairCalls(rows, pairRows = rows, { runningSince = Infinity } = {}) {
+export function pairCalls(rows, pairRows = rows, { runningSince = Infinity, findRan } = {}) {
   const { tried, seen } = triedCalls(rows);
   const outcomes = callOutcomes(pairRows);
   const recorded = [...seen].filter((call) => outcomes.attempted.has(call)).length;
-  const { subagentBlocked, blocked, blockedKeys } = countBlocked(tried, outcomes, runningSince);
+  const { subagentBlocked, blocked, blockedKeys, unknown } = countBlocked(tried, outcomes, { runningSince, findRan });
   return {
     attempts: [...tried.values()].filter((call) => call.main).length,
     subagentBlocked,
     callsWithId: seen.size,
     blocked,
     blockedKeys,
+    ...(unknown === undefined ? {} : { unknown }),
     // A denied call that still completed ran; a denied background launch with no completion did not.
     mainRanCalls: [...mainRanCallIds(rows, pairRows)].filter(
       (call) => outcomes.done.has(call) || !outcomes.denied.has(call),
@@ -521,7 +607,7 @@ export function buildReport(opts, { dir = perfDir(), nowMs = Date.now(), cwd = p
     }
     const rows = sid ? scan.filter((row) => row.sid === sid) : [];
     const pairRows = sid ? loaded.filter((row) => row.sid === sid) : [];
-    return { scope: { project: project ?? "all", session: sid, days: null }, ...summarize(rows, pairRows) };
+    return { scope: { project: project ?? "all", session: sid, days: null }, ...summarize(rows, pairRows, pairOpts) };
   }
 
   const sinceMs = nowMs - days * DAY_MS;
@@ -570,6 +656,15 @@ function blockedLines(report) {
   const lines = [
     `Blocked: ${report.blocked} of ${report.attempts} attempted calls never ran (capture ${capture} of ${report.callsWithId} calls with an id).`,
   ];
+  if (report.unknown === null)
+    lines.push("Refusal check: the session viewer was not read, so Blocked may be too high.");
+  else if (report.unknown !== undefined) {
+    const open = report.blocked + report.unknown;
+    const share = open ? Math.round((report.unknown / open) * 1000) / 10 : 0;
+    lines.push(
+      `Unknown: ${report.unknown} calls (${share}% of ${open} with no end row) have a result in the session viewer that is not a refusal. Not counted as blocked.`,
+    );
+  }
   if (report.subagentBlocked > 0) lines.push(`Subagent calls that never ran or still run: ${report.subagentBlocked}.`);
   return lines;
 }
@@ -665,14 +760,16 @@ function backgroundForm(has) {
 }
 
 /** The forms of a background suite: the CI watcher when deployed, and fail-fast flags. */
-function suiteForms(has, home) {
+function suiteForms(has, home, hostedTests) {
   if (!has("background-suite-fail-fast")) return [];
   const forms = [];
   if (existsSync(join(home, CI_WATCHER))) {
-    const watcher = `bash ~/${CI_WATCHER} PR --repo OWNER/REPO`;
+    // Only a run ID writes the pending marker that verify-before-completion reads.
+    const watcher = `bash ~/${CI_WATCHER} <run-id> --repo OWNER/REPO`;
     forms.push([`CI wait: ${watcher} (background, timeout 2700000)`, `CI: ${watcher}`]);
   }
-  forms.push(["background tests add --bail=50/--maxfail=50", "--bail=50/--maxfail=50"]);
+  // Where tests run on hosted CI, a local test flag contradicts "no local tests".
+  if (!hostedTests) forms.push(["background tests add --bail=50/--maxfail=50", "--bail=50/--maxfail=50"]);
   return forms;
 }
 
@@ -681,11 +778,11 @@ function preflightForms(has, cwd, path, home) {
   const hostedTests = has("block-local-tests") && testsRunOnHostedCi(cwd);
   const destructive = has("no-destructive-commands") || has("bash-hooks");
   return [
-    hasHeavyRun(has, path) && ["heavy-run for Cargo tests/builds", "heavy-run <cmd>"],
+    hasHeavyRun(has, path) && ["heavy-run cargo <clean|check|clippy|test|build>", "heavy-run <cmd>, cargo clean too"],
     hostedTests && ["push for CI tests", "no local tests; push"],
     backgroundForm(has),
     has("no-git-add-all") && ["git add <files>", "git add <files>, no -A"],
-    ...suiteForms(has, home),
+    ...suiteForms(has, home, hostedTests),
     destructive && ["check git status and diff; ask before destructive Git", "ask before destructive Git"],
   ].filter(Boolean);
 }
@@ -1064,7 +1161,10 @@ function reportCommand(opts) {
     return 0;
   }
   if (opts.blockedPct) return blockedPctCommand(opts, writeOut, writeErr);
-  const report = buildReport(opts);
+  const report = buildReport(opts, undefined, {
+    runningSince: Date.now() - IN_FLIGHT_MS,
+    findRan: (calls) => ranInViewer(calls),
+  });
   writeOut(opts.json ? JSON.stringify(report, null, 2) : formatReport(report));
   return 0;
 }

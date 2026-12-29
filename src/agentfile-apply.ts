@@ -20,6 +20,7 @@ import {
   agentfileOwners,
   isDeletedAgentfile,
   isLiveOwner,
+  isWorktreeAgentfile,
   standardAgentfilePath,
 } from "./agentfile-owners.js";
 import { mergeStateSkillDirectories } from "./agentfile-skill-directories.js";
@@ -881,7 +882,7 @@ function prepareSelectedAgentfileState(
 ) {
   const quiet = options?.quiet ?? false;
   const release = options?.pruneOwnedDirs !== false;
-  const mcpSelected = preparesAgentfileContent(options, "mcp");
+  const mcpSelected = preparesAgentfileContent(options, "mcp") && !isWorktreeAgentfile(ownerFile);
   if (mcpSelected && !quiet) {
     for (const warning of validateAgentfileMcp(agentfile)) {
       console.warn(chalk.yellow(`  ⚠ ${warning.message}`));

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 
@@ -8,6 +8,17 @@ export function agentfileOwners(entry: { declaredBy?: string[] }): string[] | un
   const list = Array.isArray(value) ? value : [value];
   const owners = list.filter((owner): owner is string => typeof owner === "string" && isAbsolute(owner));
   return owners.length > 0 ? owners : undefined;
+}
+
+/** A linked checkout points into Git's worktrees directory. A submodule points into modules. */
+export function isWorktreeAgentfile(file: string): boolean {
+  const git = join(dirname(file), ".git");
+  try {
+    if (!lstatSync(git, { throwIfNoEntry: false })?.isFile()) return false;
+    return /^gitdir:\s*.+[/\\]worktrees[/\\][^/\\]+$/u.test(readFileSync(git, "utf8").trim());
+  } catch {
+    return false;
+  }
 }
 
 /** True when nothing is at `path`. A link without a target is still there. */

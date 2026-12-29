@@ -200,6 +200,19 @@ it("adopts an unchanged legacy MCP entry on project apply and still prunes uncla
   });
 });
 
+it("skips a linked worktree even when the main checkout declares only MCP servers", () => {
+  withMcpState((project, worktree) => {
+    writeFileSync(join(worktree, ".git"), `gitdir: ${join(project, ".git", "worktrees", "feature")}\n`);
+    expect(applyMcp(worktree, "temporary")?.serversAdded).toEqual([]);
+    applyMcp(project, "stable");
+    expect(applyMcp(worktree, "temporary")?.serversUpdated).toEqual([]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([
+      { command: "stable", declaredBy: [join(realpathSync(project), "Agentfile.yaml")] },
+    ]);
+    expect(applyMcp(project)?.serversRemoved).toEqual(["example"]);
+  });
+});
+
 it("keeps separate directory registrations from different Agentfiles", () => {
   const dir = { label: "tools", path: "/tools", origin: "agentfile" };
   stateModuleDiskIO.write(defaultState());

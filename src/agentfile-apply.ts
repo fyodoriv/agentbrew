@@ -87,6 +87,8 @@ interface ApplyAgentfileOptions {
   scopeAgentfileContent?: boolean;
   /** Stable logical owner for a generated Agentfile read from a temporary file. */
   agentfileBaseDir?: string;
+  /** Files read to build this sync's merged workspace declaration. */
+  workspaceInputs?: readonly string[];
   dryRun?: boolean;
   stateOverride?: AgentBrewState;
   /** The caller checks `requestedSkills` after sync, so give no unknown-skill warning now. */
@@ -170,6 +172,8 @@ function warnKeptUnknown(servers: McpServer[]): void {
 
 interface McpDeclaration {
   file: string;
+  covered: Set<string>;
+  workspaceActive: boolean;
   authoritative: boolean;
   release: boolean;
   servers: Map<string, McpServer>;
@@ -188,7 +192,9 @@ function remainingMcpOwners(owners: Map<string, McpServerSettings>, folder: stri
   const remaining = new Map(owners);
   if (declaration?.release !== false) {
     for (const owner of owners.keys()) {
-      if (owner === declaration?.file || !isLiveOwner(owner, folder)) remaining.delete(owner);
+      if (declaration?.covered.has(owner) || !isLiveOwner(owner, folder, declaration?.workspaceActive ?? false)) {
+        remaining.delete(owner);
+      }
     }
   }
   return remaining;
@@ -239,10 +245,11 @@ function reconcileMcpServers(state: AgentBrewState, folder: string, declaration?
 function mergeAgentfileMcp(
   agentfile: Agentfile,
   state: AgentBrewState,
-  authoritative: boolean,
   file: string,
-  release: boolean,
+  options: ApplyAgentfileOptions = {},
 ) {
+  const authoritative = options.authoritative ?? false;
+  const release = options.pruneOwnedDirs !== false && !(options.workspaceInputs && !authoritative);
   const declinedNames = new Set(state.declinedMcpServers);
   const declined: string[] = [];
   // After resolution the shorthand and a custom definition share a name.
@@ -260,7 +267,10 @@ function mergeAgentfileMcp(
   const unknown = unresolvedNames(manifest, resolvedServers);
   if (authoritative) warnKeptUnknown(getStateServers(state).filter((s) => unknown.has(s.name)));
   const servers = new Map(resolvedServers.map((server) => [server.name, server]));
-  return { ...reconcileMcpServers(state, dirname(file), { file, authoritative, release, servers, unknown }), declined };
+  const covered = new Set([file, ...(options.workspaceInputs ?? []).map(agentfileOwner)]);
+  const workspaceActive = !authoritative || !!options.workspaceInputs || !!agentfile.workspaceRoots?.length;
+  const declaration = { file, covered, workspaceActive, authoritative, release, servers, unknown };
+  return { ...reconcileMcpServers(state, dirname(file), declaration), declined };
 }
 
 /** Merge sources from Agentfile into state. Returns URLs added. */
@@ -873,7 +883,7 @@ function prepareSelectedAgentfileState(
     }
   }
   const mcp = mcpSelected
-    ? mergeAgentfileMcp(agentfile, state, options?.authoritative ?? false, ownerFile, release)
+    ? mergeAgentfileMcp(agentfile, state, ownerFile, options)
     : { added: [], updated: [], removed: [], changed: false, declined: [] };
   if (!quiet) printDeclinedMcp(mcp.declined);
   return {

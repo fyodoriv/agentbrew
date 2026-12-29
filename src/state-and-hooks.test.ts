@@ -18,7 +18,14 @@ vi.mock("./sync-runner.js", async (original) => ({
   ...(await original<typeof import("./sync-runner.js")>()),
   autoSync: vi.fn(),
 }));
-vi.mock("./plugins/claude-native.js", () => ({ emitClaudeNative: vi.fn() }));
+vi.mock("./plugins/claude-native.js", async (original) => ({
+  ...(await original<typeof import("./plugins/claude-native.js")>()),
+  emitClaudeNative: vi.fn(),
+}));
+vi.mock("./drift.js", async (original) => ({
+  ...(await original<typeof import("./drift.js")>()),
+  collectDrift: vi.fn(() => []),
+}));
 vi.mock("./sync/mcp-sync.js", async (original) => ({
   ...(await original<typeof import("./sync/mcp-sync.js")>()),
   syncMcpServers: vi.fn(),

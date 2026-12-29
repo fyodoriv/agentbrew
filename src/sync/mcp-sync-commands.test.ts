@@ -58,6 +58,7 @@ describe("addMcpServer", () => {
       name: "example",
       source: "agentfile",
       command: "project",
+      headers: { "X-Example": "project-only" },
       args: [],
       env: {},
       declaredBy: ["/project/Agentfile.yaml"],
@@ -65,7 +66,8 @@ describe("addMcpServer", () => {
     };
     const ctx = createTestContext(makeState({ mcpServers: [borrowed] }));
     await addMcpServer("example", "new", ["arg"], {}, { ctx });
-    expect(ctx.stateManager.require()?.mcpServers?.[0].personalSettings).toMatchObject({
+    expect(ctx.stateManager.require()?.mcpServers?.[0].personalSettings).toEqual({
+      ...personalSettings,
       command: "new",
       args: ["arg"],
     });

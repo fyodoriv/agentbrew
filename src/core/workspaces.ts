@@ -183,9 +183,11 @@ export function writeWorkspaceAgentfile(
   basePath: string | undefined,
   workspaces: Workspace[],
   outputPath: string,
+  inputs?: string[],
 ): string {
   const repoPaths = workspaces.flatMap((workspace) => workspace.repos.map((repo) => repo.agentfilePath));
   const paths = basePath ? [...repoPaths, basePath] : repoPaths;
+  inputs?.push(...paths);
   const merged = (paths.length ? yaml.load(mergeAgentfiles(paths)) : {}) as Record<string, unknown> | undefined;
   const output = merged ?? {};
   const base = basePath ? loadAgentfileFromPath(basePath) : undefined;
@@ -229,6 +231,7 @@ export function resolveBaseAgentfilePath(agentfile: string | undefined): string 
 export function prepareWorkspaceAgentfile(
   options: WorkspaceSyncOptions,
   outputPath: () => string = workspaceAgentfilePath,
+  inputs?: string[],
 ): string | undefined {
   const basePath = resolveBaseAgentfilePath(options.agentfile);
   const base = basePath ? loadAgentfileFromPath(basePath) : undefined;
@@ -242,7 +245,7 @@ export function prepareWorkspaceAgentfile(
   for (const collision of findWorkspaceCollisions(workspaces)) {
     console.warn(chalk.yellow(`  ⚠ ${formatCollision(collision)}`));
   }
-  return writeWorkspaceAgentfile(basePath, workspaces, outputPath());
+  return writeWorkspaceAgentfile(basePath, workspaces, outputPath(), inputs);
 }
 
 function markDeployed(names: string[], deployed: Set<string>): string {

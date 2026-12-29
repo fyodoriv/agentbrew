@@ -210,14 +210,16 @@ describe("probeMcpServer", () => {
   });
 
   it("reports init_timeout when the server never responds to initialize", async () => {
+    const timeoutMs = 500;
     const r = await probeMcpServer(
       "fake",
       "test-agent",
       { command: process.execPath, args: ["-e", makeFakeServer({ initResponds: false })] },
-      { timeoutMs: 500 },
+      { timeoutMs },
     );
     expect(r.status).toBe("init_timeout");
-    expect(r.latencyMs).toBeGreaterThanOrEqual(500);
+    // Date.now() can measure a timer interval one millisecond short.
+    expect(r.latencyMs).toBeGreaterThanOrEqual(timeoutMs - 1);
   });
 
   it("reports tools_list_timeout when init succeeds but tools/list hangs", async () => {

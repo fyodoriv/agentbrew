@@ -65,7 +65,9 @@ run_mocked() { # $1 = input json, $2 = MOCK_GH_OUTPUT
 }
 
 # Test 1: not a Stop event → bypass
-assert_exit_code "Test 1 (non-Stop → bypass)" 0 "$(run_plain "{\"hook_event_name\":\"PreToolUse\",\"transcript_path\":\"$T_READY\"}")"
+# Bash 3.2 can expand JSON braces inside a quoted command substitution.
+input="{\"hook_event_name\":\"PreToolUse\",\"transcript_path\":\"$T_READY\"}"
+assert_exit_code "Test 1 (non-Stop → bypass)" 0 "$(run_plain "$input")"
 
 # Test 2: no transcript path → bypass
 assert_exit_code "Test 2 (no transcript → bypass)" 0 "$(run_plain '{"hook_event_name":"Stop"}')"
@@ -178,14 +180,28 @@ assert_exit_code "Test 6 (behind main → block)" 2 \
 # Issue #3098 case 4: a commit status and the other red conclusions count too.
 for check in '{"__typename":"StatusContext","state":"FAILURE"}' '{"__typename":"StatusContext","state":"ERROR"}' \
   '{"conclusion":"TIMED_OUT"}' '{"conclusion":"STARTUP_FAILURE"}' '{"conclusion":"ACTION_REQUIRED"}'; do
-  assert_exit_code "red: $check" 2 \
-    "$(run_mocked "$(stop_input "$T_READY")" "{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}")"
+  response="{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}"
+  assert_exit_code "red: $check" 2 "$(run_mocked "$(stop_input "$T_READY")" "$response")"
 done
 for check in '{"__typename":"StatusContext","state":"PENDING"}' '{"__typename":"StatusContext","state":"SUCCESS"}' \
   '{"conclusion":"SKIPPED"}' '{"conclusion":""}'; do
-  assert_exit_code "not red: $check" 0 \
-    "$(run_mocked "$(stop_input "$T_READY")" "{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}")"
+  response="{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}"
+  assert_exit_code "not red: $check" 0 "$(run_mocked "$(stop_input "$T_READY")" "$response")"
 done
+
+# Only a unique, newer success for the same workflow and job clears a timeout.
+timeout_run='{"workflowName":"CI","name":"build","conclusion":"TIMED_OUT","startedAt":"2026-12-28T10:00:00Z"}'
+success_run='{"workflowName":"CI","name":"build","conclusion":"SUCCESS","startedAt":"2026-12-28T10:05:00Z"}'
+rerun_result() {
+  run_mocked "$(stop_input "$T_READY")" "{\"statusCheckRollup\":[$1,$timeout_run],\"mergeStateStatus\":\"CLEAN\"}"
+}
+assert_exit_code "successful rerun clears timeout" 0 "$(rerun_result "$success_run")"
+assert_exit_code "other workflow" 2 "$(rerun_result "${success_run/CI/Other}")"
+assert_exit_code "other job" 2 "$(rerun_result "${success_run/build/test}")"
+assert_exit_code "tied start" 2 "$(rerun_result "${success_run/10:05/10:00}")"
+assert_exit_code "unknown start" 2 "$(rerun_result "${success_run/2026/0001}")"
+assert_exit_code "skipped rerun" 2 "$(rerun_result "${success_run/SUCCESS/SKIPPED}")"
+assert_exit_code "older success" 2 "$(rerun_result "${success_run/10:05/09:55}")"
 
 # Issue #3098 case 5: the behind message names the base branch of the PR.
 behind_text() { # $1 = JSON of the base branch field, with its comma

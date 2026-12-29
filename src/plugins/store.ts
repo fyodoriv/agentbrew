@@ -302,9 +302,8 @@ export function applyAdd(plan: AddPlan, options: { yes: boolean }): PluginLockEn
         throw new Error(`The signer of "${manifest.name}" is no longer trusted. Nothing was installed.`);
       }
       if (approvedNew) trustSigner(manifest.name, entry.signer);
-      renameSync(plan.staged.dir, pluginDir(manifest.name));
       lock.plugins = [...(lock.plugins ?? []), entry];
-      writeLock(lock);
+      swapPluginDir(manifest.name, plan.staged.dir, () => writeLock(lock));
       return entry;
     });
   } finally {

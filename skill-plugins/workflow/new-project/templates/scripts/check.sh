@@ -4,6 +4,7 @@
 #   scripts/check.sh fast   skips e2e (each commit; keep it under 10 seconds)
 # Each step's time goes to .metrics/events.jsonl; scripts/metrics.sh reports it.
 #
+# Stack-specific step names keep mixed projects from sharing a cache entry.
 # Fast yet full: a step that passed is skipped while the repo's inputs are
 # unchanged (hash of tracked, staged, unstaged, and untracked files, like the
 # nx cache). Any change re-runs every step. NO_CACHE=1 forces a full run (do it
@@ -96,20 +97,20 @@ fi
 
 if [ -f package.json ]; then
   pm=npm; [ -f pnpm-lock.yaml ] && pm=pnpm
-  step lint "$pm" run --if-present lint
-  step types "$pm" run --if-present typecheck
-  step unit "$pm" test
+  step js-lint "$pm" run --if-present lint
+  step js-types "$pm" run --if-present typecheck
+  step js-unit "$pm" test
 fi
 if [ -f pyproject.toml ]; then
-  step format uv run ruff format --check .
-  step lint uv run ruff check .
-  if uv run --quiet pyright --version >/dev/null 2>&1; then step types uv run pyright; fi
-  step unit uv run pytest -q
+  step python-format uv run ruff format --check .
+  step python-lint uv run ruff check .
+  if uv run --quiet pyright --version >/dev/null 2>&1; then step python-types uv run pyright; fi
+  step python-unit uv run pytest -q
 fi
 if [ -f Cargo.toml ]; then
-  step format cargo fmt --all --check
-  step lint cargo clippy --all-targets -- -D warnings
-  step unit cargo test --all
+  step rust-format cargo fmt --all --check
+  step rust-lint cargo clippy --all-targets -- -D warnings
+  step rust-unit cargo test --all
 fi
 
 if [ "$mode" != fast ]; then step e2e scripts/e2e.sh; fi

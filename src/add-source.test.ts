@@ -159,6 +159,17 @@ describe("addSource", () => {
     expect((saved.sources ?? [])[0].origin).toBe("user");
   });
 
+  it("stops after a cloned source cannot be saved, without falling back to another install", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockIndexSource.mockReturnValueOnce([{ name: "demo", description: "demo", type: "rule" }]);
+    mockSaveState.mockReturnValueOnce(false);
+
+    expect(await addSource("user/repo", {})).toBe(false);
+    expect(mockSaveState).toHaveBeenCalledOnce();
+    expect(mockExecFileSync).not.toHaveBeenCalled();
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Source registered"));
+  });
+
   it("stores bootstrap metadata discovered from a source manifest", async () => {
     const state = makeState();
     mockLoadState.mockReturnValue(state);
@@ -731,6 +742,16 @@ describe("addSource", () => {
   });
 
   describe("installCommandFromSource", () => {
+    it("does not pin or copy a command when the source save is refused", async () => {
+      const { lockSource } = await import("./lock.js");
+      mockExistsSync.mockReturnValue(true);
+      mockSaveState.mockReturnValueOnce(false);
+
+      expect(await addSource("/local/tools", { command: "demo" })).toBe(false);
+      expect.soft(lockSource).not.toHaveBeenCalled();
+      expect(mockCopyFileSync).not.toHaveBeenCalled();
+    });
+
     beforeEach(() => {
       mockLoadState.mockReturnValue(makeState());
       mockExecFileSync.mockReturnValue("" as never);

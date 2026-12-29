@@ -839,7 +839,7 @@ collects every valid provider file, and prints the exact payload.
 |---|---|
 | First run | Dry run: prints the payload, sends nothing. |
 | Later runs | Sends to the sink. `--dry-run` always previews; `--send` skips the preview. |
-| `--sink <spec>` | `dir:<path>` copies files to `<path>/<tool>/<machine_id>/`. `git:<path>` does the same in a git checkout and commits (you push). `none` sends nothing. Saved. |
+| `--sink <spec>` | `dir:<path>` copies files to `<path>/<tool>/<machine_id>/`. `git:<path>` commits only those files and leaves other staged changes intact. You push the commit. `none` sends nothing. Saved. |
 | `--schedule weekly` | The scheduled `agentbrew fix` sends once per ISO week. `--schedule off` stops it. Saved. |
 
 The base repo sets no sink. An org overlay or plugin sets

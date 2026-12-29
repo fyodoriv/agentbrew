@@ -78,7 +78,8 @@ describe("agentbrew-manage-permissions skill contract", () => {
     requireTerms(skillText, [
       "Add a Permission",
       "For MCP server permissions — let agentbrew handle it:",
-      "agentbrew mcp add <server>",
+      "agentbrew install filesystem",
+      "agentbrew mcp add my-server --url https://example.com/mcp",
       "permissions auto-added on sync",
       "agentbrew sync",
       "For manual permissions (Bash patterns, built-in tools), edit directly:",

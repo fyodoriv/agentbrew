@@ -560,13 +560,14 @@ function printVerboseSourcesSection(state: AgentbrewState): void {
 }
 
 function printVerboseSkillsSection(): void {
-  let skillSources: ReturnType<typeof getSkillSources>;
+  let sources: ReturnType<typeof statusSkillSources>;
   try {
-    skillSources = getSkillSources();
+    sources = statusSkillSources();
   } catch (e) {
     logSkipped("status/getSkillSources", e);
     return;
   }
+  const { skillSources, partial } = sources;
   const off = offSkillKeys(loadState());
   const scanned = skillSources.map((source) => ({ label: source.label, paths: source.scanner(source.path) }));
   const listed = scanned.map((source) => ({ label: source.label, paths: onSkillPaths(source.paths, off) }));
@@ -578,24 +579,28 @@ function printVerboseSkillsSection(): void {
       sourceBreakdown.push(`${source.paths.length} from ${source.label}`);
     }
   }
-  console.log(
-    `${chalk.bold("\nSkills")} (${totalSkills})${sourceBreakdown.length > 0 ? chalk.dim(` — ${sourceBreakdown.join(", ")}`) : ""}\n`,
-  );
+  const breakdown = sourceBreakdown.length > 0 ? chalk.dim(` — ${sourceBreakdown.join(", ")}`) : "";
+  const pluginSuffix = partial ? ", plugin skills not counted" : "";
+  console.log(`${chalk.bold("\nSkills")} (${totalSkills})${breakdown}${pluginSuffix}\n`);
   if (totalSkills === 0) console.log("  (none)");
   for (const source of listed) {
     if (source.paths.length === 0) continue;
     const names = source.paths.map((s) => basename(s)).sort();
     console.log(`  ${source.label}: ${chalk.dim(formatPreview(names))}`);
   }
-  printSkillsOff(scanned.flatMap((source) => source.paths.map((path) => basename(path))));
+  printSkillsOff(
+    scanned.flatMap((source) => source.paths.map((path) => basename(path))),
+    partial,
+  );
 }
 
 /** Every off skill with its reason, so a person or agent can turn one on. */
-function printSkillsOff(skillNames: string[]): void {
+function printSkillsOff(skillNames: string[], partial: boolean): void {
   const off = Object.entries(loadState()?.skillsOff ?? {});
   if (off.length === 0) return;
   console.log(`\n  Off (${off.length}): ${chalk.dim("delete the line under skillsOff: in your Agentfile, then sync")}`);
-  const unmatched = new Set(matchOffNames(loadState(), skillNames).unmatched);
+  // Without the plugin skills, a name with no match may still belong to a plugin.
+  const unmatched = new Set(partial ? [] : matchOffNames(loadState(), skillNames).unmatched);
   for (const [name, reason] of off) {
     const note = unmatched.has(name) ? " (matches no skill)" : "";
     console.log(`    ${name} ${chalk.dim(`— ${reason}${note}`)}`);

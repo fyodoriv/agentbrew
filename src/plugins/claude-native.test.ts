@@ -1138,6 +1138,50 @@ describe("scoped native facet publication", () => {
 
   const facets = ["hooks", "mcp", "rules"] as const;
 
+  it("keeps existing launchers when a pull has no state to deploy", async () => {
+    const { buildProgram } = await import("../cli.js");
+    const { update } = await import("../update.js");
+    const real = await vi.importActual<typeof import("../update.js")>("../update.js");
+    const { invalidateState, getStatePath } = await import("../state.js");
+    invalidateState();
+    expect(existsSync(getStatePath())).toBe(false);
+    const { launcher } = nativeFacetPaths();
+    mkdirSync(dirname(launcher), { recursive: true });
+    writeFileSync(launcher, "existing launcher");
+    vi.mocked(update).mockImplementationOnce(real.update);
+    const prior = process.exitCode;
+    try {
+      await buildProgram().exitOverride().parseAsync(["node", "test", "sync", "--pull", "--no-recommended"]);
+      expect(readFileSync(launcher, "utf8")).toBe("existing launcher");
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = prior;
+    }
+  });
+
+  it("restores launchers without writing excluded Claude settings on pull", async () => {
+    const { buildProgram } = await import("../cli.js");
+    const { update } = await import("../update.js");
+    const { invalidateState, getStatePath, defaultState } = await import("../state.js");
+    installFacetFixture();
+    const { launcher, settings } = nativeFacetPaths();
+    mkdirSync(dirname(settings), { recursive: true });
+    const original = '{"enabledPlugins":{}}\n';
+    writeFileSync(settings, original);
+    const agents = [{ name: "claude-code", detected: false, excludedByAgentfiles: ["Agentfile.yaml"] }];
+    mkdirSync(dirname(getStatePath()), { recursive: true });
+    writeFileSync(getStatePath(), JSON.stringify({ ...defaultState(), agents }));
+    invalidateState();
+    vi.mocked(update).mockResolvedValueOnce("deployed");
+    try {
+      await buildProgram().exitOverride().parseAsync(["node", "test", "sync", "--pull", "--no-recommended"]);
+      expect(existsSync(launcher)).toBe(true);
+      expect(readFileSync(settings, "utf8")).toBe(original);
+    } finally {
+      invalidateState();
+    }
+  });
+
   it("restores the missing launcher after a pull refreshes the plugin", async () => {
     const { buildProgram } = await import("../cli.js");
     const { update } = await import("../update.js");

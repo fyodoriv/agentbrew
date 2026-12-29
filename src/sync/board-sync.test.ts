@@ -47,6 +47,30 @@ describe("syncAgentBoard", () => {
     expect(existsSync(file(".config/agentbrew/agent-board"))).toBe(false);
   });
 
+  it("records board shutdown even when every hook target is excluded", async () => {
+    const board = file(".config/agentbrew/agent-board");
+    mkdirSync(board, { recursive: true });
+    const trial = join(board, "state.json");
+    writeFileSync(trial, JSON.stringify({ startedAt: "2026-01-01T00:00:00Z" }));
+    mkdirSync(file(".codex"), { recursive: true });
+    const paths = [file(".claude/settings.json"), file(".codex/hooks.json")];
+    const settings =
+      '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"agent-board/trial.py hook"}]}]}}';
+    for (const path of paths) writeFileSync(path, settings);
+    const agents = ["claude-code", "codex"].map((name) => ({
+      name,
+      detected: false,
+      excludedByAgentfiles: ["Agentfile.yaml"],
+    }));
+    saveState({ ...defaultState(), agents, agentBoard: "off" } as AgentBrewState);
+    await syncHooks({ quiet: true });
+    const stopped = JSON.parse(readFileSync(trial, "utf8")).stoppedAt;
+    expect(stopped).toBeTruthy();
+    await syncHooks({ quiet: true });
+    expect(JSON.parse(readFileSync(trial, "utf8")).stoppedAt).toBe(stopped);
+    for (const path of paths) expect(readFileSync(path, "utf8")).toBe(settings);
+  });
+
   it("writes the private folders", () => {
     sync({ agentBoardPrivateDirs: "~/a, /b" });
     const written = readFileSync(file(".config/agentbrew/agent-board/private-dirs.json"), "utf-8");

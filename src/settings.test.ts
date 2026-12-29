@@ -161,7 +161,8 @@ describe("settings table", () => {
       .mocked(console.error)
       .mock.calls.filter(([line]) => String(line).includes("Unknown autoRepair"));
     expect(warnings).toHaveLength(1);
-    expect(warnings[0][0]).toMatch(/unexpected.*agentbrew config set autoRepair off/);
+    expect(warnings[0][0]).toContain("agentbrew config set autoRepair off");
+    expect(warnings[0][0]).not.toContain("unexpected");
     expect(readStateFile().autoRepair).toBe("unexpected");
   });
 

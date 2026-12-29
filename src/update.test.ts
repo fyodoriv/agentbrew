@@ -201,14 +201,14 @@ describe("update", () => {
 
   it("returns early when not initialized", async () => {
     mockLoadState.mockReturnValue(undefined);
-    await update();
+    await expect(update()).resolves.toBe("stopped");
     expect(mockSaveState).not.toHaveBeenCalled();
   });
 
   it("runs skill check and sync", async () => {
     mockLoadState.mockReturnValue(makeState());
     mockExecFileSync.mockReturnValue("up to date" as never);
-    await update();
+    await expect(update()).resolves.toBe("deployed");
     expect(console.log).toHaveBeenCalled();
     expect(mockRefreshRecommendedCatalogRules).toHaveBeenCalled();
     expect(mockLoadCatalog).toHaveBeenCalled();

@@ -5,6 +5,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { undetectedAgentNames } from "../agents.js";
 import { filterReadsFromAgents } from "../core/agents.js";
 import { cliError } from "../core/cli-error.js";
+import { withConfigLock } from "../core/codex-config-lock.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { errorMessage, SyncError } from "../core/errors.js";
@@ -1017,6 +1018,34 @@ export async function listCommands(options?: { json?: boolean }): Promise<void> 
   console.log();
 }
 
+/**
+ * Write a command unless the target holds other content: it can be the only copy the owner has.
+ * The lock keeps a second `commands add` from writing between the check and the write.
+ */
+function writeNewCommand(commandsDir: string, target: string, content: string): boolean {
+  const write = (): boolean => {
+    if (existsSync(target) && readFileSync(target, "utf-8") !== content) return false;
+    writeFileSync(target, content, "utf-8");
+    return true;
+  };
+  let entered = false;
+  try {
+    return withConfigLock(
+      commandsDir,
+      () => {
+        entered = true;
+        return write();
+      },
+      "the commands folder",
+      5000,
+    );
+  } catch (error) {
+    if (entered || (error as Error).cause === "busy") throw error;
+    logSkipped("command-sync/lock", error);
+    return write();
+  }
+}
+
 export async function addCommand(sourcePath: string): Promise<void> {
   const expanded = expandHome(sourcePath);
   if (!existsSync(expanded)) {
@@ -1030,14 +1059,12 @@ export async function addCommand(sourcePath: string): Promise<void> {
   const fileName = basename(expanded);
   const target = join(commandsDir, fileName);
   const content = readFileSync(expanded, "utf-8");
-  // The target can be the only copy of a command the owner wrote.
-  if (existsSync(target) && readFileSync(target, "utf-8") !== content) {
+  if (!writeNewCommand(commandsDir, target, content)) {
     cliError(
       `${fileName} already exists. Kept your command: ${target}. To replace it, move that file aside and retry.`,
     );
     return;
   }
-  writeFileSync(target, content, "utf-8");
 
   console.log(`${ICON_SUCCESS} Command added: ${fileName}`);
   console.log("  Run `agentbrew sync --only commands` to deploy to all agents.");

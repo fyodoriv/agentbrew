@@ -284,6 +284,12 @@ function cleanSkill(name: string, dryRun: boolean, result: CleanResult): void {
   result.turnedOff = turnedOff;
 }
 
+/** Why `clean` leaves this command file. */
+function keptReason(path: string, manifest: ReturnType<typeof loadManifest>): string {
+  if (lstatSync(path).isSymbolicLink()) return "It is a link";
+  return manifest.hashes[path] ? "It differs from what agentbrew wrote" : "agentbrew has no record of writing it";
+}
+
 /** Remove a command from all agents and print result. */
 function cleanCommand(
   name: string,
@@ -294,10 +300,7 @@ function cleanCommand(
   const { removed: agentCount, kept } = cleanCommandFromAgents(name, dryRun, manifest);
   result.keptFiles = kept;
   for (const path of kept) {
-    const why = manifest.hashes[path]
-      ? "It differs from what agentbrew wrote"
-      : "agentbrew has no record of writing it";
-    console.log(`  ! Kept your file ${path}. ${why}. Delete it yourself if you want it gone.`);
+    console.log(`  ! Kept your file ${path}. ${keptReason(path, manifest)}. Delete it yourself if you want it gone.`);
   }
   const sourceRemoved = cleanCommandSource(name, dryRun, manifest);
 

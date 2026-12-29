@@ -227,6 +227,20 @@ describe("clean — commands", () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`Kept your file ${mine}`));
   });
 
+  it("says that a kept link is a link, also when its content matches", async () => {
+    const real = join(testDir, "hello.md");
+    const link = join(commandsDirAmp, "hello.md");
+    writeFileSync(real, "# hello\n");
+    symlinkSync(real, link);
+    written[link] = createHash("sha256").update("# hello\n").digest("hex");
+
+    await clean("hello", { type: "command" });
+
+    expect(existsSync(link)).toBe(true);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`Kept your file ${link}. It is a link.`));
+    delete written[link];
+  });
+
   it("removes command source file", async () => {
     createCommand(commandsDirClaude, "deploy");
     writeFileSync(join(commandsSourceDir, "deploy.md"), "# Deploy\n");

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -3456,4 +3457,99 @@ describe("instructions drift after sync and fix (#1426)", () => {
     },
     SYNC_AND_REPAIR_TIMEOUT_MS,
   );
+});
+
+it("old update stops before deployment if a previous snapshot cannot be refreshed", async () => {
+  saveState(makeState());
+  const backups = join(TEST_HOME, ".config", "agentbrew", "backups");
+  const old = join(backups, "config-snapshot-2026-12-17");
+  mkdirSync(old, { recursive: true });
+  writeFileSync(join(old, "config.toml"), "old");
+  const config = join(TEST_HOME, ".codex", "config.toml");
+  writeFileSync(config, "# local edit");
+  const deploy = vi.fn(async () => writeFileSync(config, "# replaced"));
+  chmodSync(backups, 0o555);
+  try {
+    await expect(runSyncParallel([{ name: "models", fn: deploy }], { syncModules: ["models"] })).rejects.toThrow(
+      /Cannot save the pre-sync snapshot.*EACCES/,
+    );
+    expect(deploy).not.toHaveBeenCalled();
+    expect(readFileSync(config, "utf-8")).toBe("# local edit");
+  } finally {
+    chmodSync(backups, 0o755);
+    rmSync(old, { recursive: true });
+    unlinkSync(config);
+  }
+});
+
+it("old update keeps an unreadable deployed agent when its source disappears", async () => {
+  const source = join(TEST_HOME, "team-agents");
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "review.md"), "# Review");
+  mkdirSync(join(TEST_HOME, ".claude", "skills"), { recursive: true });
+  saveState(makeState({ agentSourceDirs: [{ label: "team", path: source }] }));
+  await syncAgentDefs({ quiet: true });
+  const target = join(TEST_HOME, ".claude", "agents", "review.md");
+  expect(existsSync(target)).toBe(true);
+  writeFileSync(target, "# local edit");
+  unlinkSync(join(source, "review.md"));
+  const log = captureLog();
+  chmodSync(target, 0o200);
+  try {
+    const modules = buildSyncModules({ verbose: true, prune: true }).filter(({ name }) => name === "agents");
+    await runSyncParallel(modules, { syncModules: ["agents"], snapshotHandled: true });
+    expect(existsSync(target)).toBe(true);
+    expect(process.exitCode).toBe(1);
+    expect(log.calls()).toMatch(/review\.md.*Cannot verify that it is unchanged/);
+    chmodSync(target, 0o600);
+    expect(readFileSync(target, "utf-8")).toBe("# local edit");
+  } finally {
+    log.reset();
+    process.exitCode = undefined;
+  }
+});
+
+it("old update prunes only unchanged deployed commands on pull", async () => {
+  process.env.AGENTBREW_DIR = scratchRepoRoot();
+  const source = join(TEST_HOME, "team-commands");
+  mkdirSync(source, { recursive: true });
+  for (const file of ["review.md", "kept.md"]) writeFileSync(join(source, file), "# Review");
+  saveState(makeState({ commandSourceDirs: [{ label: "team", path: source }] }));
+  await syncCommands({ quiet: true });
+  const target = join(TEST_HOME, ".config", "opencode", "commands");
+  expect(existsSync(join(target, "review.md"))).toBe(true);
+  writeFileSync(join(target, "kept.md"), "# local edit");
+  writeFileSync(join(target, "mine.md"), "# personal");
+  saveState(makeState({ commandSourceDirs: [] }));
+  const log = captureLog();
+  try {
+    await update({ only: "commands" });
+    expect(existsSync(join(target, "review.md"))).toBe(false);
+    expect(existsSync(join(TEST_HOME, ".config", "agentbrew", "commands", "review.md"))).toBe(false);
+    expect(readFileSync(join(target, "kept.md"), "utf-8")).toBe("# local edit");
+    expect(readFileSync(join(target, "mine.md"), "utf-8")).toBe("# personal");
+    expect(log.calls()).toContain("Removed review.md");
+  } finally {
+    log.reset();
+  }
+});
+
+it("old update reports a refused canonical instruction merge in compact sync", async () => {
+  process.env.AGENTBREW_DIR = scratchRepoRoot();
+  saveState(makeState());
+  const file = join(TEST_HOME, ".config", "agentbrew", "AGENTS.md");
+  const original = "<!-- agentbrew:instructions:start -->\n# local edit\n";
+  writeFileSync(file, original);
+  const modules = buildSyncModules({ compact: true }).filter(({ name }) => name === "instructions");
+  const log = captureLog();
+  try {
+    await runSyncParallel(modules, { compact: true, syncModules: ["instructions"] });
+    expect(readFileSync(file, "utf-8")).toBe(original);
+    expect(process.exitCode).toBe(1);
+    expect(log.calls()).toMatch(/AGENTS\.md:1:.*instructions:end.*File unchanged/);
+    expect(log.calls()).not.toContain("✓ Synced");
+  } finally {
+    log.reset();
+    process.exitCode = undefined;
+  }
 });

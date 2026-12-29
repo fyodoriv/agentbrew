@@ -792,6 +792,18 @@ hooks:
     sourceRule: 'docs/observability.md "Chat facts" (issue #2943: Orca deletes the chat files of removed workspaces)'
     agents: ["claude-code", "codex"]
 
+  - id: reset-watch
+    description: Show a cached Codex reset announcement and refresh stale estimates in the background
+    event: SessionStart
+    script: checks/reset-watch.sh
+    tier: deterministic
+    verdict: allow
+    defaultEnabled: false
+    bypassEnvVar: HOOK_BYPASS_RESET_WATCH
+    sourceRule: 'quota-sprint "Announced early resets" (#3155)'
+    agents: ["claude-code", "codex"]
+    isolate: true
+
   - id: session-entry-context
     description: List project documents and remind the agent to recall shared memory at session start
     event: SessionStart

@@ -52,7 +52,14 @@ import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./memory/constants.js";
 import { printMotd } from "./motd.js";
 import { registerPluginCommands } from "./plugins/cli-plugin.js";
 import { warnInterruptedRefresh } from "./skills/refresh-admission.js";
-import { autoSync, buildSyncModules, runSyncParallel, runSyncWithErrorCollection } from "./sync-runner.js";
+import {
+  autoSync,
+  buildSyncModules,
+  runSyncParallel,
+  runSyncWithErrorCollection,
+  type SyncModule,
+} from "./sync-runner.js";
+import { snapshotBeforeSync } from "./sync-snapshot.js";
 import { registerTeamCommands } from "./team/commands/cli-team.js";
 import { update } from "./update.js";
 
@@ -303,7 +310,22 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
   if (options.pull) {
     const { readUpdateSkillRequests } = await import("./update-skill-policy.js");
     if (!readUpdateSkillRequests(options)) return false;
+    const { readLock } = await import("./lock.js");
+    readLock();
+  } else if (!options.rollback && (await refuseSyncOnLockDrift())) {
+    return false;
   }
+  const compact = !options.verbose && !options.dryRun;
+  const available = buildSyncModules({
+    dryRun: options.dryRun,
+    prune: options.prune,
+    discover: options.discover,
+    verbose: options.verbose,
+    compact,
+  });
+  const modules = options.only === undefined ? available : filterSyncModules(available, options.only);
+  if (!modules) return false;
+  if (!options.rollback) snapshotBeforeSync(options);
   let selectedWorkspaceDir: string | undefined;
   const selectedWorkspacePath = () => {
     selectedWorkspaceDir = mkdtempSync(join(tmpdir(), "agentbrew-selected-workspace-"));
@@ -312,32 +334,20 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
   try {
     const outputPath = options.only !== undefined && !options.pull ? selectedWorkspacePath : undefined;
     const agentfileBaseDir = options.rollback ? undefined : await handleSyncWorkspaces(options, outputPath);
-    return await runPreparedSync(options, agentfileBaseDir);
+    return await runPreparedSync(options, modules, compact, agentfileBaseDir);
   } finally {
     if (selectedWorkspaceDir) rmSync(selectedWorkspaceDir, { recursive: true, force: true });
   }
 }
 
-async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: string): Promise<boolean> {
+async function runPreparedSync(
+  options: SyncCommandOptions,
+  modules: SyncModule[],
+  compact: boolean,
+  agentfileBaseDir?: string,
+): Promise<boolean> {
   const early = await handleSyncEarlyExits(options);
   if (early) return early === "deployed";
-  if (await refuseSyncOnLockDrift()) return false;
-
-  const syncOpts = {
-    dryRun: options.dryRun,
-    prune: options.prune,
-    discover: options.discover,
-    verbose: options.verbose,
-    // A preview that prints nothing is no preview, so --dry-run is not compact.
-    compact: !options.verbose && !options.dryRun,
-  };
-
-  let modules = buildSyncModules(syncOpts);
-  if (options.only) {
-    const filtered = filterSyncModules(modules, options.only);
-    if (!filtered) return false;
-    modules = filtered;
-  }
 
   const syncModules = options.only === undefined ? undefined : modules.map(({ name }) => name);
   if (!options.dryRun && !(await emitNativePluginOutput(syncModules))) return false;
@@ -348,14 +358,15 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
   await handleSyncRecommended(options);
 
   const runnerOpts = {
+    snapshotHandled: true,
     skipGlobalAgentfile: options.agentfile ? true : undefined,
-    compact: syncOpts.compact,
+    compact,
     installAgentfileItems,
     dryRun: options.dryRun,
     agentfilePath: options.agentfile,
     ...(agentfileBaseDir && { agentfileBaseDir }),
     workspaceInputs: options.workspaceInputs,
-    authoritative: options.prune !== false,
+    prune: options.prune !== false,
     ...(syncModules && { syncModules }),
     ...(requestedSkills?.length && { requestedSkills }),
   };
@@ -382,7 +393,7 @@ async function handleSyncWorkspaces(
   return outputPath ? dirname(workspace.workspaceAgentfilePath()) : undefined;
 }
 
-/** "deployed": a pull ran its deploy step. "stopped": the run ended with no deploy (a rollback, an unknown `--only` name). */
+/** "deployed": a pull ran its deploy step. "stopped": the run ended with no deploy (a rollback). */
 async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deployed" | "stopped" | undefined> {
   if (options.rollback) {
     const { rollbackAgentConfigs } = await import("./ops.js");
@@ -390,10 +401,6 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     return "stopped";
   }
   if (options.pull) {
-    if (options.only && !filterSyncModules(buildSyncModules({}), options.only)) return "stopped";
-    // The pull ends by writing new pins, so a damaged lock file stops it first.
-    const { readLock } = await import("./lock.js");
-    readLock();
     // Apply the Agentfile to state first, so the pull sees corrected source URLs
     // and does not fetch (or fail on) entries the Agentfile already dropped.
     const applied = await applyAgentfileBeforePull(options);
@@ -401,6 +408,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     // Agentfile newly requests.
     await installAgentfileItemsBeforePull(applied, options);
     await update({
+      snapshotHandled: true,
       // The apply step owns pruning for this pull, including workspace and explicit policies.
       pruneGlobalAgentfileSkills: false,
       dryRun: options.dryRun ?? false,
@@ -427,7 +435,8 @@ async function applyAgentfileBeforePull(options: SyncCommandOptions): Promise<Ap
     if (!path) return undefined;
     const applied = applyAgentfile(path, {
       quiet: true,
-      authoritative: options.prune !== false,
+      authoritative: options.agentfile === undefined || options.prune !== false,
+      pruneOwnedDirs: options.prune !== false,
       includeSkillInstallReport: false,
       ...(options.workspaceInputs && { workspaceInputs: options.workspaceInputs }),
       dryRun: options.dryRun,

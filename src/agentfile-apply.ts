@@ -74,7 +74,7 @@ interface ApplyAgentfileOptions {
   quiet?: boolean;
   authoritative?: boolean;
   /**
-   * Remove `commands:` and `agents:` dirs this Agentfile owns but no longer
+   * Remove directories, sources and skills this Agentfile owns but no longer
    * declares. Defaults to `authoritative`. Ownership is the exact Agentfile
    * directory, so a project apply can prune safely: another checkout of the
    * same repo owns its own entries.
@@ -277,7 +277,7 @@ function mergeAgentfileMcp(
 function mergeAgentfileSources(
   agentfile: { sources?: string[]; skills?: string[] },
   state: AgentBrewState,
-  authoritative: boolean,
+  prune: boolean,
   baseDir: string,
 ): string[] {
   if (!agentfile.sources) return [];
@@ -304,7 +304,7 @@ function mergeAgentfileSources(
     }
   }
 
-  if (authoritative) {
+  if (prune) {
     const agentfileSourceUrls = new Set(
       agentfile.sources.map((sourceUrl) => expandHome(normalizeAgentfileSourceUrl(sourceUrl, baseDir))),
     );
@@ -928,7 +928,8 @@ function pruneAgentfileSkills(
   quiet: boolean,
   options: ApplyAgentfileOptions | undefined,
 ): boolean {
-  if (!options?.authoritative || !selectedSyncModule(options, "skills")) return false;
+  if (!options?.authoritative || options.pruneOwnedDirs === false || !selectedSyncModule(options, "skills"))
+    return false;
   const before = JSON.stringify(state.agentfileSkills ?? null);
   const pruned = pruneDroppedAgentfileSkills(agentfile, state, {
     removeStaging: (name) => removeInstalledSkillStaging(name, dryRun),
@@ -962,7 +963,7 @@ export function applyAgentfile(
   const owner = appliedOwnerFile(directoryOrPath, options);
   const { mcp, hooksUpdated, defaultModelUpdated } = prepareSelectedAgentfileState(agentfile, state, options, owner);
   const sourcesAdded = preparesAgentfileContent(options, "skills")
-    ? mergeAgentfileSources(agentfile, state, authoritative, baseDir)
+    ? mergeAgentfileSources(agentfile, state, authoritative && pruneOwnedDirs, baseDir)
     : [];
   const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall, requestedSkills } =
     prepareSelectedAgentfileDirectories(agentfile, state, baseDir, pruneOwnedDirs, options);

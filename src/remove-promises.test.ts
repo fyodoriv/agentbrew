@@ -103,6 +103,46 @@ describe("remove --project", () => {
 });
 
 describe("remove <source>", () => {
+  it.each(["", "/"])("removes ./tools/ from the Agentfile folder with saved suffix '%s'", async (suffix) => {
+    const directory = globalAgentfileDir();
+    vi.mocked(process.cwd).mockReturnValue(directory);
+    const folder = join(directory, "tools");
+    mkdirSync(folder);
+    const file = write(join(directory, "Agentfile.yaml"), "sources:\n  - ./tools/\n");
+    saveState({
+      ...defaultState(),
+      sources: [{ url: folder + suffix, type: "local", skillsInstalled: [], availableItems: [], addedAt: "" }],
+    });
+
+    await run("./tools/", "--yes");
+
+    expect(readFileSync(file, "utf8")).not.toContain("./tools/");
+    expect(loadState()?.sources ?? []).toEqual([]);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("resolves the typed folder and the declared folder from their own directories", async () => {
+    const kept = join(globalAgentfileDir(), "tools");
+    const removed = join(project, "tools");
+    for (const folder of [kept, removed]) mkdirSync(folder);
+    const file = write(join(globalAgentfileDir(), "Agentfile.yaml"), `sources:\n  - ./tools\n  - ${removed}\n`);
+    saveState({
+      ...defaultState(),
+      sources: [kept, removed].map((url) => ({
+        url,
+        type: "local" as const,
+        skillsInstalled: [],
+        availableItems: [],
+        addedAt: "",
+      })),
+    });
+
+    await run("./tools", "--yes");
+
+    expect(readFileSync(file, "utf8")).toBe("sources:\n  - ./tools\n");
+    expect(loadState()?.sources?.map((source) => source.url)).toEqual([kept]);
+  });
+
   it.each(["absolute", "relative"])("stays removed after the sync (%s entry)", async (form) => {
     const folder = join(globalAgentfileDir(), "team-source");
     write(join(folder, "demo", "SKILL.md"), "---\nname: demo\ndescription: demo\n---\n");
@@ -122,6 +162,21 @@ describe("remove <source>", () => {
 });
 
 describe("remove -P <skill>", () => {
+  it.each(["skills", "skills/src"])("keeps project code when %s points into the project", async (link) => {
+    const code = write(join(project, "src/main.ts"), "export {}\n");
+    const file = write(join(project, "Agentfile.yaml"), "skills: [src, other]\n");
+    const path = join(project, ".agentbrew", link);
+    mkdirSync(join(path, ".."), { recursive: true });
+    symlinkSync(link === "skills" ? ".." : "../../src", path);
+
+    await run("src", "--project", "--yes");
+
+    expect(existsSync(code)).toBe(true);
+    expect(existsSync(path)).toBe(true);
+    expect(output.join("\n")).toContain("Kept .agentbrew/skills/src");
+    expect(readFileSync(file, "utf8")).not.toContain("src");
+  });
+
   function projectSkill(): { file: string; folder: string } {
     write(join(project, ".agentbrew/skills/demo/SKILL.md"), "demo\n");
     return {

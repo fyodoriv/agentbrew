@@ -243,10 +243,10 @@ describe("update", () => {
     expect(snapshotOrder).toBeLessThan(mockSyncRules.mock.invocationCallOrder[0]);
   });
 
-  it("takes no snapshot on a dry-run pull", async () => {
+  it.each([{ dryRun: true }, { snapshotHandled: true }])("skips a new snapshot for %j", async (options) => {
     mockLoadState.mockReturnValue(makeState());
     mockExecFileSync.mockReturnValue("up to date" as never);
-    await update({ dryRun: true });
+    await update(options);
     expect(vi.mocked(snapshotAgentConfigs)).not.toHaveBeenCalled();
   });
 

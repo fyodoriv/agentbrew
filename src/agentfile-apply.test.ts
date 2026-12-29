@@ -141,6 +141,29 @@ describe("applyAgentfile", () => {
   });
 
   describe("MCP servers the user removed (declinedMcpServers)", () => {
+    it("honors global declarations without pruning dropped sources or skills", () => {
+      const source: Source = {
+        url: "https://example.com/skills",
+        type: "url",
+        skillsInstalled: ["review"],
+        availableItems: [],
+        addedAt: "2026-01-01",
+        origin: "agentfile",
+      };
+      const state = makeState({ declinedMcpServers: ["fixture"], sources: [source], agentfileSkills: ["review"] });
+      const skillsOff = { lint: "disabled for this machine" };
+      mockLoadState.mockReturnValue(state);
+      mockLoadAgentfile.mockReturnValue({ mcp: ["fixture"], skillsOff, skills: [], sources: [] });
+      mockResolveAgentfileMcp.mockReturnValue([makeServer("fixture")]);
+
+      const result = applyAgentfile("/fixture", { authoritative: true, pruneOwnedDirs: false, quiet: true });
+
+      expect(result?.serversAdded).toEqual(["fixture"]);
+      expect(state.skillsOff).toEqual(skillsOff);
+      expect(state.agentfileSkills).toEqual(["review"]);
+      expect(state.sources).toEqual([{ ...source, skillsInstalled: ["review"] }]);
+    });
+
     it("a project Agentfile does not add back a server the user removed", () => {
       const state = makeState({ declinedMcpServers: ["context7"] });
       mockLoadAgentfile.mockReturnValue({ mcp: ["context7", "playwright"] });

@@ -12,7 +12,8 @@ const CACHE_FILE = "upgrade-check.json";
 
 interface UpgradeCache {
   checkedAt: string;
-  latestVersion: string;
+  /** Absent when the last automatic lookup failed. */
+  latestVersion?: string;
 }
 
 function getCachePath(): string {
@@ -30,7 +31,7 @@ function readCache(): UpgradeCache | undefined {
   }
 }
 
-function writeCache(latest: string): void {
+function writeCache(latest: string | undefined): void {
   const path = getCachePath();
   try {
     mkdirSync(join(path, ".."), { recursive: true });
@@ -47,7 +48,7 @@ function isCacheFresh(cache: UpgradeCache): boolean {
 
 /**
  * Check for a newer release (at most once per 24h) and print the command that
- * gets it. For npx, skip entirely. Never blocks the user — errors are swallowed.
+ * gets it. Failed attempts also count toward the interval. Skip npx installs.
  */
 export function checkForAutoUpgrade(output: (message: string) => void = console.log, root = PACKAGE_ROOT): void {
   try {
@@ -62,7 +63,7 @@ export function checkForAutoUpgrade(output: (message: string) => void = console.
       latest = cache.latestVersion;
     } else {
       latest = latestRelease(3);
-      if (latest) writeCache(latest);
+      writeCache(latest);
     }
     if (!latest || !semver.gt(latest, current)) return;
 

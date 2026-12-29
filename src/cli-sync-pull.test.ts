@@ -99,6 +99,21 @@ afterAll(() => {
 });
 
 describe("sync --pull applies the global Agentfile before pulling", () => {
+  it("rolls back to the rules from before the global Agentfile changed them", async () => {
+    const config = join(home, ".config", "agentbrew");
+    const shared = join(config, "shared-rules.md");
+    const policy = join(config, "Agentfile.yaml");
+    writeFileSync(policy, yaml.dump({ rules: "First rule." }));
+    await runSync("--pull", "--only", "rules");
+    const original = readFileSync(shared, "utf8");
+    expect(original).toContain("First rule.");
+    writeFileSync(policy, yaml.dump({ rules: "Second rule." }));
+    await runSync("--pull", "--only", "rules");
+    expect(readFileSync(shared, "utf8")).toContain("Second rule.");
+    await runSync("--rollback");
+    expect(readFileSync(shared, "utf8")).toBe(original);
+  });
+
   it("rejects an empty pull selection before rewriting state or installing", async () => {
     const path = join(home, ".config", "agentbrew", "state.yaml");
     const before = readFileSync(path);
@@ -127,6 +142,8 @@ describe("sync --pull applies the global Agentfile before pulling", () => {
   });
 
   it("keeps the stale entry but still adds the corrected one with --no-prune", async () => {
+    const skillsOff = { lint: "disabled for this machine" };
+    writeFileSync(join(home, ".config", "agentbrew", "Agentfile.yaml"), yaml.dump({ sources: [FIXED_URL], skillsOff }));
     let urlsSeenByPull: string[] = [];
     mockUpdate.mockImplementation(async () => {
       invalidateState();
@@ -136,6 +153,7 @@ describe("sync --pull applies the global Agentfile before pulling", () => {
     await runSync("--pull", "--no-prune");
 
     expect(urlsSeenByPull).toEqual([STALE_URL, FIXED_URL]);
+    expect(loadState()?.skillsOff).toEqual(skillsOff);
   });
 
   it("does not write state when --dry-run is set", async () => {
@@ -156,13 +174,17 @@ describe("sync --pull dry-run", () => {
     await runSync("--pull", "--dry-run");
 
     expect(mockUpdate).toHaveBeenCalledTimes(1);
-    expect(mockUpdate).toHaveBeenCalledWith({ pruneGlobalAgentfileSkills: false, dryRun: true });
+    expect(mockUpdate).toHaveBeenCalledWith({ snapshotHandled: true, pruneGlobalAgentfileSkills: false, dryRun: true });
   });
 
   it("does not pass dry-run to update() on a real pull", async () => {
     await runSync("--pull");
 
-    expect(mockUpdate).toHaveBeenCalledWith({ pruneGlobalAgentfileSkills: false, dryRun: false });
+    expect(mockUpdate).toHaveBeenCalledWith({
+      snapshotHandled: true,
+      pruneGlobalAgentfileSkills: false,
+      dryRun: false,
+    });
   });
 });
 

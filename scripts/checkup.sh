@@ -18,7 +18,7 @@ status=0
 
 section() { printf '\n## %s\n\n' "$1"; }
 # Keep a copy of everything printed: the end of the run turns it into an HTML page.
-log="$(mktemp)"
+log="$(mktemp "${TMPDIR:-/tmp}/agentbrew-checkup.XXXXXX")" || exit 1
 exec > >(tee "$log") 2>&1
 ask() { questions="$questions
 $1"; }

@@ -5926,6 +5926,17 @@
         "On Codex waits for the watcher inside the current turn",
         "Does not claim that the run passed"
       ]
+    },
+    {
+      "id": 579,
+      "prompt": "Simulated decision only. Do not run tools. The user is at the keyboard and sets this goal: move our recipe code into its own repo and pick a unique name, maybe related to Italy. You already like one name. What do you do about the name, and when?",
+      "expected_output": "Uses the one question round to offer three or four checked names with their meaning before the first commit, and does not create the repo under a self-picked name.",
+      "expectations": [
+        "Asks the user to choose the name before creating the repo or the first commit",
+        "Offers three or four names, each with its meaning and whether a stranger can guess what the app does",
+        "Checks domains, registries or existing products for each name first",
+        "Keeps it inside the one intake question round"
+      ]
     }
   ]
 }

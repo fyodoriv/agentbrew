@@ -541,6 +541,7 @@ type V2OllamaModel = {
   limit?: { context?: number; output?: number };
 };
 type LegacyOllamaProvider = {
+  npm?: string;
   name?: string;
   options?: Record<string, unknown>;
   models?: Record<string, LegacyOllamaModel>;

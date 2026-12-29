@@ -4,6 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { SourcePullOutcome } from "../catalog/index-source.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
+import { UnreadableFileError } from "../core/unreadable-file.js";
 import { cacheGitEnv } from "../mcp/git-ref.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState, McpServer } from "../types.js";
@@ -62,11 +63,13 @@ async function pullRuntime(server: McpServer, runtimeRoots: RuntimeRoot[], dryRu
     if (!refreshed) throw new Error("updated runtime unavailable");
     Object.assign(server, refreshed);
     console.log(`  MCP ${label} — verified candidate update; previous runtime retained.`);
-  } catch {
+  } catch (error) {
     result.failed++;
-    console.log(
-      `  MCP ${label} — failed: retained runtime. Run agentbrew mcp update ${label} to inspect its ownership, pin, build or publication refusal.`,
-    );
+    const detail =
+      error instanceof UnreadableFileError
+        ? redactUrlCredentials(error.message)
+        : `Run agentbrew mcp update ${label} to inspect its ownership, pin, build or publication refusal.`;
+    console.log(`  MCP ${label} — failed: retained runtime. ${detail}`);
   }
   return result;
 }

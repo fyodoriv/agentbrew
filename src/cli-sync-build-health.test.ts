@@ -117,7 +117,7 @@ describe("native selection publication gate", () => {
     expect(writeRedactPatterns).toHaveBeenCalledTimes(dryRun ? 0 : 1);
     expect(snapshotAgentConfigs).toHaveBeenCalledTimes(dryRun ? 0 : 1);
     if (!dryRun) {
-      expect(snapshotAgentConfigs).toHaveBeenCalledBefore(vi.mocked(prepareWorkspaceAgentfile));
+      expect(prepareWorkspaceAgentfile).toHaveBeenCalledBefore(vi.mocked(snapshotAgentConfigs));
       expect(snapshotAgentConfigs).toHaveBeenCalledBefore(vi.mocked(writeRedactPatterns));
       expect(vi.mocked(runSyncParallel).mock.calls[0]?.[1]?.snapshotHandled).toBe(true);
     }
@@ -202,6 +202,7 @@ describe("sync build health", () => {
     ["dry-run", ["--dry-run", "--only", "mcp", "--no-recommended"], runSyncParallel],
     ["pull", ["--pull", "--dry-run"], update],
     ["rollback", ["--rollback"], rollbackAgentConfigs],
+    ["rollback with an unknown module", ["--rollback", "--only", "typo"], rollbackAgentConfigs],
   ])("warns before %s sync work and still runs it", async (_name, args, operation) => {
     health.mockReturnValue([{ agent: "agentbrew", type: "cli-build", detail: "stale fixture — run `npm run build`" }]);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -366,11 +367,16 @@ describe("initialized sync root-hook ordering", () => {
       vi.mocked(loadState).mockReturnValue(twoAgents);
     });
 
-    it("a sync that throws records no agents and nothing saved", async () => {
-      vi.mocked(runSyncParallel).mockRejectedValueOnce(new Error("boom"));
+    it.each(["workspace", "deploy"])("a failed %s records no agents and nothing saved", async (step) => {
+      if (step === "workspace") {
+        vi.mocked(prepareWorkspaceAgentfile).mockImplementationOnce(() => {
+          throw new Error("boom");
+        });
+      } else vi.mocked(runSyncParallel).mockRejectedValueOnce(new Error("boom"));
       await expect(
         buildProgram().parseAsync(["node", "test", "sync", "--only", "mcp", "--no-recommended"]),
       ).rejects.toThrow("boom");
+      expect(snapshotAgentConfigs).toHaveBeenCalledTimes(step === "workspace" ? 0 : 1);
       expect(syncEvent()).toMatchObject({ ok: false, agents: 0, secondsSaved: 0 });
     });
 

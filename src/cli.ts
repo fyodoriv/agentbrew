@@ -323,9 +323,9 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
     verbose: options.verbose,
     compact,
   });
-  const modules = options.only === undefined ? available : filterSyncModules(available, options.only);
+  const modules =
+    options.rollback || options.only === undefined ? available : filterSyncModules(available, options.only);
   if (!modules) return false;
-  if (!options.rollback) snapshotBeforeSync(options);
   let selectedWorkspaceDir: string | undefined;
   const selectedWorkspacePath = () => {
     selectedWorkspaceDir = mkdtempSync(join(tmpdir(), "agentbrew-selected-workspace-"));
@@ -334,6 +334,7 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
   try {
     const outputPath = options.only !== undefined && !options.pull ? selectedWorkspacePath : undefined;
     const agentfileBaseDir = options.rollback ? undefined : await handleSyncWorkspaces(options, outputPath);
+    if (!options.rollback) snapshotBeforeSync(options);
     return await runPreparedSync(options, modules, compact, agentfileBaseDir);
   } finally {
     if (selectedWorkspaceDir) rmSync(selectedWorkspaceDir, { recursive: true, force: true });
@@ -714,8 +715,8 @@ export function recordCommandEventAtExit(code: number): void {
 
 /** Refuse invalid sync input before startup or command event handling. */
 function refuseInvalidSyncSelection(program: Command, action: Command): void {
-  const only = action.opts<SyncCommandOptions>().only;
-  if (only === undefined) return;
+  const { only, rollback } = action.opts<SyncCommandOptions>();
+  if (rollback || only === undefined) return;
   const result = matchSyncModules(buildSyncModules({}), only);
   if ("error" in result) {
     program.error(`${result.error}\n${result.hint}`, {

@@ -7658,12 +7658,17 @@ hfb_quiet_chat() { # session, seconds of each call...
 
 @test "hook false blocks: a stop refusal of another hook is never taken" {
   hfb_judge_fixture; hfb_block s1
+  # Start another week just after the judge reads the original week.
+  cat >>"$T/home/.config/oss-readiness/oss-readiness.env" <<'STUB'
+printf 'detached-start-needs-watch\t2026-12-07\t2026-12-13\n' >>"$HOME/.local/state/revamp/hook-audit-weeks.tsv"
+STUB
   jq -nc '{type: "user", timestamp: "2026-12-01T10:00:01.000Z", isMeta: true,
     message: {content: "Stop hook feedback: [hook other-hook] no"}}' >"$T/home/.claude/projects/p/s1.jsonl"
   hfb judge detached-start-needs-watch; [[ "$output" == *"not-judged, no-single-place"* ]]
   [ ! -e "$T/sent-claude" ]; [ ! -e "$T/sent-codex" ]
   # every decision left out: incomplete, as `ready` says
   [ "$status" -eq 1 ]; [[ "$output" == *"none of 1 blocks could be judged"* && "$output" != *"has a mark"* ]]
+  grep -q '2026-12-13' "$HOME/.local/state/revamp/hook-audit-weeks.tsv"
 }
 
 @test "hook false blocks: a stale call is never taken" {
@@ -7969,12 +7974,15 @@ STUB
   [ ! -e "$T/sent-claude" ]
 }
 
-@test "hook false blocks: a preview that is not on a terminal prints counts only" {
+@test "hook false blocks: a redirected preview prints counts for text and shows facts" {
   hfb_judge_fixture; hfb_block s1; hfb_transcript NEXT-RESULT
   hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]
   [[ "$output" == "Would go to: claude (text)"* && "$output" == *"not a terminal"* && "$output" == *" bytes, "* ]]
   [[ "$output" != *NEXT-RESULT* && "$output" != *"Nothing in this call"* ]]
   [ -e "$T/scan-files" ]; [ ! -s "$T/scan-files" ] # the scanners read a pipe
+  rmdir "$T/home/app"
+  hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]
+  [[ "$output" == "Would go to: claude (facts)"* && "$output" == *"Tool: Bash"* && "$output" != *NEXT-RESULT* ]]
 }
 
 @test "hook false blocks: start and audit for one hook cannot both succeed" {

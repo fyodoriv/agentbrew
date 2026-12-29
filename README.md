@@ -69,7 +69,7 @@ Something breaks silently: nobody notices until a tool stops working.
 - **Never destroys your data.** Manual edits, user-added servers, custom rules — all survive every sync, update, and auto-repair.
 - **Declarative.** Commit an `Agentfile.yaml` to your dotfiles; a fresh machine bootstraps in one command.
 - **Curated 200+-item catalog.** It holds skills from [Vercel][], [Anthropic][], [obra/superpowers][], [Every Compound Engineering][], [gstack][], [Supabase][], [Trail of Bits][], [slavingia/skills][], and [awesome-design-md][]. The team overlay adds more when enabled.
-- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration. Run `sync --rollback` to restore it. The CLI rejects `--rollback` and `--dry-run` together.
+- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration after workspace preparation succeeds. Run `sync --rollback` to restore it. Rollback ignores `--only`. The CLI rejects `--rollback` and `--dry-run` together.
 - **Repo verification.** [`/verify`](commands/verify.md) detects the repo type,
   runs its gate, and reports the actual result for each changed repo.
 - **Offline handoff.** [`/offline`](commands/offline.md) preserves active work
@@ -1039,6 +1039,8 @@ Explicit `sync --pull` checks remote source caches again, even after an earlier 
 When a pull cannot re-lock a source, it names the source and the reason, such as a checkout lease, and still deploys. If that source no longer matches `agentbrew.lock`, plain `sync` stays stopped. Release the lease ([recovery steps](docs/source-lease-recovery.md)), then run `sync --pull` again.
 
 An `Agentfile.yaml` or `agentbrew.lock` that is there but does not parse stops the command that needs it. The same is true when `mcp`, `skills` or `sources` in an Agentfile is not a list. The message names the file, and the line for a YAML error. agentbrew does not save over that file: fix it (a leftover merge marker is a usual cause), then run the command again. A missing file is fine.
+
+If a damaged Agentfile prevents a Git MCP update during `sync --pull`, the report names the file. The previous runtime stays in place.
 
 A pull prunes dropped skills against the Agentfile it applied, including an explicit file or merged workspace declarations. Use `--no-prune` to keep previously installed skills when their declarations are removed.
 

@@ -108,6 +108,9 @@ mod live_ask {
         assert!(check(&format!("{ask}\n{create}"), None));
         assert!(!check(&format!("{create}\n{ask}"), None));
         assert!(check(&format!("{create}\n{}", ask.replace("#42", "#420")), None));
+        let declined = ask.replace("Submit #42?", "Should I submit the review on PR **#42**?").replace("yes", "no");
+        assert!(check(&format!("{create}\n{}", declined.replace("#42", "#420")), None));
+        assert!(!check(&format!("{create}\n{declined}"), None));
         for cmd in [
             "gh api repos/example/demo/pulls/42/reviews/7 -X DELETE",
             "gh api repos/example/demo/pulls/42/reviews/7/events -f event=COMMENT",

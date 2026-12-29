@@ -128,7 +128,7 @@ fn targets(questions: &Value, bare: bool) -> Vec<String> {
             let mut prev = String::new();
             let mut pull = false;
             for word in field(item, "question").split_whitespace() {
-                let word = word.trim_matches(|c: char| ".,?!:()[]'\"`".contains(c));
+                let word = word.trim_matches(|c: char| ".,?!:()[]'\"`*".contains(c));
                 let n = word.strip_prefix('#').unwrap_or(word);
                 if number(n) && (prev == "pr" || (pull && prev == "request") || (bare && word.starts_with('#'))) {
                     found.push(format!("pr {n}"));

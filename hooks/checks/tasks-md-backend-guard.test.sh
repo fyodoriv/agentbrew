@@ -67,6 +67,7 @@ run_case "Label in prose" Bash "$issues" 'gh issue create --body "example --labe
 run_case "Example command" Bash "$issues" "echo 'gh issue create --label tasks.md'" 0
 run_case "Issue edit" Bash "$issues" 'gh issue edit 42 --add-label tasks.md' 0
 run_case "Complete inline task" Bash "$issues" "gh issue create --label tasks.md --body '$complete'" 0
+run_case "Localized title still needs Anchor" Bash "$issues" "gh issue create --title 'Café' -l tasks.md --body '${complete%$'\n'*}'" 2 'Missing or blank GitHub task fields: Anchor'
 headings="$(printf '## %s\n\nqualified value\n\n' "${fields[@]}")"
 run_case "Complete task with headings" Bash "$issues" "gh issue create -l tasks.md --body '$headings'" 0
 empty_heading=$'## Hypothesis\n\n'"${complete#*$'\n'}"

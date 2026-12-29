@@ -15,6 +15,18 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 
 const profile = resolve("skill-plugins/workflow/run-goal/scripts/worker-profile");
 const key = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+const small = { disableClaudeAiConnectors: true, skillListingBudgetFraction: 0.003 };
+const off = `Artifact ArtifactCheck ArtifactComments ArtifactData AskUserQuestion CronCreate CronDelete CronList
+  EnterPlanMode EnterWorktree ExitPlanMode ExitWorktree NotebookEdit PushNotification RemoteTrigger ReportFindings
+  SavePlugin ScheduleWakeup SendToProject SendToProjectContext Workflow mcp__claude-artifacts mcp__playwright`.split(
+  /\s+/,
+);
+type Settings = {
+  env?: Record<string, string>;
+  permissions?: { allow?: string[]; deny?: string[] };
+  disableClaudeAiConnectors?: boolean;
+  skillListingBudgetFraction?: number;
+};
 let root: string;
 let folder: string;
 let file: string;
@@ -46,12 +58,85 @@ test("restores only managed values after repeated starts and intervening edits",
   expect(run("on").status).toBe(0);
   expect(run("status").stdout.trim()).toBe("on");
   const current = JSON.parse(readFileSync(file, "utf8"));
-  expect(current).toEqual({ ...old, env: { ...old.env, [key]: "200000" }, disableClaudeAiConnectors: true });
+  expect(current).toEqual({ ...old, ...small, env: { ...old.env, [key]: "200000" }, permissions: { deny: off } });
   writeFileSync(file, JSON.stringify({ ...current, later: 1 }));
   expect(run("off").status).toBe(0);
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...old, later: 1 });
   expect(run("off").status).toBe(0);
   expect(existsSync(join(root, ".claude"))).toBe(false);
+});
+
+const settingsNow = () => JSON.parse(readFileSync(file, "utf8"));
+function write(value: object) {
+  mkdirSync(join(folder, ".claude"), { recursive: true });
+  writeFileSync(file, JSON.stringify(value));
+}
+function olderRecord(before: object) {
+  const state = join(folder, ".git/agentbrew-worker-profile.json");
+  writeFileSync(state, JSON.stringify({ existed: true, before }));
+}
+
+test("keeps earlier deny entries in order and removes only its own", () => {
+  write({ permissions: { allow: ["Read"], deny: ["WebSearch", "Workflow"] } });
+  expect(run("on").status).toBe(0);
+  const first = readFileSync(file, "utf8");
+  const deny = ["WebSearch", "Workflow", ...off.filter((tool) => tool !== "Workflow")];
+  expect(settingsNow().permissions).toEqual({ allow: ["Read"], deny });
+  expect(run("on").status).toBe(0);
+  expect(readFileSync(file, "utf8")).toBe(first);
+  write({ ...settingsNow(), permissions: { allow: ["Read", "Edit"], deny: [...deny, "Later"] }, later: 1 });
+  expect(run("off").status).toBe(0);
+  expect(settingsNow()).toEqual({
+    permissions: { allow: ["Read", "Edit"], deny: ["WebSearch", "Workflow", "Later"] },
+    later: 1,
+  });
+});
+
+test.each<[string, (data: Settings) => unknown]>([
+  ["window", (data) => delete data.env?.[key]],
+  ["connectors", (data) => delete data.disableClaudeAiConnectors],
+  ["skill text", (data) => delete data.skillListingBudgetFraction],
+  ["one deny entry", (data) => data.permissions?.deny?.pop()],
+  ["all permissions", (data) => delete data.permissions],
+])("reports drift when the managed %s value is gone", (_name, remove) => {
+  expect(run("on").status).toBe(0);
+  const data = settingsNow();
+  remove(data);
+  write(data);
+  expect(run("status").stdout.trim()).toBe("drift");
+  expect(run("on").status).toBe(0);
+  expect(run("status").stdout.trim()).toBe("on");
+  expect(run("off").status).toBe(0);
+  expect(existsSync(file)).toBe(false);
+});
+
+test.each([
+  ["no own values", {}],
+  ["own values", { skillListingBudgetFraction: 0.02, permissions: { deny: ["Workflow"] } }],
+])("upgrades a folder that an older helper turned on, with %s", (_name, own) => {
+  // The older helper set two values and recorded only their earlier state.
+  write({ ...own, env: { [key]: "200000" }, disableClaudeAiConnectors: true });
+  olderRecord({ disableClaudeAiConnectors: false });
+  expect(run("status").stdout.trim()).toBe("drift");
+  expect(run("on").status).toBe(0);
+  expect(run("status").stdout.trim()).toBe("on");
+  expect(settingsNow().skillListingBudgetFraction).toBe(0.003);
+  expect(run("off").status).toBe(0);
+  expect(settingsNow()).toEqual({ ...own, disableClaudeAiConnectors: false });
+});
+
+test("off on an older record leaves values that the older helper never set", () => {
+  const own = { skillListingBudgetFraction: 0.02, permissions: { deny: ["Workflow"] } };
+  write({ ...own, env: { [key]: "200000" }, disableClaudeAiConnectors: true });
+  olderRecord({});
+  expect(run("off").status).toBe(0);
+  expect(settingsNow()).toEqual(own);
+});
+
+test.each([{ permissions: [] }, { permissions: { deny: "Workflow" } }])("refuses wrong permissions: %j", (bad) => {
+  write(bad);
+  expect(run("on").status).toBe(1);
+  expect(settingsNow()).toEqual(bad);
 });
 
 test("Codex gets one launch override only while on", () => {

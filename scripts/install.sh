@@ -288,22 +288,19 @@ backup_link_target() {
   fi
 }
 
-# Put back the content behind each link. What is there now moves to folder $2
-# first, except a file: it is written in place.
+# Keep changed targets under set-aside before restoring the saved content.
 restore_link_targets() {
   local dir="$1" aside="$2" kind n target
   [ -f "$dir/links.txt" ] || return 0
   while IFS=$'\t' read -r kind n target; do
-    if [ "$kind" = file ] && [ ! -d "$target" ]; then
+    if [ "$kind" = file ] && [ -f "$target" ] && [ ! -L "$target" ]; then
       cmp -s "$dir/targets/$n" "$target" && continue
-      mkdir -p "$(dirname "$target")" && cp -p "$dir/targets/$n" "$target" || return 1
-      continue
     fi
     if [ -e "$target" ] || [ -L "$target" ]; then
       mkdir -p "$aside/link-targets" && mv "$target" "$aside/link-targets/$n" || return 1
     fi
     case "$kind" in
-      file) cp -p "$dir/targets/$n" "$target" || return 1 ;;
+      file) mkdir -p "$(dirname "$target")" && cp -p "$dir/targets/$n" "$target" || return 1 ;;
       dir) cp -Rp "$dir/targets/$n" "$target" || return 1 ;;
     esac
   done < "$dir/links.txt"

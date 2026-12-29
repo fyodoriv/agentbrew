@@ -46,14 +46,14 @@ vi.mock("./update-skill-policy.js", () => ({
   resolveUpdatePolicyPath: vi.fn(() => undefined),
 }));
 vi.mock("./update.js", () => ({ update: vi.fn() }));
-vi.mock("./ops.js", () => ({ rollbackAgentConfigs: vi.fn(async () => true) }));
+vi.mock("./ops.js", () => ({ rollbackAgentConfigs: vi.fn(async () => true), snapshotAgentConfigs: vi.fn() }));
 
 import { checkForAutoUpgrade } from "./auto-upgrade.js";
 import { buildProgram } from "./cli.js";
 import { checkCliBuildDrift } from "./cli-build-health.js";
 import { recordEvent } from "./core/events.js";
 import { prepareWorkspaceAgentfile } from "./core/workspaces.js";
-import { rollbackAgentConfigs } from "./ops.js";
+import { rollbackAgentConfigs, snapshotAgentConfigs } from "./ops.js";
 import { emitClaudeNative } from "./plugins/claude-native.js";
 import { writeRedactPatterns } from "./plugins/leak-audit.js";
 import { clearRepairLog, touchLastSeen } from "./repair-log.js";
@@ -115,6 +115,12 @@ describe("native selection publication gate", () => {
 
     expect(vi.mocked(runSyncParallel).mock.calls[0]?.[0].map(({ name }) => name)).toEqual(modules);
     expect(writeRedactPatterns).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+    expect(snapshotAgentConfigs).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+    if (!dryRun) {
+      expect(snapshotAgentConfigs).toHaveBeenCalledBefore(vi.mocked(prepareWorkspaceAgentfile));
+      expect(snapshotAgentConfigs).toHaveBeenCalledBefore(vi.mocked(writeRedactPatterns));
+      expect(vi.mocked(runSyncParallel).mock.calls[0]?.[1]?.snapshotHandled).toBe(true);
+    }
     expect(emitClaudeNative).toHaveBeenCalledTimes(publish ? 1 : 0);
     if (publish) {
       if (only) {
@@ -374,15 +380,30 @@ describe("initialized sync root-hook ordering", () => {
       expect(syncEvent()).toMatchObject({ ok: true, agents: 2, secondsSaved: 6 });
     });
 
-    it("an unknown pull selection stops before startup and event recording", async () => {
+    it.each([false, true])("an unknown --only preserves the rollback point, pull %s", async (pull) => {
+      const flags = pull ? ["--pull"] : [];
       await expect(
-        buildProgram().exitOverride().parseAsync(["node", "test", "sync", "--pull", "--only", "not-a-module"]),
+        buildProgram()
+          .exitOverride()
+          .parseAsync(["node", "test", "sync", ...flags, "--only", "typo"]),
       ).rejects.toMatchObject({ exitCode: 1 });
+      expect(snapshotAgentConfigs).not.toHaveBeenCalled();
       expect(health).not.toHaveBeenCalled();
       expect(touchLastSeen).not.toHaveBeenCalled();
       expect(prepareWorkspaceAgentfile).not.toHaveBeenCalled();
       expect(update).not.toHaveBeenCalled();
       expect(recordEvent).not.toHaveBeenCalled();
+    });
+
+    it("checks the deployment modules before saving a rollback point", async () => {
+      // Allow the selection at preAction but omit it from the actual deployment.
+      vi.mocked(buildSyncModules)
+        .mockReturnValueOnce([{ name: "mcp", fn: vi.fn() }])
+        .mockReturnValueOnce([]);
+      await buildProgram().parseAsync(["node", "test", "sync", "--only", "mcp"]);
+      expect(snapshotAgentConfigs).not.toHaveBeenCalled();
+      expect(prepareWorkspaceAgentfile).not.toHaveBeenCalled();
+      expect(runSyncParallel).not.toHaveBeenCalled();
     });
   });
 

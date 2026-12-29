@@ -37,6 +37,14 @@ agentbrew/
 
 ## Data Flow
 
+`src/cli.ts` validates the selected modules, then calls `src/sync-snapshot.ts` before workspace generation or
+Agentfile writes. It passes `snapshotHandled` to the runner or pull so the
+same sync cannot replace its rollback point. Direct calls to the runner
+or update take their own snapshot.
+
+The global Agentfile still controls `skillsOff` and declared MCP servers
+under `--no-prune`. The runner disables removal of dropped entries separately.
+
 When [local delivery history](observability.md#local-delivery-history) is enabled,
 `src/sync-runner.ts` and `src/update.ts` share the rule, hook and skill
 engines in `src/sync/delivery-engines.ts`. The recorder in

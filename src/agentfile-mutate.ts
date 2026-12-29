@@ -1,15 +1,15 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { loadAgentfile } from "./agentfile.js";
 import { editAgentfile } from "./agentfile-edit.js";
-import { assertAgentfileReadable } from "./agentfile-readable.js";
+import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
-import { heldOutside, isOneFolderName } from "./core/folder-name.js";
+import { isManagedCopy, isOneFolderName } from "./core/folder-name.js";
 import { logSkipped } from "./core/logger.js";
 import { literalSecretFields, literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
@@ -191,8 +191,13 @@ export function removeFromAgentfile(
       if (!Array.isArray(list)) return undefined;
       const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
         // A relative `sources:` entry names a folder next to the Agentfile, as the sync reads it.
-        if (kind === "sources" && typeof entry === "string" && /^\.\.?\//.test(entry))
-          return entry !== name && join(directory, entry) !== name;
+        if (
+          kind === "sources" &&
+          typeof entry === "string" &&
+          isAbsolute(name) &&
+          (isAbsolute(entry) || /^\.\.?\//.test(entry))
+        )
+          return resolve(directory, entry) !== resolve(name);
         if (typeof entry === "string") return entry !== name;
         if (typeof entry === "object" && entry !== null && "name" in entry)
           return (entry as { name: string }).name !== name;
@@ -257,8 +262,9 @@ export function addSourceToAgentfile(directory: string, sourceUrl: string): bool
  */
 export function installToProject(directory: string, server: McpServer, options?: { replace?: boolean }): void {
   // First: a damaged file stops with its line number. The load finds the other faults.
-  assertAgentfileReadable(directory);
-  if (findAgentfilePath(directory) && !loadAgentfile(directory)) {
+  const path = findAgentfilePath(directory);
+  if (path) readAgentfileMapping(path);
+  if (path && !loadAgentfile(directory)) {
     console.error(chalk.red(`  ${server.name} was not added: the Agentfile does not load.`));
     process.exitCode = 1;
     return;
@@ -313,9 +319,9 @@ export function removeFromProject(directory: string, name: string, options?: { d
     console.log(`  The skill ${name} is still listed. Run the command again to remove it.`);
   const copy = projectSkillRelativePath(name);
   if (skill && isOneFolderName(name) && existsSync(join(directory, copy))) {
-    const kept = heldOutside(directory, join(directory, copy));
+    const kept = !isManagedCopy(directory, copy);
     if (!kept && !dryRun) rmSync(join(directory, copy), { recursive: true });
-    console.log(kept ? `  Kept ${copy}: a link puts it outside the project.` : `  ${done} ${copy}`);
+    console.log(kept ? `  Kept ${copy}: a link redirects the managed path.` : `  ${done} ${copy}`);
   }
   return server || skill;
 }

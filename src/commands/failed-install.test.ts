@@ -29,10 +29,14 @@ vi.mock("../catalog/index-source.js", async (importOriginal) => {
 });
 
 import { applyAgentfile } from "../agentfile.js";
+import * as state from "../state.js";
 import { saveState } from "../state.js";
+import * as mcp from "../sync/mcp-sync-commands.js";
 import { autoSync } from "../sync-runner.js";
+import * as utils from "../utils.js";
 import { registerCoreCommands } from "./cli-core.js";
 import { registerInstallCommand } from "./cli-install.js";
+import { registerMcpCommands } from "./cli-mcp.js";
 import { buildTestProgram } from "./test-program.js";
 
 const configDir = () => join(homedir(), ".config", "agentbrew");
@@ -45,6 +49,7 @@ async function agentbrew(...args: string[]): Promise<void> {
   process.argv = ["node", "agentbrew", ...args];
   const program = buildTestProgram((p) => {
     registerInstallCommand(p);
+    registerMcpCommands(p, autoSync);
     registerCoreCommands(p);
   });
   await program.parseAsync(process.argv);
@@ -89,6 +94,65 @@ describe("an install of a source that fails", () => {
     expect(readFileSync(stateFile(), "utf8")).toBe(before);
     expect(autoSync).not.toHaveBeenCalled();
   });
+});
+
+it("rejects an invalid global skillsOff before registering an MCP server", async () => {
+  writeFileSync(agentfile(), "skillsOff: 3\n");
+  const register = vi.spyOn(mcp, "addMcpServer").mockResolvedValue(undefined);
+
+  await expect(agentbrew("install", "demo", "--command", "node")).rejects.toThrow(/skillsOff/);
+
+  expect(register).not.toHaveBeenCalled();
+  expect(readFileSync(agentfile(), "utf8")).toBe("skillsOff: 3\n");
+  expect(autoSync).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["install", "demo", "--git", "https://git.example.com/demo.git"],
+  ["mcp", "add", "demo", "--git", "https://git.example.com/demo.git"],
+  ["mcp", "update", "demo"],
+])("rejects invalid skillsOff before starting Git for %s %s", async (...args) => {
+  writeFileSync(agentfile(), "skillsOff: 3\n");
+  const checkGit = vi.spyOn(utils, "checkGitAvailable").mockReturnValue(false);
+
+  await expect(agentbrew(...args)).rejects.toThrow(/skillsOff/);
+  expect(checkGit).not.toHaveBeenCalled();
+  expect(readFileSync(agentfile(), "utf8")).toBe("skillsOff: 3\n");
+});
+
+it("does not list or sync a source when the state lock refuses the save", async () => {
+  const folder = join(process.cwd(), "tools");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "SKILL.md"), "---\nname: demo\ndescription: demo\n---\n");
+  const save = vi.spyOn(state, "saveState").mockReturnValue(false);
+
+  await agentbrew("install", "./tools", "--yes");
+
+  expect(save).toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+  expect(output()).not.toContain("Source registered");
+  expect(savedSources()).toEqual([]);
+  expect(readFileSync(agentfile(), "utf8")).toBe(AGENTFILE);
+  expect(autoSync).not.toHaveBeenCalled();
+});
+
+it("keeps a source declaration and skips sync when removal cannot be saved", async () => {
+  const folder = join(process.cwd(), "tools");
+  mkdirSync(folder);
+  writeFileSync(agentfile(), "# Agentfile\n");
+  await agentbrew("install", "./tools", "--yes");
+  expect(savedSources()).toEqual([folder]);
+  const before = readFileSync(agentfile(), "utf8");
+  vi.mocked(autoSync).mockClear();
+  vi.spyOn(state, "saveState").mockReturnValue(false);
+
+  await agentbrew("remove", "./tools", "--yes");
+
+  expect(process.exitCode).toBe(1);
+  expect(output()).not.toContain("removed from tracking");
+  expect(savedSources()).toEqual([folder]);
+  expect(readFileSync(agentfile(), "utf8")).toBe(before);
+  expect(autoSync).not.toHaveBeenCalled();
 });
 
 describe("a source folder that is typed as a relative path", () => {

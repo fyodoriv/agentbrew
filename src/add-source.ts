@@ -532,7 +532,7 @@ function handleClonedRemoteSource(
     targetSource.indexedAt = new Date().toISOString();
   }
   registerSkillSourceDir(state, source, indexedSource.items);
-  saveState(state);
+  if (saveState(state) === false) return false;
   console.log(`\n${ICON_SUCCESS} Source registered: ${redactUrlCredentials(source)}`);
   if (indexedSource.items.length > 0) {
     console.log(`  ${formatItemCounts(indexedSource.items)} available — run \`agentbrew catalog --search\` to browse`);
@@ -585,7 +585,7 @@ export async function addSource(source: string, options: AddSourceOptions): Prom
       addedAt: "",
     });
     maybeRunSkillsCliDelegation(source, options, state, clonedItems?.items, cachePath);
-    if (clonedItems && handleClonedRemoteSource(state, source, sourceType, clonedItems, options)) return true;
+    if (clonedItems) return handleClonedRemoteSource(state, source, sourceType, clonedItems, options);
     if (!delegateRemoteSkill(source, options, wantsNonSkill, state)) return false;
   }
 
@@ -619,13 +619,13 @@ async function finalizeSource(args: {
   }
 
   const items = indexAndLockSource(source, targetSource, isRemote, options.skill);
+  if (saveState(state) === false) return false;
 
   if (wantsNonSkill) {
     await installNonSkillTypes(targetSource, options);
   }
 
   lockLocalSource(source, targetSource, isRemote, options.skill);
-  saveState(state);
 
   console.log(`\n${ICON_SUCCESS} Source registered: ${redactUrlCredentials(source)}`);
   if (items.length > 0) {
@@ -712,23 +712,24 @@ function installCommandFromSource(cachePath: string, commandName: string): void 
   console.log(chalk.dim("  Run `agentbrew sync --only commands` to deploy to all agents."));
 }
 
-export async function removeSource(url: string): Promise<void> {
+export async function removeSource(url: string): Promise<boolean> {
   const state = requireState();
-  if (!state) return;
+  if (!state) return false;
 
   if (!state.sources) state.sources = [];
   const index = state.sources.findIndex((s) => s.url === url);
   if (index === -1) {
     console.error(chalk.red(`Source '${redactUrlCredentials(url)}' not found.`));
     console.log(chalk.dim("  Run `agentbrew catalog --sources` to list registered sources."));
-    return;
+    return false;
   }
 
   state.sources.splice(index, 1);
-  saveState(state);
+  if (saveState(state) === false) return false;
 
   console.log(`${ICON_SUCCESS} Source '${redactUrlCredentials(url)}' removed from tracking.`);
   console.log(chalk.dim("  Skills from this source are still installed. Use `npx skills remove` to uninstall."));
+  return true;
 }
 
 export { findSkillParentDirs, registerSkillSourceDir };

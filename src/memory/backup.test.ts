@@ -200,6 +200,14 @@ describe("writeMemoryBackup", () => {
       });
       expect(() => writeMemoryBackup(source, dir, now)).toThrow("rename failed");
       expect(readdirSync(dir).sort()).toEqual([source, first, second].map((path) => basename(path)).sort());
+      const replacement = join(dir, "agentbrew-memory_20261008_031500_2.db");
+      vi.mocked(renameSync).mockImplementationOnce(() => {
+        rmSync(replacement);
+        writeFileSync(replacement, "");
+        throw new Error("reservation replaced");
+      });
+      expect(() => writeMemoryBackup(source, dir, now)).toThrow("reservation replaced");
+      expect(readdirSync(dir)).toContain(basename(replacement));
       expect(verifySqliteBackup(first).activeCount).toBe(1);
       expect(verifySqliteBackup(second).activeCount).toBe(2);
     } finally {

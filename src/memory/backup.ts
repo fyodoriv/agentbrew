@@ -1,11 +1,14 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  fstatSync,
   linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -241,6 +244,40 @@ export function newestBackupInDir(backupsDir: string): string | undefined {
   return newest;
 }
 
+/** Return false only when another writer already owns this name. */
+function publishSnapshot(snapshot: string, dest: string): boolean {
+  try {
+    linkSync(snapshot, dest);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") return false;
+    if (!code || !["ENOTSUP", "EPERM", "EOPNOTSUPP", "ENOSYS"].includes(code)) throw error;
+  }
+
+  // On disks without links, reserve the name before moving the completed snapshot.
+  let fd: number;
+  try {
+    fd = openSync(dest, "wx", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    const reserved = fstatSync(fd);
+    try {
+      renameSync(snapshot, dest);
+    } catch (error) {
+      const entry = lstatSync(dest, { throwIfNoEntry: false });
+      if (entry?.size === 0 && entry.dev === reserved.dev && entry.ino === reserved.ino) rmSync(dest);
+      throw error;
+    }
+    return true;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Write a timestamped backup of `sourceDb` into `backupsDir` and return its path. */
 export function writeMemoryBackup(
   sourceDb: string,
@@ -250,16 +287,10 @@ export function writeMemoryBackup(
 ): string {
   const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "_");
   return stageBackup(sourceDb, backupsDir, options, (snapshot) => {
-    // A hard link publishes the complete snapshot only if the name is free.
     for (let index = 0; ; index++) {
       const suffix = index === 0 ? "" : `_${index}`;
       const dest = join(backupsDir, `agentbrew-memory_${stamp}${suffix}.db`);
-      try {
-        linkSync(snapshot, dest);
-        return dest;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
+      if (publishSnapshot(snapshot, dest)) return dest;
     }
   });
 }

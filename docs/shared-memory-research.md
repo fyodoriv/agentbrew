@@ -300,7 +300,9 @@ backup if you want to keep it. Rotation checks only regular files named
 `agentbrew-memory_YYYYMMDD_HHMMSS.db`. It skips the live database and any
 hard links to it, even when the backup directory contains the live store.
 If the name is taken, the writer adds `_1`, `_2`, and so on before `.db`.
-Rotation recognizes these copies too. The destination must support hard links.
+Rotation recognizes these copies too. On disks without hard links, the writer
+reserves a free name and moves the completed snapshot over its empty reservation.
+If the move fails, it removes only its own empty reservation.
 
 The scan covers every memory type. Upstream's profile reads only some types,
 so a record of another type is listed even when it cannot fail the profile.

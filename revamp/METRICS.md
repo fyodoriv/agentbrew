@@ -273,7 +273,8 @@ All commands are `bash revamp/hook-false-blocks.sh …`. A week is 7 days (UTC);
 Facts only are: hook, tool name, exit status, "same call passed later: yes or no" and the seconds until then. A Claude or Codex chat also gets only facts when:
 
 - The chat, the environment or the user's settings name another provider, base address or proxy. Settings that cannot be read count too.
-- A Codex chat's folder is unknown, or it or a folder above it has its own `.codex/config.toml` (your user file does not count).
+- The chat's folder is unknown, deleted or unreadable.
+- A Codex chat's folder, or a folder above it, has its own `.codex/config.toml` (your user file does not count).
 - A file under a folder named `private/` or `data/` is involved. The macOS system folders `/private/tmp`, `/private/var` and `/private/etc` do not count.
 - The private-reference pattern or `gitleaks` finds anything. If the facts themselves hit, nothing is sent.
 

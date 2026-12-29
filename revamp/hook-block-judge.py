@@ -13,7 +13,9 @@ prompt, the assistant's text and the tool input are not sent.
 Only facts are sent (hook, tool name, exit status, whether the same call passed
 later, seconds until then) for Kimi, when the chat or
 the user's settings name another provider, base address or proxy, when a Codex
-chat's folder is unknown or has its own .codex/config.toml, when a file under a folder named private/ or data/ is involved, or when a scan hits.
+chat's folder is unknown or has its own .codex/config.toml, when a file under
+a folder named private/ or data/ is involved, when the chat's folder is gone or
+unreadable, or when a scan hits.
 """
 import calendar
 import glob
@@ -290,17 +292,18 @@ def names_another(vendor, found):
         return True
     home = Path.home()
     try:
+        cwds = [Path(e["text"]) for _, events in found for e in events if e["kind"] == "cwd"]
+        # A missing or unreadable folder (a deleted worktree) hides its project settings.
+        if not cwds or not all(c.is_absolute() and c.is_dir() and os.access(c, os.R_OK | os.X_OK) for c in cwds):
+            return True
         if vendor == "codex":
             # A project's own config can name another base address. It is not parsed.
-            cwds = [Path(e["text"]) for _, events in found for e in events if e["kind"] == "cwd"]
             folders = {folder for cwd in cwds for folder in (cwd, *cwd.parents)} - {home}
-            if not cwds or not all(cwd.is_absolute() for cwd in cwds) \
-                    or any((folder / ".codex/config.toml").exists() for folder in folders):
+            if any((folder / ".codex/config.toml").exists() for folder in folders):
                 return True
             return any(path.exists() and CODEX_CONFIG_OVERRIDE.search(path.read_text()) is not None
                        for path in (home / ".codex/config.toml", Path("/etc/codex/config.toml")))
-        folders = [home / ".claude"] + [Path(e["text"]) / ".claude"
-                                        for _, events in found for e in events if e["kind"] == "cwd"]
+        folders = [home / ".claude"] + [cwd / ".claude" for cwd in cwds]
         files = [folder / name for folder in folders for name in ("settings.json", "settings.local.json")]
         files += [Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
                   Path("/etc/claude-code/managed-settings.json")]

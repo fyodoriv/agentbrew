@@ -7617,8 +7617,8 @@ hfb_quiet_chat() { # session, seconds of each call...
   local n=0 at
   for at in "$@"; do
     n=$((n + 1))
-    jq -nc --arg id "t$n" --arg t "2026-12-01T10:00:$at.000Z" --arg out "RESULT-$n" '
-      {type: "assistant", timestamp: $t, message: {content: [{type: "tool_use", id: $id, name: "Bash", input: {command: $id}}]}},
+    jq -nc --arg id "t$n" --arg t "2026-12-01T10:00:$at.000Z" --arg out "RESULT-$n" --arg cwd "$T/home/app" '
+      {type: "assistant", timestamp: $t, cwd: $cwd, message: {content: [{type: "tool_use", id: $id, name: "Bash", input: {command: $id}}]}},
       {type: "user", timestamp: $t, message: {content: [{type: "tool_result", tool_use_id: $id, content: $out}]}}'
   done >"$T/home/.claude/projects/p/$session.jsonl"
 }
@@ -7723,7 +7723,7 @@ hfb_quiet_chat() { # session, seconds of each call...
 @test "hook false blocks: a deleted worktree means facts only" {
   local v
   for v in codex claude; do
-    hfb_judge_fixture; : >"$T/home/.cache/agentbrew/hook-decisions.jsonl"; hfb_block "gone-$v"; mkdir -p "$T/wt-$v"
+    hfb_judge_fixture; rm -f "$T/home/.cache/agentbrew/hook-decisions.jsonl"; hfb_block "gone-$v"; mkdir -p "$T/wt-$v"
     if [ "$v" = codex ]; then hfb_codex_chat "gone-$v" "$T/wt-$v"; else hfb_transcript NEXT-RESULT "gone-$v" "$T/wt-$v"; fi
     hfb judge detached-start-needs-watch --preview; [[ "$output" == "Would go to: $v (text)"* ]]
     rmdir "$T/wt-$v"

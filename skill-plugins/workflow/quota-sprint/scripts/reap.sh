@@ -13,7 +13,8 @@ timer=$(command -v timeout || command -v gtimeout)
 trim=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../wrap-up/scripts/trim-build-output.sh
 ended_seen=0
 # Without the run-goal skill, no ignored file counts as rebuildable.
-rules=$(dirname "$trim")/../../run-goal/scripts/rebuildable.sh
+# Not through the wrap-up folder: it can be missing when run-goal is not.
+rules=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../run-goal/scripts/rebuildable.sh
 rebuildable() { return 1; }
 # shellcheck source=../../run-goal/scripts/rebuildable.sh
 [[ ! -f $rules ]] || . "$rules"

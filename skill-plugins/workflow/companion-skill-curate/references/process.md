@@ -47,20 +47,10 @@ extract_frontmatter() {
   ' "$1"
 }
 
-# Pre-defined cluster keyword groups (don't grep raw single words —
-# "skill" matches every companion-skill-* file, etc.).
-declare -A CLUSTERS=(
-  [fuzzing]='(libfuzz|afl|cargo-fuzz|atheris|ruzzy|libafl|ossfuzz|harness-writing|fuzzing-dictionary)'
-  [security-scan]='(codeql|semgrep|trailmark|substrate-vuln|solana-vuln|cosmos-vuln|cairo-vuln|algorand-vuln|ton-vuln)'
-  [skill-authoring]='(skill-improver|designing-workflow-skills|skill-creator|writing-skills)'  # matched only when installed
-  [git-and-pr]='(gh-cli|git-workflow|git-diagnose-codebase|pr-comments|second-opinion)'
-  [orchestration]='(orchestrator-|minsky|pipeline-ops|run-healthy-pipelines)'
-  [crypto-protocol]='(crypto-protocol-diagram|mermaid-to-proverif|constant-time|wycheproof|zeroize-audit)'
-)
-
-for cluster in "${!CLUSTERS[@]}"; do
-  pattern="${CLUSTERS[$cluster]}"
-  matches=()
+# Pass each group directly so this also works on macOS Bash 3.2.
+scan_cluster() {
+  local cluster="$1" pattern="$2" label name path front
+  local -a matches=()
   while IFS=$'\t' read -r label name path; do
     front=$(extract_frontmatter "$path")
     if [[ "$front" =~ $pattern ]] || [[ "$name" =~ $pattern ]]; then
@@ -71,7 +61,14 @@ for cluster in "${!CLUSTERS[@]}"; do
     printf 'cluster=%s count=%d skills=%s\n' \
       "$cluster" "${#matches[@]}" "$(IFS=,; echo "${matches[*]}")"
   fi
-done
+}
+
+scan_cluster fuzzing '(libfuzz|afl|cargo-fuzz|atheris|ruzzy|libafl|ossfuzz|harness-writing|fuzzing-dictionary)'
+scan_cluster security-scan '(codeql|semgrep|trailmark|substrate-vuln|solana-vuln|cosmos-vuln|cairo-vuln|algorand-vuln|ton-vuln)'
+scan_cluster skill-authoring '(skill-improver|designing-workflow-skills|skill-creator|writing-skills)'
+scan_cluster git-and-pr '(gh-cli|git-workflow|git-diagnose-codebase|pr-comments|second-opinion)'
+scan_cluster orchestration '(orchestrator-|minsky|pipeline-ops|run-healthy-pipelines)'
+scan_cluster crypto-protocol '(crypto-protocol-diagram|mermaid-to-proverif|constant-time|wycheproof|zeroize-audit)'
 ```
 
 For clusters larger than 3, list them and judge whether the cluster

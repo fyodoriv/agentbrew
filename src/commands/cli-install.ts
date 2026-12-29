@@ -23,6 +23,7 @@ export async function applyAgentfileAndInstall(
     authoritative?: boolean;
     syncModules?: readonly string[];
     agentfileBaseDir?: string;
+    workspaceInputs?: readonly string[];
   },
 ): Promise<string[]> {
   const { applyAgentfile } = await import("../agentfile.js");
@@ -36,6 +37,7 @@ export async function applyAgentfileAndInstall(
     checksSkillsAfterSync: installRequestedItems && !dryRun,
     ...(options?.syncModules && { syncModules: options.syncModules, scopeAgentfileContent: true }),
     ...(options?.agentfileBaseDir && { agentfileBaseDir: options.agentfileBaseDir }),
+    ...(options?.workspaceInputs && { workspaceInputs: options.workspaceInputs }),
   });
   if (!result) {
     console.error(chalk.yellow(`  Agentfile not found: ${resolved}`));

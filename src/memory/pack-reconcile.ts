@@ -265,6 +265,9 @@ async function reconcilePack(
 ): Promise<PackReconcileResult> {
   const pack = loadMemoryPackFromDir(packDir);
   const ledger = options.ledger ?? readPackLedger(pack.manifest.id);
+  if (ledger && ledger.packId !== pack.manifest.id) {
+    throw new Error(`Expected installed pack ${ledger.packId}, found ${pack.manifest.id}. Restore the original pack.`);
+  }
   const existingRows = await fetchPackExistingRows(client, pack.manifest.id);
   const existingByKey = indexExistingByRecordTag(existingRows, pack.manifest.id);
   const actions = planPackReconcile(pack, existingByKey, ledger);

@@ -110,8 +110,9 @@ LOG="$PERF_DIR/$MONTH.jsonl"
 umask 077
 if [ ! -f "$LOG" ]; then
   mkdir -p "$PERF_DIR" 2>/dev/null || exit 0
-  # A new month file starts: drop month files older than 180 days.
+  # On the first write of a month, expire old logs and session caches.
   /usr/bin/find "$PERF_DIR" -maxdepth 1 -name '*.jsonl' -mtime +180 -delete 2>/dev/null
+  /usr/bin/find "$PERF_DIR/.cache" -maxdepth 1 -type f -name 'statusline-*.json' -mtime +180 -delete 2>/dev/null
 fi
 printf '{"project":"%s",%s\n' "$PROJECT" "$REST" >>"$LOG" 2>/dev/null
 exit 0

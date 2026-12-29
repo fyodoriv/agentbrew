@@ -121,7 +121,7 @@ block_open_pr() { # $1 = problem, $2 = message
 
 # A check run reports a `conclusion`. A commit status (most outside CI
 # services) reports a `state`.
-# Match pr-review.mjs: only a uniquely latest success supersedes a failure.
+# Only a uniquely latest success supersedes a failure.
 # GitHub gives unstarted checks a year-one timestamp.
 FAILED=$(printf '%s' "$PR_INFO" | hook_jq -r '
   def start: try (.startedAt | if startswith("0001-") then null else fromdateiso8601 end) catch null;

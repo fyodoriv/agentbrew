@@ -97,6 +97,7 @@ and reports the failed paths. Drift checks reserve the same failed names.
 Only a real sync refreshes canonical mirrors.
 
 Diagnostic scans report unreadable sources and continue with other folders.
+The source reader warns once per missing path in each CLI invocation.
 Cache repair skips a source when it cannot determine its full skill selection.
 
 A module's fetched-source memo is not a new explicit pull result. Test both

@@ -1,4 +1,12 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync } from "node:fs";
+
+// Each CLI invocation shares its missing paths across scans, including parallel modules.
+const missingSources = new AsyncLocalStorage<Set<string>>();
+
+export function withSourceWarnings<T>(run: () => T): T {
+  return missingSources.run(new Set<string>(), run);
+}
 
 /** An incomplete folder scan cannot establish which source owns an existing target. */
 export function isMissingTarget(path: string): boolean {
@@ -24,7 +32,12 @@ export function readSourceValue<T>(
   } catch (cause) {
     const path = (cause as NodeJS.ErrnoException)?.path;
     if ((cause as NodeJS.ErrnoException)?.code === "ENOENT") {
-      console.error(`Source ${path ?? label} is gone. Skipping it.`);
+      const source = path ?? label;
+      const seen = missingSources.getStore();
+      if (!seen?.has(source)) {
+        seen?.add(source);
+        console.error(`Source ${source} is gone. Skipping it.`);
+      }
       return undefined;
     }
     const location = path && !label.endsWith(path) ? `${label} at ${path}` : label;

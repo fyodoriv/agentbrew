@@ -382,6 +382,8 @@ If another gate runs a check, [set `deploy_only` in the machine hook overlay](do
 
 **Preview an install.** Add `--dry-run` to see what agentbrew would install without writing files or updating configuration. This also works for registered skills and MCP servers added with `install <name> -- <command>` or `@scope/package`.
 
+`agentbrew install user/repo --dry-run` shows which source would be added. Review the repo's `SKILL.md` files on GitHub to see its skills. Unknown install options such as `--list` and `--skill` stop the command before installation. Pass MCP server flags after `--`, as in `agentbrew install demo -- node server.js --quiet`.
+
 **Scopes.** `install` is global by default (applies to every agent). Use `--local` / `--project` to install into the current repo's `.agentbrew/skills/` — ideal for project-specific conventions or team-shared skills. Skills go to `.agentbrew/skills/`; MCP servers (including `install <name> -- <cmd>` and `@scope/pkg`) go to the project `Agentfile.yaml`. Rules, CLI tools, Claude Code plugins, skills found only in a registered source, source repos, `--from`, and `--recommended` have no project scope yet: with `--local` they exit 1 and install nothing.
 
 **A failed install saves nothing.** When a source cannot be added (a wrong name, no network, a folder that does not exist), `install` changes no file and exits 1. A relative folder such as `./local/skills` is saved as an absolute path, and `agentbrew remove ./local/skills` from the same folder finds it.

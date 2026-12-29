@@ -433,7 +433,6 @@ export function registerInstallCommand(program: Command): void {
     .option("-L, --local", "Install a skill or MCP server to the current project; other kinds exit 1")
     .option("-G, --global", "Install globally (default)")
     .option("-P, --project", "Install to project (alias for --local)", undefined)
-    .allowUnknownOption()
     .allowExcessArguments(true)
     .action(async (name: string | undefined, options: InstallOptions, cmd: Command) => {
       if (options.refresh || options.recoverRefresh) {

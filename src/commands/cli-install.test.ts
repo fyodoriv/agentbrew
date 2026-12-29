@@ -669,13 +669,13 @@ describe("registerInstallCommand", () => {
 
   describe("-- (double-dash) install syntax", () => {
     it("installs MCP via -- syntax when process.argv contains --", async () => {
-      process.argv = ["node", "test", "install", "my-server", "--", "npx", "@my/mcp-pkg"];
+      process.argv = ["node", "test", "install", "my-server", "--", "npx", "--quiet", "@my/mcp-pkg"];
       const program = buildInstallProgram();
       await program.parseAsync(process.argv);
       expect(mockAddMcpServer).toHaveBeenCalledWith(
         "my-server",
         "npx",
-        ["@my/mcp-pkg"],
+        ["--quiet", "@my/mcp-pkg"],
         {},
         expect.objectContaining({ url: undefined }),
       );

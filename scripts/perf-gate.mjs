@@ -280,13 +280,24 @@ function lockPid(lock) {
   }
 }
 
-function isGone(pid) {
+function ownerIsGone(lock, pid) {
   try {
     process.kill(pid, 0);
-    return false;
   } catch (error) {
     return error.code === "ESRCH";
   }
+  // A live PID can belong to a new process after a restart. As in db-guard,
+  // allow ten seconds for clock drift and leave the lock alone if ps fails.
+  const taken = lstatSync(join(lock, "pid"), { throwIfNoEntry: false })?.mtimeMs;
+  if (taken === undefined) return false;
+  const now = Date.now();
+  const result = spawnSync("/bin/ps", ["-o", "etime=", "-p", String(pid)], { encoding: "utf8", timeout: 5000 });
+  if (result.status !== 0) return false;
+  const age = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/u.exec(result.stdout.trim());
+  if (!age) return false;
+  const [, days = 0, hours = 0, minutes, seconds] = age;
+  const elapsed = ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds);
+  return now - elapsed * 1000 > taken + 10_000;
 }
 
 /**
@@ -295,7 +306,7 @@ function isGone(pid) {
  */
 function takeOverDeadLock(lock) {
   const pid = lockPid(lock);
-  if (pid === 0 || !isGone(pid)) return;
+  if (pid === 0 || !ownerIsGone(lock, pid)) return;
   const stale = `${lock}.stale.${process.pid}`;
   try {
     renameSync(lock, stale);

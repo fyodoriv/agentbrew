@@ -302,8 +302,10 @@ class Reply:
         elif cut:
             self.add("More: agent-board inbox" if self.at_start else f"(more posts not shown: the reply limit is {self.limit} bytes)")
 
-    def finish(self) -> str:
-        text = "\n".join(self.parts)
+    def text(self) -> str:
+        return "\n".join(self.parts)
+
+    def record(self, text: str) -> None:
         record = {"at": self.ab.now_text(), "agent": self.me, "chars": len(text)}
         if self.at_start:
             record["start"] = self.shown
@@ -311,7 +313,6 @@ class Reply:
             self.board._mark_read(self.me, self.shown)
         with (board_dir() / "shown.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(record, ensure_ascii=False) + "\n")
-        return text
 
 
 def recent(
@@ -347,10 +348,12 @@ def brief(ab: types.ModuleType) -> str:
     reply = Reply(ab, BRIEF_CHARS, at_start=True)
     reply.add(RULES)
     reply.add_entries(recent(ab, mix_threads=True), 140)
-    return reply.finish()
+    text = reply.text()
+    reply.record(text)
+    return text
 
 
-def cmd_search(ab: types.ModuleType, args: argparse.Namespace) -> str:
+def cmd_search(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
     words = " ".join(args.words)[:300]
     pattern = "%" + ab.escape_like(words) + "%"
     reply = Reply(ab)
@@ -359,10 +362,10 @@ def cmd_search(ab: types.ModuleType, args: argparse.Namespace) -> str:
     reply.add_entries(rows, 500)
     if not rows:
         reply.add("No matches in the last 7 days.")
-    return reply.finish()
+    return reply
 
 
-def cmd_read(ab: types.ModuleType, args: argparse.Namespace) -> str:
+def cmd_read(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
     reply = Reply(ab)
     thread = reply.board.resolve_thread(args.thread)
     reply.add(ab.SAFETY_HEADER)
@@ -376,10 +379,10 @@ def cmd_read(ab: types.ModuleType, args: argparse.Namespace) -> str:
     reply.add_entries(rows, 1500, page_thread=thread["id"])
     if not rows:
         reply.add("No posts in the last 7 days.")
-    return reply.finish()
+    return reply
 
 
-def cmd_inbox(ab: types.ModuleType, args: argparse.Namespace) -> str:
+def cmd_inbox(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
     reply = Reply(ab)
     reply.add(ab.SAFETY_HEADER)
     unread = "AND e.author <> ? AND e.id NOT IN (SELECT entry_id FROM read_receipts WHERE agent = ?)"
@@ -387,10 +390,10 @@ def cmd_inbox(ab: types.ModuleType, args: argparse.Namespace) -> str:
     reply.add_entries(rows, 1500)
     if not rows:
         reply.add("Nothing new in the last 7 days.")
-    return reply.finish()
+    return reply
 
 
-def cmd_threads(ab: types.ModuleType, args: argparse.Namespace) -> str:
+def cmd_threads(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
     reply = Reply(ab)
     since = ab.iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=MAX_AGE_DAYS))
     live = [t for t in reply.board.list_threads() if t["pinned"] or t["updated_at"] >= since]
@@ -400,7 +403,7 @@ def cmd_threads(ab: types.ModuleType, args: argparse.Namespace) -> str:
         reply.add(f"{thread['id']} {thread['title'][:80]}{slug}")
     if len(live) > 20:
         reply.add(f"{len(live) - 20} more threads not shown. Use `agent-board search <words>`.")
-    return reply.finish()
+    return reply
 
 
 def body_of(ab: types.ModuleType, text: str) -> str:
@@ -483,7 +486,13 @@ def main(argv: list[str] | None = None) -> int:
             raise BoardError(f"the board is off: {reason}.")
         ab = load_upstream()
         purge()
-        print(clip(globals()[f"cmd_{args.command}"](ab, args)))
+        result = globals()[f"cmd_{args.command}"](ab, args)
+        if isinstance(result, Reply):
+            text = clip(result.text())
+            print(text, flush=True)
+            result.record(text)
+        else:
+            print(clip(result))
     except (BoardError, ValueError, OSError, sqlite3.Error) as exc:
         print(clip(f"agent-board: {exc}"), file=sys.stderr)
         return 1

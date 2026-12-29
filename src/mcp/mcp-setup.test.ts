@@ -882,6 +882,36 @@ describe("runMcpSetup", () => {
     expect(output).toContain("configured");
   });
 
+  it("--all counts only written vars and names a refused one (#3212)", async () => {
+    mockLoadState.mockReturnValue(
+      makeState({
+        mcpServers: [
+          {
+            name: "github",
+            command: "npx",
+            args: [],
+            env: { GITHUB_PERSONAL_ACCESS_TOKEN: "${GITHUB_TOKEN}" },
+            source: "user",
+          },
+        ],
+      }),
+    );
+    mockInput.mockResolvedValueOnce("new-value");
+    mockConfirm.mockResolvedValueOnce(true);
+    mockShellConfigFs({ exists: true, content: 'export GITHUB_TOKEN="open\n' });
+
+    await runMcpSetup({ all: true });
+    const code = process.exitCode;
+    process.exitCode = undefined;
+
+    const output = (console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
+    expect(code).toBe(1);
+    expect(output).toContain("Not saved: GITHUB_TOKEN.");
+    expect(output).not.toContain("var(s) saved");
+    expect(output).not.toContain("All servers configured");
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+  });
+
   it("multi-server wizard — configures installed servers with missing vars", async () => {
     mockLoadState.mockReturnValue(
       makeState({

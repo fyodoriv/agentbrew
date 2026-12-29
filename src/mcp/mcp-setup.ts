@@ -187,13 +187,24 @@ async function setupAllServers(): Promise<void> {
     default: true,
   });
 
+  const refused: string[] = [];
   for (const [varName, value] of collected) {
     process.env[varName] = value;
-    if (shouldSave) appendToShellConfig(varName, value);
+    if (shouldSave && !appendToShellConfig(varName, value)) refused.push(varName);
   }
 
-  if (shouldSave) {
-    console.log(chalk.dim(`    ✓ ${collected.size} var(s) saved to ${getShellConfigPath()}`));
+  const saved = collected.size - refused.length;
+  if (shouldSave && saved > 0) {
+    console.log(chalk.dim(`    ✓ ${saved} var(s) saved to ${getShellConfigPath()}`));
+  }
+  if (refused.length > 0) {
+    process.exitCode = 1;
+    console.log(
+      chalk.yellow(
+        `\n  ✗ Not saved: ${refused.join(", ")}. Read the warning above, then run \`agentbrew mcp setup --all\` again.\n`,
+      ),
+    );
+    return;
   }
 
   console.log(chalk.bold("\n✓ All servers configured.\n"));

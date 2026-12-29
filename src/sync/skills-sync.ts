@@ -45,7 +45,7 @@ import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skil
 import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 import { ruleSkillNames } from "./rule-skill-names.js";
-import { readSource, readSourceValue, reportSourceError } from "./source-read.js";
+import { isMissingTarget, readSource, readSourceValue, reportSourceError } from "./source-read.js";
 
 interface SkillSource {
   label: string;
@@ -1245,23 +1245,25 @@ function logSkillCopies(plan: SkillsPlan, backups: CopyBackups, dryRun: boolean,
   }
 }
 
-/** Keep receipts, dangling links, and legacy filtered copies for skipped checkouts. */
+/** Keep skipped checkouts and protect existing destinations during partial scans. */
 function preserveUnavailableSkillPaths(
   state: AgentBrewState | undefined,
   manifest: Manifest,
   dirs: ReadonlySet<string>,
   unavailable: (path: string) => boolean,
-  partial: boolean,
+  partialTargets?: Iterable<string>,
 ): Set<string> {
   const skipped = (state?.sources ?? []).filter((source) => source.skippedCheckoutId);
-  if (skipped.length === 0 && !partial) return new Set();
+  if (skipped.length === 0 && !partialTargets) return new Set();
   const names = new Set(skipped.flatMap((source) => source.skillsInstalled));
   const paths = new Set(
     Object.entries(manifest.localSkillLinks ?? {})
-      .filter(([, source]) => unavailable(source))
+      .filter(([dest, source]) => unavailable(source) && (!partialTargets || !isMissingTarget(dest)))
       .map(([dest]) => dest),
   );
   for (const directory of dirs) protectUnavailableSkillEntries(paths, directory, unavailable, names);
+  // Even a readable winner may change when the missing part of the scan returns.
+  for (const dest of partialTargets ?? []) if (!isMissingTarget(dest)) paths.add(dest);
   return paths;
 }
 
@@ -1349,7 +1351,13 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     dryRun,
     prune: !partial && options?.prune !== false,
     activeDirectories,
-    preservePaths: preserveUnavailableSkillPaths(_state, manifest, activeDirectories, unavailable, partial),
+    preservePaths: preserveUnavailableSkillPaths(
+      _state,
+      manifest,
+      activeDirectories,
+      unavailable,
+      partial ? desiredLinks.keys() : undefined,
+    ),
     retireDanglingDeclaredLink: (dest) => retireDanglingDeclaredSkillLink(dest, declaredRoots, unavailable, dryRun),
   });
 

@@ -45,9 +45,12 @@ or update take their own snapshot.
 
 Agent, command and skill sync deploy readable entries after a source error.
 Each affected module skips pruning, keeps deployed copies from failed sources
-and reports the failed paths after saving its work. If a command or agent folder
-cannot be listed, that module adds only missing targets. A missing source or a link
-whose target is gone counts as absent. A link loop counts as a read error.
+and reports the failed paths after saving its work. An incomplete skill scan or
+an unreadable command or agent folder limits that module to adding missing targets.
+A recorded skill link can be recreated if the link itself is missing. A missing
+source or a dangling link counts as absent. A dangling agent definition lets a
+lower source supply the name and still protects the name from pruning. A link
+loop counts as a read error.
 
 Instruction sync reports failed agent, context and helper writes after trying
 all targets. Quiet repair records these errors even when drift looks clear.

@@ -90,7 +90,7 @@ interface TargetInput {
   existingFiles: Map<string, string>;
 }
 
-type SourceFile = { filename: string; content: string; builtinName?: boolean };
+type SourceFile = { filename: string; content: string; builtinName?: boolean; sourcePath?: string };
 
 /** Prune actions for built-in copies left after `builtinCommands: off` (applied only to manifest-tracked files). */
 function retiredPruneActions(target: TargetInput, retired: readonly string[]): CommandFileAction[] {
@@ -331,7 +331,7 @@ function pruneCanonicalCommandMirrors(
  * and a file the user created or edited is never overwritten.
  */
 function refreshCanonicalCommandSources(
-  sourceFiles: ReadonlyArray<{ filename: string; content: string; builtinName?: boolean }>,
+  sourceFiles: readonly SourceFile[],
   opts: { dryRun: boolean; prune: boolean; manifest: Manifest; quiet: boolean; log: Logger; missingOnly: boolean },
 ): void {
   if (opts.dryRun) return;
@@ -354,8 +354,10 @@ function refreshCanonicalCommandSources(
 
 /** Only these sources can replace a mirror. A plugin copy would outlive the plugin. */
 export function canonicalCommandSources(sourceFiles: readonly SourceFile[]): SourceFile[] {
-  const fromPlugins = new Set(pluginCommandDirs().flatMap((d) => readdirSync(d)));
-  return sourceFiles.filter(({ filename, builtinName }) => !builtinName && !fromPlugins.has(filename));
+  const plugins = new Set(pluginCommandDirs());
+  return sourceFiles.filter(
+    ({ sourcePath, builtinName }) => !builtinName && !(sourcePath && plugins.has(dirname(sourcePath))),
+  );
 }
 
 /** A kept command file goes stale when its source changes, so say so even in a
@@ -731,12 +733,8 @@ export function getCommandSourceInventory(onError: CommandReadReporter = reportS
 }
 
 /** Read the same winning command payloads that sync deploys, without changing source files. */
-export function getAllSourceCommands(onError?: CommandReadReporter): Array<{ filename: string; content: string }> {
-  return getCommandSourceInventory(onError).map(({ filename, content, builtinName }) => ({
-    filename,
-    content,
-    builtinName,
-  }));
+export function getAllSourceCommands(onError?: CommandReadReporter): SourceFile[] {
+  return getCommandSourceInventory(onError);
 }
 
 /** Built-in command files to remove after `builtinCommands: off`; an explicit --no-prune keeps them. */

@@ -63,11 +63,21 @@ export function getAgentSources(state?: AgentBrewState): Array<{ label: string; 
   return [...userSources, builtIn];
 }
 
+function absentAgentCandidate(path: string): boolean {
+  try {
+    return !statSync(path, { throwIfNoEntry: false });
+  } catch {
+    // An inaccessible candidate still reserves its name. The file read reports the error.
+    return false;
+  }
+}
+
 /** Collect and deduplicate agent definitions from all sources (the source listed later wins). */
 export function collectAgentDefs(
   sources: Array<{ label: string; path: string }>,
   onError: (error: Error) => void = reportSourceError,
   onGone?: (path: string) => void,
+  sourceNameSet?: Set<string>,
 ): {
   agents: Map<string, CollectedAgentDef>;
   bySource: Record<string, number>;
@@ -89,10 +99,17 @@ export function collectAgentDefs(
     );
     for (const file of files) {
       const name = basename(file, ".md");
+      // A dangling entry prevents pruning but cannot shadow a readable definition.
+      sourceNameSet?.add(name);
+      const sourcePath = join(source.path, file);
+      if (absentAgentCandidate(sourcePath)) {
+        onGone?.(sourcePath);
+        continue;
+      }
       agents.set(name, {
         name,
         fileName: file,
-        sourcePath: join(source.path, file),
+        sourcePath,
         sourceLabel: source.label,
       });
     }
@@ -345,10 +362,12 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
 
   const sources = getAgentSources();
   const unreadable: string[] = [];
+  const sourceNameSet = new Set<string>();
   const { agents: allAgents, bySource } = collectAgentDefs(
     sources,
     (error) => unreadable.push(error.message),
     (path) => log.warn(`Agent source ${path} is gone. Skipping it.`),
+    sourceNameSet,
   );
   warnNameClashes("agent", agentNameClashes(loadState()), quiet, log);
 
@@ -364,17 +383,13 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
 
   // Never create an agents dir for an agent the state marks not detected.
   const targets = getAgentDefTargets(undetectedAgentNames(loadState()));
-  const sourceNameSet = new Set(allAgents.keys());
   const sharedManifest = ctx?.manifest !== undefined;
   const manifest = ctx?.manifest ?? loadManifest();
 
   const missingOnly = unreadable.length > 0;
   const readable = [...allAgents.values()].flatMap((agent) => {
     const source = readAgentContent(agent, log);
-    if (source === null) {
-      sourceNameSet.delete(agent.name);
-      return [];
-    }
+    if (source === null) return [];
     if (source !== undefined) return [{ agent, source }];
     unreadable.push(`Cannot read ${agent.sourcePath}. Restore read access and retry.`);
     return [];

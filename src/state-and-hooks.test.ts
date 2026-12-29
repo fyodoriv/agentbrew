@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -178,6 +178,25 @@ it("keeps the latest project settings across unrelated syncs until that project 
     rmSync(second, { recursive: true });
     expect(applyMcp(other, "default", true)?.serversUpdated).toEqual(["example"]);
     expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "default" }]);
+  });
+});
+
+it("adopts an unchanged legacy MCP entry on project apply and still prunes unclaimed entries globally", () => {
+  withMcpState((project, machine) => {
+    const legacy = { command: "local", args: [], env: {}, source: "agentfile" };
+    stateModuleDiskIO.write({
+      ...defaultState(),
+      mcpServers: [
+        { ...legacy, name: "example" },
+        { ...legacy, name: "unclaimed" },
+      ],
+    });
+    const result = applyMcp(project, "local");
+    expect(result).toMatchObject({ serversAdded: [], serversUpdated: [], serversRemoved: [] });
+    const adopted = { ...legacy, name: "example", declaredBy: [join(realpathSync(project), "Agentfile.yaml")] };
+    expect(stateModuleDiskIO.read()?.mcpServers?.[0]).toEqual(adopted);
+    expect(applyMcp(machine, undefined, true)?.serversRemoved).toEqual(["unclaimed"]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([adopted]);
   });
 });
 

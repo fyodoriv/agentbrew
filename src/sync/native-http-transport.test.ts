@@ -160,7 +160,12 @@ describe("stdio-only client (claude-desktop)", () => {
 
   it("prunes remote entries agentbrew wrote and keeps stdio, user, and other settings", () => {
     const agent = { name: "claude-desktop", mcpConfig: configPath } as AgentConfig;
-    const removed = pruneManagedRemoteEntries(agent, new Set(["figma", "context7"]), false);
+    const removed = pruneManagedRemoteEntries(
+      agent,
+      new Set(["figma", "context7"]),
+      false,
+      (_, entry) => entry.url === "https://mcp.figma.com/mcp",
+    );
 
     expect(removed).toEqual(["figma"]);
     const config = JSON.parse(readFileSync(configPath, "utf-8"));
@@ -174,7 +179,14 @@ describe("stdio-only client (claude-desktop)", () => {
     const before = readFileSync(configPath, "utf-8");
     const agent = { name: "claude-desktop", mcpConfig: configPath } as AgentConfig;
 
-    expect(pruneManagedRemoteEntries(agent, new Set(["figma"]), true)).toEqual(["figma"]);
+    expect(
+      pruneManagedRemoteEntries(
+        agent,
+        new Set(["figma"]),
+        true,
+        (_, entry) => entry.url === "https://mcp.figma.com/mcp",
+      ),
+    ).toEqual(["figma"]);
     expect(readFileSync(configPath, "utf-8")).toBe(before);
   });
 });

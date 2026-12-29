@@ -208,7 +208,7 @@ export interface Catalog {
   /**
    * Optional mcpm registry server names that fail on known machines and
    * have no agentbrew-managed equivalent. Sync removes their `mcpm_<name>`
-   * wrappers and uninstalls them from mcpm, unless state defines the name.
+   * wrappers unless state defines the name. Shared definitions stay in mcpm.
    * Adds to `BROKEN_MCPM_REGISTRY_SERVERS`.
    */
   broken_mcpm_registry_servers?: string[];

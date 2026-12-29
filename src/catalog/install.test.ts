@@ -45,12 +45,6 @@ vi.mock("../sync/mcp-sync.js", () => ({
 vi.mock("../sync/mcp-delegate.js", () => ({
   delegateMcpInstall: vi.fn(() => ({ ok: false, carveOuts: [] })),
   delegateMcpClientEdit: vi.fn(() => ({ ok: false, carveOuts: [], perClient: [] })),
-  delegateMcpUninstall: vi.fn(() => ({
-    ok: false,
-    carveOuts: [],
-    perClient: [],
-    globalUninstall: { ok: false },
-  })),
   delegateMcpNew: vi.fn(() => ({ ok: false })),
   readMcpmServer: vi.fn(() => undefined),
   // Slice 2 of `bridge-mcp-sync-to-mcpm-for-intersection`: must be

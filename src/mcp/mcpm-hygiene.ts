@@ -4,7 +4,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { logSkipped } from "../core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
-import { delegateMcpUninstall, listMcpmServerNames } from "../sync/mcp-delegate.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 
@@ -16,8 +15,15 @@ function loadAgentDefinitionsForHygiene(): Omit<AgentConfig, "detected">[] {
   return loadAgentDefinitions();
 }
 
-import { matchesCatalogPinnedLaunch } from "./catalog-pin-sweep.js";
-import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
+import { type EntryGate, entryGate, matchesCatalogPinnedLaunch, type SweepGate } from "./catalog-pin-sweep.js";
+import {
+  readGooseYaml,
+  readMcpJsonStrict,
+  reportMcpConfigReadFailure,
+  withMcpPruneLock,
+  writeGooseYaml,
+  writeMcpJson,
+} from "./mcp.js";
 
 export const MCPM_PREFIX = "mcpm_";
 
@@ -50,6 +56,7 @@ export interface McpmHygieneFileResult {
 }
 
 export interface McpmHygieneSweepOptions {
+  mayRewrite?: SweepGate;
   dryRun?: boolean;
   prune?: boolean;
   managedNames?: ReadonlySet<string>;
@@ -259,7 +266,7 @@ const JSON_HANDLER: FormatHandler = {
 };
 
 const YAML_HANDLER: FormatHandler = {
-  read: (path) => readGooseYaml(path) as Record<string, unknown>,
+  read: (path) => readGooseYaml(path, true) as Record<string, unknown>,
   write: writeGooseYaml,
   logTag: "mcp/mcpm-hygiene/yaml",
 };
@@ -277,17 +284,21 @@ function pickHandler(mcpFormat: string | undefined): FormatHandler | undefined {
   }
 }
 
-function fixServersInConfig(servers: Record<string, unknown>): { fixedGithub: boolean; fixedMemory: boolean } {
+function fixServersInConfig(
+  servers: Record<string, unknown>,
+  gate?: EntryGate,
+): { fixedGithub: boolean; fixedMemory: boolean } {
   let fixedGithub = false;
   let fixedMemory = false;
   const launcherPath = githubLauncherPath();
-  const githubEntry = servers.github;
-  if (isRecord(githubEntry)) {
-    if (fixDeprecatedGithubEntry(githubEntry, launcherPath)) fixedGithub = true;
-    else if (fixBrokenGithubLauncherEntry(githubEntry, launcherPath)) fixedGithub = true;
-  }
-  for (const entry of Object.values(servers)) {
-    if (isRecord(entry) && fixMemoryEntry(entry)) fixedMemory = true;
+  for (const [name, entry] of Object.entries(servers)) {
+    if (!isRecord(entry)) continue;
+    if (name !== "github" && !(Array.isArray(entry.args) && entry.args.includes("memory-server"))) continue;
+    if (gate?.(name, entry) === false) continue;
+    if (name === "github") {
+      fixedGithub = fixDeprecatedGithubEntry(entry, launcherPath) || fixBrokenGithubLauncherEntry(entry, launcherPath);
+    }
+    if (fixMemoryEntry(entry)) fixedMemory = true;
   }
   return { fixedGithub, fixedMemory };
 }
@@ -295,9 +306,9 @@ function fixServersInConfig(servers: Record<string, unknown>): { fixedGithub: bo
 function sweepOneConfig(
   path: string,
   mcpKey: string,
-  collectRemovals: (servers: Record<string, unknown>) => string[],
   dryRun: boolean,
   handler: FormatHandler,
+  { collectRemovals, gate }: { collectRemovals: (servers: Record<string, unknown>) => string[]; gate?: EntryGate },
 ): { removedKeys: string[]; fixedGithub: boolean; fixedMemory: boolean } {
   if (!existsSync(path)) return { removedKeys: [], fixedGithub: false, fixedMemory: false };
   let config: Record<string, unknown>;
@@ -312,20 +323,18 @@ function sweepOneConfig(
   if (!isRecord(servers)) return { removedKeys: [], fixedGithub: false, fixedMemory: false };
 
   const removable = collectRemovals(servers);
-  const { fixedGithub, fixedMemory } = fixServersInConfig(servers);
+  for (const key of removable) delete servers[key];
+  const { fixedGithub, fixedMemory } = fixServersInConfig(servers, gate);
 
   if (removable.length === 0 && !fixedGithub && !fixedMemory) {
     return { removedKeys: [], fixedGithub: false, fixedMemory: false };
-  }
-
-  for (const key of removable) {
-    delete servers[key];
   }
 
   if (dryRun) return { removedKeys: removable, fixedGithub, fixedMemory };
 
   try {
     handler.write(path, config);
+    gate?.written?.();
     return { removedKeys: removable, fixedGithub, fixedMemory };
   } catch (error) {
     logSkipped(`${handler.logTag}/write`, error);
@@ -361,76 +370,17 @@ export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHyg
     if (!handler) continue;
     const path = expandHome(agent.mcpConfig);
     const mcpKey = agent.mcpKey ?? "mcpServers";
-    const { removedKeys, fixedGithub, fixedMemory } = sweepOneConfig(
-      path,
-      mcpKey,
-      collectRemovals(agent.name),
-      dryRun,
-      handler,
-    );
+    const sweep = () =>
+      sweepOneConfig(path, mcpKey, dryRun, handler, {
+        collectRemovals: collectRemovals(agent.name),
+        gate: entryGate(options.mayRewrite, agent.name),
+      });
+    const { removedKeys, fixedGithub, fixedMemory } = withMcpPruneLock(path, options, sweep);
     if (removedKeys.length === 0 && !fixedGithub && !fixedMemory) continue;
     results.push({ path, agentName: agent.name, removedKeys, fixedGithub, fixedMemory });
   }
 
   return results;
-}
-
-/** Remove broken mcpm registry servers from intersection clients and global mcpm state.
- *
- *  `stateServerNames` protects servers agentbrew itself defines: the bridge
- *  publishes those to mcpm with a known-good command, so uninstalling them
- *  would strip the only entry the intersection clients have. */
-export function uninstallBrokenMcpmRegistryServers(
-  detectedAgents: readonly string[],
-  dryRun: boolean,
-  stateServerNames: ReadonlySet<string> = new Set<string>(),
-  brokenNames: readonly string[] = BROKEN_MCPM_REGISTRY_SERVERS,
-): string[] {
-  const intersectionAgents = detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name));
-  if (intersectionAgents.length === 0) return [];
-  const targets = brokenNames.filter((name) => isBlocklistedRegistryServer(name, stateServerNames, brokenNames));
-  if (targets.length === 0) return [];
-  if (dryRun) return [...targets];
-
-  return uninstallFromIntersectionClients(targets, intersectionAgents);
-}
-
-/** Remove quarantined servers from mcpm so the bridge cannot republish them.
- *
- *  Pruning the config keys alone is not enough for intersection clients: mcpm
- *  keeps its own registry, and the next `mcpm client edit` would write the
- *  entry straight back. Unlike the blocklist above this takes no account of
- *  agentbrew state — a quarantined server is defined in state by design. */
-export function uninstallQuarantinedMcpmServers(
-  detectedAgents: readonly string[],
-  quarantinedNames: readonly string[],
-  dryRun: boolean,
-): string[] {
-  if (quarantinedNames.length === 0) return [];
-  const intersectionAgents = detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name));
-  if (intersectionAgents.length === 0) return [];
-  if (dryRun) return [...quarantinedNames];
-  return uninstallFromIntersectionClients(quarantinedNames, intersectionAgents);
-}
-
-/**
- * Remove mcpm wrappers for servers that must be reached natively.
- *
- * A remote HTTPS MCP proxied through `mcpm run <name>` can never authorize
- * (the OAuth token belongs to the client) and, behind a TLS-inspecting proxy,
- * cannot even complete the handshake. Sync writes those entries natively
- * instead, so a leftover `mcpm_<name>` is a permanently failing duplicate.
- */
-export function uninstallNativeOnlyMcpmServers(
-  detectedAgents: readonly string[],
-  nativeOnlyNames: readonly string[],
-  dryRun: boolean,
-): string[] {
-  if (nativeOnlyNames.length === 0) return [];
-  const intersectionAgents = detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name));
-  if (intersectionAgents.length === 0) return [];
-  if (dryRun) return [...nativeOnlyNames];
-  return uninstallFromIntersectionClients(nativeOnlyNames, intersectionAgents);
 }
 
 function bareEntryMatches(entry: Record<string, unknown>, server: McpServer): boolean {
@@ -469,7 +419,7 @@ export function reconcileIntersectionClientEntries(
   agentDefinitions: readonly Omit<AgentConfig, "detected">[],
   detectedAgents: readonly string[],
   stateServers: readonly McpServer[],
-  options: { prune: boolean; mayPrune?: (agent: string, name: string) => boolean },
+  options: { prune: boolean; mayPrune?: (agent: string, name: string, entry: unknown) => boolean },
 ): Set<string> {
   const detected = new Set(detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name)));
   const unreachable = new Set<string>();
@@ -477,13 +427,16 @@ export function reconcileIntersectionClientEntries(
     (agent) => agent.mcpConfig && detected.has(agent.name) && (agent.mcpFormat ?? "json") === "json",
   );
   for (const agent of jsonClients) {
-    const servers = pruneStaleBareEntries(
-      expandHome(agent.mcpConfig ?? ""),
-      agent.mcpKey ?? "mcpServers",
-      stateServers,
-      options.prune,
-      (name) => options.mayPrune?.(agent.name, name) ?? true,
-    );
+    const path = expandHome(agent.mcpConfig ?? "");
+    const reconcile = () =>
+      pruneStaleBareEntries(
+        path,
+        agent.mcpKey ?? "mcpServers",
+        stateServers,
+        options.prune,
+        (name, entry) => options.mayPrune?.(agent.name, name, entry) ?? true,
+      );
+    const servers = withMcpPruneLock(path, options, reconcile);
     if (!servers) continue;
     for (const server of stateServers) {
       if (!isReachable(servers, server.name)) unreachable.add(server.name);
@@ -502,7 +455,7 @@ function pruneStaleBareEntries(
   mcpKey: string,
   stateServers: readonly McpServer[],
   prune: boolean,
-  mayPrune: (name: string) => boolean,
+  mayPrune: (name: string, entry: unknown) => boolean,
 ): Record<string, unknown> | undefined {
   if (!existsSync(path)) return undefined;
   let config: Record<string, unknown>;
@@ -514,7 +467,7 @@ function pruneStaleBareEntries(
   }
   const rawServers = config[mcpKey];
   const servers = isRecord(rawServers) ? rawServers : {};
-  const stale = prune ? findStaleBareKeys(servers, stateServers).filter(mayPrune) : [];
+  const stale = prune ? findStaleBareKeys(servers, stateServers).filter((name) => mayPrune(name, servers[name])) : [];
   if (stale.length === 0) return servers;
   for (const key of stale) delete servers[key];
   try {
@@ -523,21 +476,4 @@ function pruneStaleBareEntries(
     logSkipped("mcp/mcpm-hygiene/reconcile/write", error);
   }
   return servers;
-}
-
-/** Each uninstall spawns one `mcpm` process per intersection client, so a
- *  server mcpm no longer registers must be skipped: otherwise every sync pays
- *  that cost again. `sweepMcpmHygiene` still prunes leftover client keys. */
-function uninstallFromIntersectionClients(
-  serverNames: readonly string[],
-  intersectionAgents: readonly string[],
-): string[] {
-  const registered = listMcpmServerNames();
-  const removed: string[] = [];
-  for (const serverName of serverNames) {
-    if (!registered.has(serverName)) continue;
-    const result = delegateMcpUninstall({ serverName, agents: [...intersectionAgents] });
-    if (result.ok) removed.push(serverName);
-  }
-  return removed;
 }

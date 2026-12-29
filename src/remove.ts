@@ -23,7 +23,7 @@ import { projectSkillRelativePath } from "./skills/copy-skill-directory.js";
 import { requireState, saveState } from "./state.js";
 import { formatSuggestion } from "./suggest.js";
 import { builtinCommandNames, userOverridesBuiltin } from "./sync/builtin-commands.js";
-import { removeMcpServer } from "./sync/mcp-sync.js";
+import { previewMcpRemoval, removeMcpServer } from "./sync/mcp-sync.js";
 
 type ItemType = "mcp" | "source" | "skill" | "command" | "command-source" | "rule" | "claude-plugin";
 
@@ -120,13 +120,7 @@ function showDryRun(resolved: ResolvedItem): void {
   const icon = chalk.blue("~");
   console.log(chalk.bold("\nDry run — remove\n"));
   console.log(`  ${icon} Would remove ${TYPE_LABELS[resolved.type]} ${chalk.cyan(resolved.name)}`);
-  if (resolved.type === "mcp") {
-    const state = requireState();
-    const agents = state?.agents.filter((a) => a.detected && a.mcpConfig) ?? [];
-    if (agents.length > 0) {
-      console.log(chalk.dim(`  Would remove from ${agents.length} agent config(s)`));
-    }
-  }
+  if (resolved.type === "mcp") previewMcpRemoval(resolved.name);
   console.log();
 }
 

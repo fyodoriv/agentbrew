@@ -98,7 +98,12 @@ it.each<[string, Record<string, Record<string, unknown>>]>([
   const path = join(homedir(), "commented.json");
   writeFileSync(path, commented);
 
-  new JsonAdapter().writeEntries(path, entries, mcpKey);
+  const adapter = new JsonAdapter();
+  const removed = ["old", "kept"].filter((name) => !Object.hasOwn(entries, name));
+  if (!removed.length) adapter.writeEntries(path, entries, mcpKey);
+  for (const name of removed) {
+    expect(adapter.removeServer(path, name, mcpKey, (entry) => entry.command === name)).toBe(true);
+  }
 
   const text = readFileSync(path, "utf-8");
   for (const comment of comments) expect(text).toContain(comment);
@@ -123,7 +128,7 @@ it("saves a copy and names it when a comment cannot stay (#3051)", () => {
   writeFileSync(path, original);
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
-    new JsonAdapter().writeEntries(path, {}, mcpKey);
+    expect(new JsonAdapter().removeServer(path, "old", mcpKey, (entry) => entry.command === "old")).toBe(true);
 
     expect(readFileSync(`${path}.before-sync`, "utf-8")).toBe(original);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${path}.before-sync`));

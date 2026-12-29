@@ -2,11 +2,14 @@ import { existsSync } from "node:fs";
 import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
+import { type EntryGate, entryGate, type SweepGate } from "./catalog-pin-sweep.js";
+import { collectMcpEntrySlices } from "./endpoint-repair.js";
 import { applyResilientToValue, type BarePlaceholderFinding, findBarePlaceholdersIn } from "./env-vars.js";
 import {
   readGooseYaml,
   readMcpJsonStrict,
   reportMcpConfigReadFailure,
+  withMcpPruneLock,
   writeGoosePlaceholders,
   writeMcpJson,
 } from "./mcp.js";
@@ -48,58 +51,11 @@ export interface SweepFileResult {
 }
 
 export interface SweepOptions {
+  mayRewrite?: SweepGate;
   /** When true, only count findings — do not write any files. Used by drift checks and lint. */
   dryRun?: boolean;
   /** Filter to agents currently detected — when omitted, all agents with `mcpConfig` are scanned. */
   detected?: AgentConfig[];
-}
-
-/**
- * Locate the MCP-relevant slices of a config object so the sweep doesn't accidentally
- * rewrite unrelated user data that happens to contain `${UPPERCASE}` strings.
- *
- * The returned setter applies a transformed value back to the config in place.
- */
-interface McpSlice {
-  /** Dot-path used in `BarePlaceholderFinding.path` for log/drift detail. */
-  basePath: string;
-  /** Current value at the slice — `undefined` when the key isn't present. */
-  value: unknown;
-  /** Write the (possibly transformed) value back into the config object. */
-  set: (next: unknown) => void;
-}
-
-function collectMcpSlices(config: Record<string, unknown>, mcpKey: string): McpSlice[] {
-  const slices: McpSlice[] = [];
-  if (mcpKey in config) {
-    slices.push({
-      basePath: mcpKey,
-      value: config[mcpKey],
-      set: (next) => {
-        config[mcpKey] = next;
-      },
-    });
-  }
-  // Claude Code stores per-project MCP servers under `projects.<absolute-path>.mcpServers`.
-  // Devin imports project-specific configs too (see `Loaded Claude project-specific MCP
-  // config from` in the Devin binary strings), so leftovers here are equally crash-prone.
-  const projects = config.projects;
-  if (projects && typeof projects === "object") {
-    for (const [projectPath, projectConfig] of Object.entries(projects as Record<string, unknown>)) {
-      if (!projectConfig || typeof projectConfig !== "object") continue;
-      const proj = projectConfig as Record<string, unknown>;
-      if (mcpKey in proj) {
-        slices.push({
-          basePath: `projects.${projectPath}.${mcpKey}`,
-          value: proj[mcpKey],
-          set: (next) => {
-            proj[mcpKey] = next;
-          },
-        });
-      }
-    }
-  }
-  return slices;
 }
 
 /**
@@ -127,6 +83,7 @@ function sweepOneConfig<T extends Record<string, unknown>>(
   mcpKey: string,
   dryRun: boolean,
   handler: SweepFormatHandler<T>,
+  gate?: EntryGate,
 ): { fixedCount: number; findings: BarePlaceholderFinding[] } {
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
   let config: T;
@@ -136,19 +93,19 @@ function sweepOneConfig<T extends Record<string, unknown>>(
     reportMcpConfigReadFailure(`${handler.logTag}/read`, e);
     return { fixedCount: 0, findings: [] };
   }
-  const slices = collectMcpSlices(config, mcpKey);
   const findings: BarePlaceholderFinding[] = [];
-  for (const slice of slices) {
-    findings.push(...findBarePlaceholdersIn(slice.value, slice.basePath));
+  for (const { entry, server, container, basePath } of collectMcpEntrySlices(config, mcpKey)) {
+    const found = findBarePlaceholdersIn(entry, basePath);
+    if (!found.length) continue;
+    if (container === config[mcpKey] && gate?.(server, entry) === false) continue;
+    findings.push(...found);
+    if (!dryRun) Object.assign(entry, applyResilientToValue(entry));
   }
   if (findings.length === 0 || dryRun) return { fixedCount: 0, findings };
 
-  for (const slice of slices) {
-    const next = applyResilientToValue(slice.value);
-    if (next !== slice.value) slice.set(next);
-  }
   try {
     handler.write(path, config);
+    gate?.written?.();
     return { fixedCount: findings.length, findings };
   } catch (e) {
     logSkipped(`${handler.logTag}/write`, e);
@@ -183,8 +140,9 @@ export function sweepOneJsonConfig(
   path: string,
   mcpKey: string,
   dryRun: boolean,
+  gate?: EntryGate,
 ): { fixedCount: number; findings: BarePlaceholderFinding[] } {
-  return sweepOneConfig(path, mcpKey, dryRun, JSON_HANDLER);
+  return sweepOneConfig(path, mcpKey, dryRun, JSON_HANDLER, gate);
 }
 
 /**
@@ -202,8 +160,9 @@ export function sweepOneYamlConfig(
   path: string,
   mcpKey: string,
   dryRun: boolean,
+  gate?: EntryGate,
 ): { fixedCount: number; findings: BarePlaceholderFinding[] } {
-  return sweepOneConfig(path, mcpKey, dryRun, YAML_HANDLER);
+  return sweepOneConfig(path, mcpKey, dryRun, YAML_HANDLER, gate);
 }
 
 /**
@@ -238,7 +197,9 @@ export function sweepMcpConfigs(options: SweepOptions = {}): SweepFileResult[] {
     if (!sweepFn) continue;
     const path = expandHome(agent.mcpConfig);
     const mcpKey = agent.mcpKey ?? "mcpServers";
-    const { fixedCount, findings } = sweepFn(path, mcpKey, dryRun);
+    const { fixedCount, findings } = withMcpPruneLock(path, options, () =>
+      sweepFn(path, mcpKey, dryRun, entryGate(options.mayRewrite, agent.name)),
+    );
     if (findings.length === 0) continue;
     results.push({ path, agentName: agent.name, fixedCount, findings });
   }
@@ -255,11 +216,7 @@ export function sweepMcpConfigs(options: SweepOptions = {}): SweepFileResult[] {
  * exhaustiveness check would force boilerplate `undefined` entries that obscure
  * the actual surface.
  */
-function pickSweepFn(
-  format: AgentConfig["mcpFormat"],
-):
-  | ((path: string, mcpKey: string, dryRun: boolean) => { fixedCount: number; findings: BarePlaceholderFinding[] })
-  | undefined {
+function pickSweepFn(format: AgentConfig["mcpFormat"]): typeof sweepOneJsonConfig | undefined {
   switch (format ?? "json") {
     case "json":
     case "overlay-desktop":

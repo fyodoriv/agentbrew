@@ -21,6 +21,7 @@ import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/d
 import { checkMcpmLiteralPlaceholders } from "./drift-checks/mcp.js";
 import { loadManifestFile, overlayManifestPath } from "./hooks/manifest.js";
 import { silentLintCounts } from "./lint.js";
+import { readLock } from "./lock.js";
 import { loadManifest, type Manifest } from "./manifest.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
@@ -482,8 +483,12 @@ function printKeptPluginFolders(): void {
   const root = pluginsRoot();
   if (!existsSync(root)) return;
   try {
+    const pinned = new Set(readLock().plugins?.map((entry) => entry.name));
     for (const entry of readdirSync(root, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !/^\.replaced-[a-z0-9][a-z0-9-]{0,63}-\d+-\d+$/.test(entry.name)) continue;
+      const match = /^\.(replaced|recovered)-([a-z0-9][a-z0-9-]{0,63})-\d+-\d+$/.exec(entry.name);
+      if (!entry.isDirectory() || !match?.[2]) continue;
+      // A pinned backup may be the only checkout that recovery can restore.
+      if (match[1] === "replaced" && pinned.has(match[2])) continue;
       const path = join(root, entry.name).replaceAll("'", "'\\''");
       console.log(
         `  ${ICON_WARNING} Kept plugin folder. After checking the installed copy, delete with: rm -r -- '${path}'`,
@@ -495,13 +500,13 @@ function printKeptPluginFolders(): void {
 }
 
 function printPluginAndLinkWarnings(state: AgentbrewState): void {
-  printKeptPluginFolders();
   const links = checkBrokenSymlinks();
   for (const { agent, detail } of links) console.log(`  ${ICON_WARNING} ${agent}: ${chalk.yellow(detail)}`);
   try {
     for (const clash of commandNameClashes(state))
       console.log(`  Name clash:   ${chalk.yellow(formatNameClash("command", clash))}`);
     for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+    printKeptPluginFolders();
   } catch (error) {
     if (!(error instanceof UnreadableFileError)) throw error;
     if (!links.some(({ detail }) => detail === error.message)) console.log(`  ${ICON_WARNING} ${error.message}`);

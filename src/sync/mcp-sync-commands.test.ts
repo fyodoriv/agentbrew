@@ -6,25 +6,14 @@ import type { AgentBrewState } from "../types.js";
 import { addMcpServer, removeMcpServer } from "./mcp-sync-commands.js";
 
 vi.mock("./mcp-sync.js", () => ({
+  getMcpmIntersectionAgents: vi.fn().mockReturnValue([]),
   getMcpTargetAgents: vi.fn().mockReturnValue([]),
   getNativeHttpTargetAgents: vi.fn().mockReturnValue([]),
   requiresNativeHttpTransport: vi.fn((server: { url?: string }) => server.url?.startsWith("https:") === true),
   syncMcpServers: vi.fn().mockResolvedValue(undefined),
 }));
 
-// Slice 1 of `bridge-mcp-sync-to-mcpm-for-intersection`: `removeMcpServer`
-// now calls `delegateMcpUninstall` from this module to clean intersection
-// clients (goose, claude-code, codex, etc.). Without the mock, every
-// `removeMcpServer` test would spawn real `mcpm` subprocesses.
-vi.mock("./mcp-delegate.js", () => ({
-  isMcpmAvailable: vi.fn(() => true),
-  delegateMcpUninstall: vi.fn(() => ({
-    ok: false,
-    carveOuts: [],
-    perClient: [],
-    globalUninstall: { ok: false },
-  })),
-}));
+vi.mock("./mcp-delegate.js", () => ({ isMcpmAvailable: () => true, readMcpmServer: () => undefined }));
 
 vi.mock("../mcp/adapters.js", () => ({
   getAdapter: vi.fn(),
@@ -239,157 +228,6 @@ describe("removeMcpServer", () => {
   });
 });
 
-// ── removeMcpServer — bridge to mcpm (slice 1) ────────────────────────────────
-//
-// `bridge-mcp-sync-to-mcpm-for-intersection` slice 1: `removeMcpServer` now
-// calls `delegateMcpUninstall` so the MCP_INTERSECTION_AGENTS mcpm intersection (goose,
-// claude-code, codex, etc.) gets the server removed from each client's
-// actual config file. Native `pruneServerFromAgents` only handles
-// carve-outs after slice 4a of `delegate-mcp-to-mcpm`.
-
-describe("removeMcpServer — bridge to mcpm", () => {
-  it("does NOT call delegateMcpUninstall when no agents detected", async () => {
-    const { delegateMcpUninstall } = await import("./mcp-delegate.js");
-    const mockDelegate = vi.mocked(delegateMcpUninstall);
-    mockDelegate.mockClear();
-
-    const initial = makeState({
-      mcpServers: [{ name: "to-remove", command: "cmd", args: [], env: {}, source: "user" }],
-    });
-    const ctx = createTestContext(initial);
-    await removeMcpServer("to-remove", ctx);
-
-    expect(mockDelegate).not.toHaveBeenCalled();
-  });
-
-  it("does NOT call delegateMcpUninstall when only carve-out agents are detected", async () => {
-    // kiro + copilot are explicit carve-outs. Native
-    // `pruneServerFromAgents` handles them; the bridge stays silent.
-    const { delegateMcpUninstall } = await import("./mcp-delegate.js");
-    const mockDelegate = vi.mocked(delegateMcpUninstall);
-    mockDelegate.mockClear();
-
-    const initial = makeState({
-      mcpServers: [{ name: "to-remove", command: "cmd", args: [], env: {}, source: "user" }],
-      agents: [{ name: "kiro", detected: true } as never, { name: "copilot", detected: true } as never],
-    });
-    const ctx = createTestContext(initial);
-    await removeMcpServer("to-remove", ctx);
-
-    expect(mockDelegate).not.toHaveBeenCalled();
-  });
-
-  it("calls delegateMcpUninstall with detected intersection agents", async () => {
-    const { delegateMcpUninstall } = await import("./mcp-delegate.js");
-    const mockDelegate = vi.mocked(delegateMcpUninstall);
-    mockDelegate.mockClear();
-    mockDelegate.mockReturnValueOnce({
-      ok: true,
-      carveOuts: [],
-      perClient: [
-        { client: "goose", ok: true },
-        { client: "claude-code", ok: true },
-      ],
-      globalUninstall: { ok: true },
-    });
-
-    const initial = makeState({
-      mcpServers: [{ name: "to-remove", command: "cmd", args: [], env: {}, source: "user" }],
-      agents: [{ name: "goose", detected: true } as never, { name: "claude-code", detected: true } as never],
-    });
-    const ctx = createTestContext(initial);
-    await removeMcpServer("to-remove", ctx);
-
-    expect(mockDelegate).toHaveBeenCalledWith({
-      serverName: "to-remove",
-      agents: ["goose", "claude-code"],
-    });
-  });
-
-  it("filters out undetected agents from the routing list", async () => {
-    const { delegateMcpUninstall } = await import("./mcp-delegate.js");
-    const mockDelegate = vi.mocked(delegateMcpUninstall);
-    mockDelegate.mockClear();
-    mockDelegate.mockReturnValueOnce({
-      ok: true,
-      carveOuts: [],
-      perClient: [{ client: "goose", ok: true }],
-      globalUninstall: { ok: true },
-    });
-
-    const initial = makeState({
-      mcpServers: [{ name: "to-remove", command: "cmd", args: [], env: {}, source: "user" }],
-      agents: [
-        { name: "goose", detected: true } as never,
-        { name: "claude-code", detected: false } as never,
-        { name: "codex", detected: true } as never,
-      ],
-    });
-    const ctx = createTestContext(initial);
-    await removeMcpServer("to-remove", ctx);
-
-    expect(mockDelegate).toHaveBeenCalledWith({
-      serverName: "to-remove",
-      agents: ["goose", "codex"],
-    });
-  });
-
-  it("logs which clients had mcpm configs removed", async () => {
-    const { delegateMcpUninstall } = await import("./mcp-delegate.js");
-    const mockDelegate = vi.mocked(delegateMcpUninstall);
-    mockDelegate.mockClear();
-    mockDelegate.mockReturnValueOnce({
-      ok: true,
-      carveOuts: [],
-      perClient: [
-        { client: "goose", ok: true },
-        { client: "claude-code", ok: true },
-      ],
-      globalUninstall: { ok: true },
-    });
-
-    const initial = makeState({
-      mcpServers: [{ name: "to-remove", command: "cmd", args: [], env: {}, source: "user" }],
-      agents: [{ name: "goose", detected: true } as never, { name: "claude-code", detected: true } as never],
-    });
-    const ctx = createTestContext(initial);
-    const logSpy = vi.spyOn(ctx.logger, "log");
-    await removeMcpServer("to-remove", ctx);
-
-    const allLogs = logSpy.mock.calls.flat().join(" ");
-    expect(allLogs).toContain("Removed mcpm client configs from");
-    expect(allLogs).toContain("goose");
-    expect(allLogs).toContain("claude-code");
-  });
-
-  it("stays silent when delegateMcpUninstall fails (failure is non-fatal)", async () => {
-    const { delegateMcpUninstall } = await import("./mcp-delegate.js");
-    const mockDelegate = vi.mocked(delegateMcpUninstall);
-    mockDelegate.mockClear();
-    mockDelegate.mockReturnValueOnce({
-      ok: false,
-      carveOuts: [],
-      perClient: [{ client: "goose", ok: false, stderr: "mcpm: server not found" }],
-      globalUninstall: { ok: false, stderr: "mcpm: not found in registry" },
-    });
-
-    const initial = makeState({
-      mcpServers: [{ name: "to-remove", command: "cmd", args: [], env: {}, source: "user" }],
-      agents: [{ name: "goose", detected: true } as never],
-    });
-    const ctx = createTestContext(initial);
-    const logSpy = vi.spyOn(ctx.logger, "log");
-    const errorSpy = vi.spyOn(ctx.logger, "error");
-    await removeMcpServer("to-remove", ctx);
-
-    // The state mutation succeeded — the operation as a whole reports
-    // success, even though the bridge silently failed.
-    expect(ctx.stateManager.require()?.mcpServers).toHaveLength(0);
-    const allLogs = [...logSpy.mock.calls, ...errorSpy.mock.calls].flat().join(" ");
-    expect(allLogs).not.toContain("Removed mcpm client configs from");
-  });
-});
-
 describe("removeMcpServer — remote server in intersection clients", () => {
   it("removes the entry agentbrew wrote and keeps, and names, one with another URL", async () => {
     const { getNativeHttpTargetAgents } = await import("./mcp-sync.js");
@@ -399,9 +237,12 @@ describe("removeMcpServer — remote server in intersection clients", () => {
       "/tmp/claude.json": { remote: { url } },
       "/tmp/gemini.json": { remote: { url: "https://other.example.com/mcp" } },
     };
-    const removeServer = vi.fn((_path: string) => true);
+    const removeServer = vi.fn((path: string, name: string, _key: string, approve: (entry: unknown) => boolean) =>
+      approve(entries[path][name]),
+    );
     vi.mocked(getAdapter).mockReturnValue({
       readEntries: (path: string) => entries[path],
+      toEntry: () => ({ url }),
       removeServer,
     } as never);
     vi.mocked(getNativeHttpTargetAgents).mockReturnValueOnce([
@@ -415,7 +256,7 @@ describe("removeMcpServer — remote server in intersection clients", () => {
 
     await removeMcpServer("remote", ctx);
 
-    expect(removeServer.mock.calls.map(([path]) => path)).toEqual(["/tmp/claude.json"]);
+    expect(removeServer.mock.results.map(({ value }) => value)).toEqual([true, false]);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("gemini-cli — kept 'remote'"));
   });
 
@@ -427,13 +268,15 @@ describe("removeMcpServer — remote server in intersection clients", () => {
       "/tmp/claude.json": { tool: desired },
       "/tmp/gemini.json": { tool: { command: "my-own-tool" } },
     };
-    const removeServer = vi.fn((_path: string) => true);
+    const removeServer = vi.fn((path: string, name: string, _key: string, approve: (entry: unknown) => boolean) =>
+      approve(entries[path][name]),
+    );
     vi.mocked(getAdapter).mockReturnValue({
       readEntries: (path: string) => entries[path],
       toEntry: () => desired,
       removeServer,
     } as never);
-    vi.mocked(getNativeHttpTargetAgents).mockReturnValue([
+    vi.mocked(getNativeHttpTargetAgents).mockReturnValueOnce([
       { name: "claude-code", detected: true, mcpConfig: "/tmp/claude.json" },
       { name: "gemini-cli", detected: true, mcpConfig: "/tmp/gemini.json" },
     ] as never);
@@ -443,8 +286,9 @@ describe("removeMcpServer — remote server in intersection clients", () => {
 
     await removeMcpServer("tool", ctx);
 
-    vi.mocked(getNativeHttpTargetAgents).mockReturnValue([]);
-    expect(removeServer.mock.calls.map(([path]) => path)).toEqual(["/tmp/claude.json"]);
+    // Both clients support the direct launch. Only Claude Code has the matching entry.
+    expect(removeServer.mock.calls.map(([path]) => path)).toEqual(Object.keys(entries));
+    expect(removeServer.mock.results.map(({ value }) => value)).toEqual([true, false]);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("gemini-cli — kept 'tool'"));
   });
 });

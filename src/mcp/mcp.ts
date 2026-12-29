@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "@iarna/toml";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
+import { withConfigLock } from "../core/codex-config-lock.js";
 import { ConfigError, errorMessage } from "../core/errors.js";
 import { readJsonFileStrict } from "../core/json-strict-read.js";
 import { commentsIn, existingText, jsonTextFor } from "../core/json-text-edit.js";
@@ -11,6 +12,7 @@ import { logSkipped } from "../core/logger.js";
 import { matchesYaml } from "../core/yaml-text-edit.js";
 import type { McpJsonConfig, McpServer, McpServerEntry } from "../types.js";
 import { parseJsonc } from "../utils.js";
+import type { SweepGate } from "./catalog-pin-sweep.js";
 import { makeResilient } from "./env-vars.js";
 
 /**
@@ -40,6 +42,16 @@ interface GooseExtension {
 export interface GooseConfig {
   extensions?: Record<string, GooseExtension>;
   [key: string]: unknown;
+}
+
+/** A sweep must read the same document it edits. Preview never creates a lock file. */
+export function withMcpPruneLock<T>(
+  path: string,
+  options: { prune?: boolean; dryRun?: boolean; mayRewrite?: SweepGate },
+  sweep: () => T,
+): T {
+  if ((!options.prune && !options.mayRewrite) || options.dryRun || !existsSync(path)) return sweep();
+  return withConfigLock(path, sweep, "MCP settings", 3000);
 }
 
 export function readMcpJson(path: string): McpJsonConfig {
@@ -139,11 +151,22 @@ export function extractServersFromJson(
   });
 }
 
-export function readGooseYaml(path: string): GooseConfig {
+export function readGooseYaml(path: string, strict = false): GooseConfig {
   if (!existsSync(path)) return {};
   try {
-    return (yaml.load(readFileSync(path, "utf-8")) as GooseConfig) ?? {};
+    const config = yaml.load(readFileSync(path, "utf-8")) ?? {};
+    if (strict && (typeof config !== "object" || Array.isArray(config))) throw new Error("Expected a YAML mapping");
+    const { extensions } = config as GooseConfig;
+    if (
+      strict &&
+      extensions !== undefined &&
+      (!extensions || typeof extensions !== "object" || Array.isArray(extensions))
+    ) {
+      throw new Error("Expected an extensions mapping");
+    }
+    return config as GooseConfig;
   } catch (e) {
+    if (strict) throw new ConfigError(path, "Cannot read Goose extensions. The file was left unchanged.", { cause: e });
     logSkipped("mcp/mcp/readGooseYaml", e);
     return {};
   }
@@ -168,6 +191,13 @@ function repairGooseText(text: string, config: GooseConfig): string {
     },
   }) as GooseConfig;
   const changed = Object.entries(raw).flatMap(([key, value]) => {
+    // A kept extension can share this section with a repaired one.
+    if (key === "extensions" && raw.extensions) {
+      return Object.entries(raw.extensions).flatMap(([name, entry]) => {
+        const span = sections.get(entry);
+        return span && !isDeepStrictEqual(entry, config.extensions?.[name]) ? [span] : [];
+      });
+    }
     const span = sections.get(value);
     return span && !isDeepStrictEqual(value, config[key]) ? [span] : [];
   });
@@ -233,7 +263,11 @@ export function readToml(path: string): TomlConfig {
  *  returns `{}` on error, which a round-trip would write back over the file. */
 export function readTomlStrict(path: string): TomlConfig {
   if (!existsSync(path)) return {};
-  return parseToml(readFileSync(path, "utf-8")) as TomlConfig;
+  try {
+    return parseToml(readFileSync(path, "utf-8")) as TomlConfig;
+  } catch (cause) {
+    throw new ConfigError(path, "Cannot read TOML. The file was left unchanged.", { cause });
+  }
 }
 
 /** Codex accepts a name or a `{ name, source }` table. */

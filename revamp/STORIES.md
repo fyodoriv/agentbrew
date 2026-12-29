@@ -399,11 +399,12 @@ with no outcome and an event in the last 6 hours is open: it is in neither the
 count nor the volume, and `viewer-outcomes.py G11` prints it as `open`.
 
 G05 counts Claude worker chats started in the last 14 days with at least five
-compactions, including completed chats. It measures context churn. A worker chat
-starts in a folder with one of the worker prefixes that G14 uses. The volume is
-the number of worker chats, at least 30. A chat that the owner opened is not in
-the count: its length is the owner's choice. It cannot tell whether a process
-still runs. The limit stays at three.
+compactions, including completed chats. It measures context churn. The scope is
+a proxy: only a chat that starts in a folder under `orca/workspaces` with one of
+the worker prefixes of G14 counts. Not in the count: coordinator chats, chats in
+project folders, and workers in a folder without a prefix. The volume is the
+number of counted chats, at least 30. It cannot tell whether a process still
+runs. The limit stays at three.
 
 G14 counts workers marked done for over 24 hours with a positive process
 footprint in Orca. The scope is a proxy for coordinator work. Require a

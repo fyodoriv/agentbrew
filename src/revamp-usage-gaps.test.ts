@@ -921,7 +921,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     }
   });
 
-  it("counts long worker chats in G05 and leaves the owner's own chats out", () => {
+  it("counts long chats that start in a worker folder in G05 and no other chats", () => {
     const db = join(home, ".agentsview/sessions.db");
     const sql = (text: string) => execFileSync("sqlite3", [db, text]);
     const folder = (id: string, path: string) =>
@@ -936,15 +936,16 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         folder(`c${903 + i}`, `orca/workspaces/one/${name}`);
       });
       expect(run(root, home, bin).rows.get("G05")?.slice(1, 3)).toEqual(["open", "5"]);
-      // A chat keeps the folder that it started in, also after it moved to another one.
+      // A chat keeps the folder that it started in. An old row without that folder uses its last one.
       sql("update sessions set cwd='/elsewhere' where id='c901'");
-      expect(run(root, home, bin).rows.get("G05")?.[2]).toBe("5");
+      sql(`update sessions set start_cwd='', cwd='${home}/orca/workspaces/one/sprint-old' where id='c1'`);
+      expect(run(root, home, bin).rows.get("G05")?.[2]).toBe("6");
+      sql("update sessions set start_cwd='/none' where agent='claude'");
+      expect(run(root, home, bin).rows.get("G05")?.[5]).toBe("too little data");
     } finally {
-      sql(
-        `update sessions set compaction_count=0, cwd=case id when 'c1' then '${home}/apps/one' when 'c2' then '${home}/apps/two' else null end,
-          start_cwd=case when cast(substr(id,2) as integer) > 900 then '${home}/orca/workspaces/one/sprint-one-'||id else '' end
-          where agent='claude' and id in ('c1','c2','c901','c902','c903','c904','c905','c906')`,
-      );
+      sql(`update sessions set cwd='${home}/apps/one' where id='c1'; update sessions set cwd=null where id='c901';
+        update sessions set compaction_count=0, start_cwd=iif(cast(substr(id,2) as integer) > 900,
+          '${home}/orca/workspaces/one/sprint-one-'||id, '') where agent='claude'`);
     }
   });
 

@@ -337,8 +337,9 @@ When an agent reports a usage limit:
 
 A worker chat that takes issue after issue gets long and compacts many times.
 Each worker chat gets one issue. The review findings and red checks of that
-issue go back to the same chat. A new issue goes to a new worker chat, also
-when the old one is idle and its context looks useful.
+issue go back to the same chat, until it has 4 compactions (see below). A new
+issue goes to a new worker chat, also when the old one is idle and its context
+looks useful.
 
 Put this line in every worker chat brief. Leave it out of a native subagent
 brief: a subagent would read the count of the coordinator.
@@ -350,11 +351,14 @@ reports HANDOFF, start a fresh worker for what is left. The 12-hour age limit
 there is for coordinators only.
 
 A worker that waits for a review or a hosted run cannot report HANDOFF. So
-count its compactions before you send its next message. At 4 or more, do not
-send it to that chat. Start a fresh chat in the same folder with
-`orca agent launch --agent <agent> --worktree path:<folder> --prompt "<text>"`.
-The text holds the first brief, the last words of the old chat and the new
-message, and says that the branch and the pull request exist already.
+count its compactions before you send its next message. For Claude, count the
+lines with `"subtype":"compact_boundary"` in the newest `*.jsonl` of its folder
+under `~/.claude/projects` (the folder path with `-` for each other character).
+At 4 or more, do not send the message to that chat. Start a fresh chat in the
+same folder with `orca agent launch --worktree path:<folder>` and the agent,
+`--model`, `--effort` and stop line of the first launch. Its prompt holds the
+first brief, the last words of the old chat and the new message, and says that
+the branch and the pull request exist already.
 
 Evidence: in the 14 days to 2026-12-27, sprint worker chats were most of the
 chats with 5 or more compactions. Their median was 10 compactions, although

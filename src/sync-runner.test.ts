@@ -933,6 +933,11 @@ describe("prepareSync and Agentfile handling", () => {
     expect(mockSnapshotAgentConfigs).toHaveBeenCalledBefore(mockApplyAgentfile);
   });
 
+  it("preserves the CLI rollback point when it already handled the snapshot", async () => {
+    await runSyncWithErrorCollection([], { snapshotHandled: true });
+    expect(mockSnapshotAgentConfigs).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("keeps global skills and project dirs under --no-prune, dryRun %s", async (dryRun) => {
     const modules: SyncModule[] = [{ name: "ok", fn: async () => undefined }];
     await runSyncWithErrorCollection(modules, { authoritative: false, dryRun });

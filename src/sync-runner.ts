@@ -8,7 +8,6 @@ import { USER_ADDITION_TYPES } from "./drift-fixes.js";
 import type { Manifest } from "./manifest.js";
 import { loadManifest, saveManifest } from "./manifest.js";
 import { maybeMeasureContextBudgetAfterSync } from "./measure/context-budget.js";
-import { snapshotAgentConfigs } from "./ops.js";
 import { loadState, withStateOverride } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
 import { syncCommands } from "./sync/command-sync.js";
@@ -24,6 +23,7 @@ import {
   isAgentbrewProvidedSkillSource,
   softUpdateStaleOverlaySources,
 } from "./sync/soft-update.js";
+import { snapshotBeforeSync } from "./sync-snapshot.js";
 import type { AgentBrewState, SyncOptions } from "./types.js";
 import { refreshInstalledSkills } from "./update.js";
 import { expandHome } from "./utils.js";
@@ -34,6 +34,7 @@ export type SyncModule = {
 };
 
 interface SyncRunnerOptions {
+  snapshotHandled?: boolean;
   skipGlobalAgentfile?: boolean;
   compact?: boolean;
   installAgentfileItems?: boolean;
@@ -83,16 +84,6 @@ function requestedSkillsOf(
   ...results: Array<{ requestedSkills?: readonly string[] } | undefined>
 ): string[] {
   return checks ? results.flatMap((result) => result?.requestedSkills ?? []) : [];
-}
-
-function snapshotBeforeSync(dryRun: boolean): void {
-  if (dryRun) return;
-  try {
-    snapshotAgentConfigs();
-  } catch (e) {
-    logSkipped("sync-runner/snapshotAgentConfigs", e);
-    /* non-fatal */
-  }
 }
 
 function softUpdateOverlaySourcesBeforeSync(dryRun: boolean): void {
@@ -181,8 +172,9 @@ function warnOtherAgentfileRules(options: SyncRunnerOptions | undefined, state: 
   warnChangedAgentfileRules(state ?? loadState());
 }
 
-/** Apply global and project Agentfiles, install requested skills, and snapshot configs. */
+/** Save the rollback point before applying Agentfiles and installing requested skills. */
 async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
+  snapshotBeforeSync(options);
   const installAgentfileItems = options?.installAgentfileItems ?? true;
   const dryRun = options?.dryRun ?? false;
   const checksSkills = checksSkillsAfterSync(options);
@@ -240,9 +232,6 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
     logSkipped("sync-runner/handleAgentfileInstalls", e);
     /* non-fatal */
   }
-
-  // Snapshot agent config files before sync so rollback is possible
-  snapshotBeforeSync(dryRun);
 
   prepareSkillContentBeforeSync(options?.syncModules, dryRun);
 

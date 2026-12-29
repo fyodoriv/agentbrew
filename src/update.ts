@@ -17,11 +17,9 @@ import { SOURCE_LEASE_RECOVERY_URL, withSourceCheckoutLeases } from "./catalog/s
 import { loadCatalog } from "./catalog/types.js";
 import { filterSyncModules } from "./cli-helpers.js";
 import { clearSyncErrors, errorMessage, SyncError, SyncErrorCollector, saveSyncErrors } from "./core/errors.js";
-import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
 import { readLock, updateLock } from "./lock.js";
 import { loadManifest, saveManifest } from "./manifest.js";
-import { snapshotAgentConfigs } from "./ops.js";
 import { pruneDroppedAgentfileSkills, removeInstalledSkillStaging } from "./source-skill-prune.js";
 import { requireState, saveState } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
@@ -31,6 +29,7 @@ import { syncInstructions } from "./sync/instructions-sync.js";
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { pullReadCheckouts } from "./sync/pull-source-caches.js";
+import { snapshotBeforeSync } from "./sync-snapshot.js";
 import type { AgentBrewState, Source } from "./types.js";
 import { ICON_ERROR, ICON_SUCCESS } from "./ui/output.js";
 import { hasProtectedSkillOwner } from "./update-owner-preservation.js";
@@ -38,6 +37,7 @@ import { readUpdateSkillRequests } from "./update-skill-policy.js";
 import { expandHome } from "./utils.js";
 
 interface UpdateOptions {
+  snapshotHandled?: boolean;
   dryRun?: boolean;
   only?: string;
   skillName?: string;
@@ -474,17 +474,6 @@ function selectedSyncEngines(options: UpdateOptions | undefined): typeof SYNC_EN
   return options?.only === undefined ? SYNC_ENGINES : filterSyncModules(SYNC_ENGINES, options.only);
 }
 
-/** Saves the rollback point `sync --rollback` restores. `--pull` skips runSyncParallel, where a plain sync snapshots. */
-function snapshotBeforePullDeploy(isDryRun: boolean): void {
-  if (isDryRun) return;
-  try {
-    snapshotAgentConfigs();
-  } catch (e) {
-    logSkipped("update/snapshotAgentConfigs", e);
-    /* non-fatal: a failed snapshot must not block the pull */
-  }
-}
-
 export async function update(options?: UpdateOptions): Promise<void> {
   const engines = selectedSyncEngines(options);
   if (!engines) return;
@@ -493,6 +482,7 @@ export async function update(options?: UpdateOptions): Promise<void> {
   if (!state) return;
   const liveRequests = options?.skillName ? [] : readUpdateSkillRequests();
   if (!liveRequests) return;
+  snapshotBeforeSync(options);
   const requestedSkills = [...new Set([...liveRequests, ...(options?.requestedSkills ?? [])])];
 
   const isDryRun = options?.dryRun ?? false;
@@ -533,7 +523,6 @@ export async function update(options?: UpdateOptions): Promise<void> {
   if (selectedModules.has("rules")) refreshCatalogRulesIfNeeded(isDryRun);
 
   // 7. Re-sync all engines to all agents (skip in dry-run)
-  snapshotBeforePullDeploy(isDryRun);
   const synced = isDryRun || (await syncAllEngines(requestedSkills, engines));
 
   printUpdateCompletion(prefix, externalUpdaterWithheld, synced, refreshResult);

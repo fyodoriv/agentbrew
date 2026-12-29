@@ -53,6 +53,7 @@ import { printMotd } from "./motd.js";
 import { registerPluginCommands } from "./plugins/cli-plugin.js";
 import { warnInterruptedRefresh } from "./skills/refresh-admission.js";
 import { autoSync, buildSyncModules, runSyncParallel, runSyncWithErrorCollection } from "./sync-runner.js";
+import { snapshotBeforeSync } from "./sync-snapshot.js";
 import { registerTeamCommands } from "./team/commands/cli-team.js";
 import { update } from "./update.js";
 
@@ -302,7 +303,12 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
   if (options.pull) {
     const { readUpdateSkillRequests } = await import("./update-skill-policy.js");
     if (!readUpdateSkillRequests(options)) return false;
+    const { readLock } = await import("./lock.js");
+    readLock();
+  } else if (!options.rollback && (await refuseSyncOnLockDrift())) {
+    return false;
   }
+  if (!options.rollback) snapshotBeforeSync(options);
   let selectedWorkspaceDir: string | undefined;
   const selectedWorkspacePath = () => {
     selectedWorkspaceDir = mkdtempSync(join(tmpdir(), "agentbrew-selected-workspace-"));
@@ -320,7 +326,6 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
 async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: string): Promise<boolean> {
   const early = await handleSyncEarlyExits(options);
   if (early) return early === "deployed";
-  if (await refuseSyncOnLockDrift()) return false;
 
   const syncOpts = {
     dryRun: options.dryRun,
@@ -347,6 +352,7 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
   await handleSyncRecommended(options);
 
   const runnerOpts = {
+    snapshotHandled: true,
     skipGlobalAgentfile: options.agentfile ? true : undefined,
     compact: syncOpts.compact,
     installAgentfileItems,
@@ -387,9 +393,6 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
   }
   if (options.pull) {
     if (options.only && !filterSyncModules(buildSyncModules({}), options.only)) return "stopped";
-    // The pull ends by writing new pins, so a damaged lock file stops it first.
-    const { readLock } = await import("./lock.js");
-    readLock();
     // Apply the Agentfile to state first, so the pull sees corrected source URLs
     // and does not fetch (or fail on) entries the Agentfile already dropped.
     const applied = await applyAgentfileBeforePull(options);
@@ -397,6 +400,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     // Agentfile newly requests.
     await installAgentfileItemsBeforePull(applied, options);
     await update({
+      snapshotHandled: true,
       // The apply step owns pruning for this pull, including workspace and explicit policies.
       pruneGlobalAgentfileSkills: false,
       dryRun: options.dryRun ?? false,

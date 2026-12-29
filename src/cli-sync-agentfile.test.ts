@@ -267,7 +267,12 @@ describe("sync --pull requested owner policy", () => {
   it("forwards the selected sync modules on the pull route", async () => {
     vi.mocked(applyAgentfile).mockReturnValue(undefined);
     await buildSilentProgram().parseAsync(["node", "test", "sync", "--pull", "--only", "skills,hooks"]);
-    expect(update).toHaveBeenCalledWith({ pruneGlobalAgentfileSkills: false, dryRun: false, only: "skills,hooks" });
+    expect(update).toHaveBeenCalledWith({
+      snapshotHandled: true,
+      pruneGlobalAgentfileSkills: false,
+      dryRun: false,
+      only: "skills,hooks",
+    });
   });
 
   it("forwards requested skills even when additive application and installation have not recorded a selection", async () => {
@@ -286,6 +291,7 @@ describe("sync --pull requested owner policy", () => {
     ]);
     expect(install).toHaveBeenCalledWith("skill-creator", { skillOnly: true });
     expect(update).toHaveBeenCalledWith({
+      snapshotHandled: true,
       pruneGlobalAgentfileSkills: false,
       dryRun: false,
       requestedSkills: ["skill-creator"],

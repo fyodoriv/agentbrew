@@ -37,6 +37,11 @@ agentbrew/
 
 ## Data Flow
 
+`src/cli.ts` calls `src/sync-snapshot.ts` before workspace generation or
+Agentfile writes. It passes `snapshotHandled` to the runner or pull so the
+same sync cannot replace its rollback point. Direct calls to the runner
+or update take their own snapshot.
+
 When [local delivery history](observability.md#local-delivery-history) is enabled,
 `src/sync-runner.ts` and `src/update.ts` share the rule, hook and skill
 engines in `src/sync/delivery-engines.ts`. The recorder in

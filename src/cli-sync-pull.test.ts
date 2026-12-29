@@ -171,13 +171,17 @@ describe("sync --pull dry-run", () => {
     await runSync("--pull", "--dry-run");
 
     expect(mockUpdate).toHaveBeenCalledTimes(1);
-    expect(mockUpdate).toHaveBeenCalledWith({ pruneGlobalAgentfileSkills: false, dryRun: true });
+    expect(mockUpdate).toHaveBeenCalledWith({ snapshotHandled: true, pruneGlobalAgentfileSkills: false, dryRun: true });
   });
 
   it("does not pass dry-run to update() on a real pull", async () => {
     await runSync("--pull");
 
-    expect(mockUpdate).toHaveBeenCalledWith({ pruneGlobalAgentfileSkills: false, dryRun: false });
+    expect(mockUpdate).toHaveBeenCalledWith({
+      snapshotHandled: true,
+      pruneGlobalAgentfileSkills: false,
+      dryRun: false,
+    });
   });
 });
 

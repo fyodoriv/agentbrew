@@ -504,9 +504,9 @@ describe("hosted workflows", () => {
     ]);
     const verify = jobs.verify.steps.find((s) => s.run === "npm run verify");
     expect(verify).toBeDefined();
-    expect(verify?.if).toBe("needs.hook-fixtures.result != 'failure'");
+    expect(verify?.if).toBe("needs.hook-fixtures.result != 'failure' && needs.hook-fixtures.result != 'cancelled'");
     const rest = jobs.verify.steps.find((s) => s.run === "npm run verify -- --without-hook-fixtures");
-    expect(rest?.if).toBe("needs.hook-fixtures.result == 'failure'");
+    expect(rest?.if).toBe("needs.hook-fixtures.result == 'failure' || needs.hook-fixtures.result == 'cancelled'");
     const uploads = hooks.steps.filter((s) => s.with?.name?.includes("macos-latest-attempt-"));
     expect(uploads.map((s) => s.with?.name)).toEqual([
       "hook-fixtures-macos-latest-attempt-${{ github.run_attempt }}",

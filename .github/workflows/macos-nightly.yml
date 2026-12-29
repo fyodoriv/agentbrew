@@ -117,12 +117,12 @@ jobs:
           printf 'VERIFY_PLAN=%s/gate-probe.plan\nNO_CACHE=1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Gate (npm run verify)
-        if: needs.hook-fixtures.result != 'failure'
+        if: needs.hook-fixtures.result != 'failure' && needs.hook-fixtures.result != 'cancelled'
         timeout-minutes: ${{ inputs.gate_timeout_probe && 1 || 40 }}
         run: npm run verify
 
-      - name: Run remaining checks after a fixture failure
-        if: needs.hook-fixtures.result == 'failure'
+      - name: Run remaining checks after fixture failure or cancellation
+        if: needs.hook-fixtures.result == 'failure' || needs.hook-fixtures.result == 'cancelled'
         timeout-minutes: 40
         run: npm run verify -- --without-hook-fixtures
 

@@ -162,11 +162,13 @@ describe("detectSecretsInServers", () => {
         name: "test-server",
         env: { GITHUB_TOKEN: "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij" },
         args: ["--key", "sk-proj1234567890abcdefghij"],
+        url: `ghp_${"A".repeat(36)}`,
         headers: { Authorization: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0" },
       },
     ];
     const findings = detectSecretsInServers(servers);
-    expect(findings).toHaveLength(3);
+    expect(findings).toHaveLength(4);
+    expect(findings).toContainEqual(expect.objectContaining({ location: "test-server", field: "url" }));
     const fields = findings.map((f) => f.field);
     expect(fields).toContain("env.GITHUB_TOKEN");
     expect(fields).toContain("args[1]");

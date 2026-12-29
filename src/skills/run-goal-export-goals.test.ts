@@ -227,6 +227,18 @@ describe("run-goal export-goals.py", () => {
     expect(existsSync(g.out)).toBe(false);
   });
 
+  it("refuses to write any files when a goal ID matches the private pattern", () => {
+    const g = fixture();
+    writeFileSync(
+      join(g.home, ".config", "oss-readiness", "oss-readiness.env"),
+      "OSS_READINESS_INTERNAL_PATTERN=aaaaaaaa\n",
+    );
+    const result = run(g);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("still match the private pattern");
+    expect(existsSync(g.out)).toBe(false);
+  });
+
   it("fails closed when the env file has no pattern", () => {
     const g = fixture();
     writeFileSync(join(g.home, ".config", "oss-readiness", "oss-readiness.env"), "OTHER=1\n");

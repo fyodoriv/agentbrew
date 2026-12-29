@@ -147,10 +147,11 @@ fn no_deployed_scripts_fails_with_a_fix() {
 #[test]
 fn text_output_lists_the_slowest_hook_first() {
     let scratch = Scratch::new("text");
-    fs::write(scratch.0.join("no-git-add-all.sh"), "exit 0\n").unwrap();
-    fs::write(scratch.0.join("code-no-timestamps.sh"), "sleep 0.03\n").unwrap();
+    // Put the slower hook later in manifest order so an unsorted report fails.
+    fs::write(scratch.0.join("code-no-timestamps.sh"), "exit 0\n").unwrap();
+    fs::write(scratch.0.join("no-git-add-all.sh"), "sleep 0.03\n").unwrap();
     let out = Command::new(BIN)
-        .args(["bench", "--runs", "1"])
+        .args(["bench", "--runs", "5"])
         .env("AGENTBREW_HOOK_SCRIPTS_DIR", &scratch.0)
         .output()
         .unwrap();
@@ -158,8 +159,8 @@ fn text_output_lists_the_slowest_hook_first() {
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(text.starts_with("median "), "{text}");
     assert!(text.contains("the binary answered 0 of them itself"), "{text}");
-    let slow = text.find("code-no-timestamps").unwrap();
-    let fast = text.find("no-git-add-all").unwrap();
+    let slow = text.find("no-git-add-all").unwrap();
+    let fast = text.find("code-no-timestamps").unwrap();
     assert!(slow < fast, "{text}");
 }
 

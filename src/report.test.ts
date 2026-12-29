@@ -10,7 +10,7 @@ const HOME = "/Users/jdoe";
 const GH_TOKEN = `ghp_${"a1B2".repeat(9)}`;
 const AWS_KEY = `AKIA${"ABCD".repeat(4)}`;
 
-function fakeGh(options: { login?: string; issues?: string; corporate?: boolean } = {}): {
+function fakeGh(options: { login?: string; issues?: string; corporate?: boolean; timeout?: boolean } = {}): {
   run: Runner;
   calls: string[];
 } {
@@ -21,7 +21,9 @@ function fakeGh(options: { login?: string; issues?: string; corporate?: boolean 
     calls.push(line);
     if (cmd === "bash" && args[1] === "corporate") return { status: options.corporate ? 0 : 1, stdout: "", stderr: "" };
     if (line === "gh api user --jq .login") return ok(options.login ?? "someone");
-    if (line.startsWith("gh issue list")) return ok(options.issues ?? "");
+    if (line.startsWith("gh issue list")) {
+      return options.timeout ? { status: 1, stdout: "", stderr: "timeout" } : ok(options.issues ?? "");
+    }
     if (line.startsWith("gh issue create")) return ok("https://github.com/fyodoriv/agentbrew/issues/1234");
     if (line === "git rev-parse --show-toplevel") return { status: 1, stdout: "", stderr: "not a repo" };
     return ok();
@@ -118,6 +120,18 @@ describe("scrubReport", () => {
 });
 
 describe("agentbrew report", () => {
+  it("keeps the draft without posting when duplicate search times out even with --yes", () => {
+    const { home, body } = scratch();
+    const { run, calls } = fakeGh({ timeout: true });
+    const log = vi.fn();
+    const result = report({ home, run, log, title: "Broken sync", bodyFile: body, repo: "example/tool", yes: true });
+
+    expect(calls.some((call) => call.startsWith("gh issue create"))).toBe(false);
+    expect(result).toMatchObject({ ok: false, mode: "draft", error: expect.stringMatching(/duplicates.*retry/i) });
+    expect(readFileSync(result.draftPath ?? "", "utf-8")).toContain("Broken sync");
+    expect(log).not.toHaveBeenCalledWith("Similar issues: none found.");
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
   });

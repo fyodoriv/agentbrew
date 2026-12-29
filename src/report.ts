@@ -244,7 +244,7 @@ function resolveRepo(run: Runner, cwd: string, repo?: string): string | undefine
   return resolveUpstream(run, top.stdout, readRemotes(run, top.stdout));
 }
 
-function findDuplicates(run: Runner, cwd: string, repo: string, title: string): string[] {
+function findDuplicates(run: Runner, cwd: string, repo: string, title: string): string[] | undefined {
   const words = title
     .split(/\s+/)
     .filter((w) => w.length > 3)
@@ -272,7 +272,7 @@ function findDuplicates(run: Runner, cwd: string, repo: string, title: string): 
     ],
     cwd,
   );
-  return found.status === 0 && found.stdout ? found.stdout.split("\n").filter(Boolean) : [];
+  return found.status === 0 ? found.stdout.split("\n").filter(Boolean) : undefined;
 }
 
 function saveDraft(home: string, now: Date, repo: string, title: string, body: string): string {
@@ -376,12 +376,20 @@ function corporateRole(run: Runner, cwd: string): boolean | undefined {
   return status === 1 ? false : undefined;
 }
 
-function printDraft(draft: Draft, duplicates: string[], log: (line: string) => void): void {
+function draftError(scrub: ScrubResult, duplicates: string[] | undefined): string | undefined {
+  if (scrub.remaining > 0) return "Private details are still in the draft. Edit it, then run again.";
+  if (!duplicates) return "Could not check for duplicates. Draft saved. Retry before posting.";
+  return undefined;
+}
+
+function printDraft(draft: Draft, duplicates: string[] | undefined, log: (line: string) => void): void {
   log(`agentbrew report → ${draft.repo}`);
   log("Safety check (nothing has been posted):");
   for (const line of safetyChecklist(draft.scrub)) log(line);
-  log(duplicates.length ? "Similar issues (comment there instead if one matches):" : "Similar issues: none found.");
-  for (const dup of duplicates) log(`  ${dup}`);
+  if (duplicates) {
+    log(duplicates.length ? "Similar issues (comment there instead if one matches):" : "Similar issues: none found.");
+    for (const dup of duplicates) log(`  ${dup}`);
+  }
   log("");
   log("──── exact text that would be posted ────");
   log(`Title: ${draft.title}`);
@@ -456,14 +464,8 @@ export function report(options: ReportOptions = {}): ReportResult {
   log(`Draft saved: ${draftPath}`);
   const base = { repo, draftPath, duplicates, scrub };
 
-  if (scrub.remaining > 0) {
-    return {
-      ...base,
-      ok: false,
-      mode: "draft",
-      error: "Private details are still in the draft. Edit it, then run again.",
-    };
-  }
+  const error = draftError(scrub, duplicates);
+  if (error) return { ...base, ok: false, mode: "draft", error };
   if (!options.yes || options.dryRun) {
     log("Not posted. Show this text to the person; post only after they say yes: add --yes.");
     return { ...base, ok: true, mode: "draft" };

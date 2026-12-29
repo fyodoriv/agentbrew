@@ -821,14 +821,11 @@ fn tasks_md(cx: &Cx, event: &str) -> Step<Decision> {
 
 fn tasks_md_backend_guard(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_TASKS_MD_BACKEND_GUARD")?;
-    if cx.s(&["hook_event_name"]).as_deref() == Ok("PreToolUse")
-        && cx.s(&["tool_name"]).as_deref() == Ok("Bash")
-        && cx.s(&["tool_input", "command"]).is_ok_and(|command| {
-            let command = command.to_ascii_lowercase();
-            ["gh", "issue", "tasks.md"].into_iter().all(|word| command.contains(word))
-        })
-    {
-        return fallback();
+    if cx.s(&["hook_event_name"])? == "PreToolUse" && cx.s(&["tool_name"])? == "Bash" {
+        let command = cx.s(&["tool_input", "command"])?.to_ascii_lowercase();
+        if ["gh", "issue", "tasks.md"].into_iter().all(|word| command.contains(word)) {
+            return fallback();
+        }
     }
     tasks_md(cx, "PreToolUse")
 }

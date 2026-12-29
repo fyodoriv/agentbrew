@@ -1439,7 +1439,9 @@ In Claude Code and Codex it also checks `gh issue create` when `--label` or
 the text of the command. After changing directories in a command, use an absolute
 body file path. If a field is missing or blank, the hook asks for `--body-file`
 with the absolute path of an existing file that contains all five fields.
-Other issue labels pass. Both task checks use a Homebrew `jq` when the system
+The native hook sends commands with non-ASCII text to the script, so a
+localized title gets the same field checks. Other issue labels pass.
+Both task checks use a Homebrew `jq` when the system
 folders hold none. See the [task path regression](../hooks/checks/tasks-md-backend-guard.test.sh). Bypass once with
 `HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1`.
 

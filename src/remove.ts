@@ -141,7 +141,10 @@ async function executeRemoval(resolved: ResolvedItem, dryRun: boolean): Promise<
       await removeMcpServer(resolved.name);
       break;
     case "source":
-      await removeSource(resolved.name);
+      if (!(await removeSource(resolved.name))) {
+        process.exitCode = 1;
+        return;
+      }
       break;
     case "skill":
       await clean(resolved.name, { type: "skill", yes: true });

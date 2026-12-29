@@ -244,7 +244,9 @@ function resolveRepo(run: Runner, cwd: string, repo?: string): string | undefine
   return resolveUpstream(run, top.stdout, readRemotes(run, top.stdout));
 }
 
-function findDuplicates(run: Runner, cwd: string, repo: string, title: string): string[] | undefined {
+function findDuplicates(run: Runner, cwd: string, draft: Draft): string[] | undefined {
+  if (draft.missingGh) return undefined;
+  const { repo, title } = draft;
   const words = title
     .split(/\s+/)
     .filter((w) => w.length > 3)
@@ -308,6 +310,7 @@ function toggleOffers(options: ReportOptions, home: string, log: (line: string) 
 interface Draft {
   repo: string;
   me: string;
+  missingGh: boolean;
   title: string;
   body: string;
   label?: string;
@@ -352,6 +355,7 @@ function buildDraft(options: ReportOptions, home: string, run: Runner, cwd: stri
   return {
     repo,
     me,
+    missingGh: login.status !== 0 && login.stderr === "spawnSync gh ENOENT",
     title: title.text,
     body: `${body.text.trimEnd()}${FOOTER}`,
     label: options.label,
@@ -378,6 +382,8 @@ function corporateRole(run: Runner, cwd: string): boolean | undefined {
 
 function draftError(draft: Draft, duplicates: string[] | undefined): string | undefined {
   if (draft.scrub.remaining > 0) return "Private details are still in the draft. Edit it, then run again.";
+  if (draft.missingGh)
+    return "Could not check for duplicates. Draft saved. GitHub CLI (gh) is missing. Install it from https://cli.github.com/ and run: gh auth login";
   if (!duplicates && !draft.me)
     return "Could not check for duplicates. Draft saved. GitHub CLI may not be signed in. Run: gh auth login";
   if (!duplicates) return "Could not check for duplicates. Draft saved. Retry before posting.";
@@ -460,7 +466,7 @@ export function report(options: ReportOptions = {}): ReportResult {
     return { ok: true, mode: "owner", repo };
   }
 
-  const duplicates = findDuplicates(run, cwd, repo, draft.title);
+  const duplicates = findDuplicates(run, cwd, draft);
   printDraft(draft, duplicates, log);
   const draftPath = saveDraft(home, (options.now ?? (() => new Date()))(), repo, draft.title, draft.body);
   log(`Draft saved: ${draftPath}`);

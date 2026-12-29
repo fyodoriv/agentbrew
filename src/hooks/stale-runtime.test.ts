@@ -69,7 +69,12 @@ describe("staleRuntimeWarning", () => {
     const root = vi.spyOn(repoRoot, "findAgentbrewRepoRoot").mockReturnValue(runtime);
     const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await syncHooks({ compact: true });
+    const firstSync = syncHooks({ compact: true });
+    if (scenario === "matching IDs") {
+      await expect(firstSync).rejects.toThrow(/missing-hook\.sh.*script missing/);
+    } else {
+      await expect(firstSync).resolves.toBeUndefined();
+    }
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining("changed-hook, missing-hook"));
     expect(stderr).toHaveBeenCalledWith(
       expect.stringContaining(`cd '${source}' && npm run build && node dist/cli.js sync`),

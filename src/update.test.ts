@@ -208,14 +208,14 @@ describe("update", () => {
 
   it("returns early when not initialized", async () => {
     mockLoadState.mockReturnValue(undefined);
-    await update();
+    await expect(update()).resolves.toBe("stopped");
     expect(mockSaveState).not.toHaveBeenCalled();
   });
 
   it("runs skill check and sync", async () => {
     mockLoadState.mockReturnValue(makeState());
     mockExecFileSync.mockReturnValue("up to date" as never);
-    await update();
+    await expect(update()).resolves.toBe("deployed");
     expect(console.log).toHaveBeenCalled();
     expect(mockRefreshRecommendedCatalogRules).toHaveBeenCalled();
     expect(mockLoadCatalog).toHaveBeenCalled();
@@ -331,7 +331,7 @@ describe("update", () => {
     mockSyncRules.mockRejectedValueOnce(new Error("rules exploded"));
     const previousExitCode = process.exitCode;
     try {
-      await update();
+      await expect(update()).resolves.toBe("partial");
       expect(mockSyncInstructions).toHaveBeenCalledOnce();
       expect(vi.mocked(clearSyncErrors)).not.toHaveBeenCalled();
       const collector = vi.mocked(saveSyncErrors).mock.calls[0]?.[0];

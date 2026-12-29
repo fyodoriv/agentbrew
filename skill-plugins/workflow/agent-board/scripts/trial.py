@@ -119,6 +119,10 @@ def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
 def hook_files() -> dict[str, Path]:
     """The hook file of each agent that is set up on this machine."""
     files = {"claude": home() / ".claude" / "settings.json", "codex": home() / ".codex" / "hooks.json"}
+    undetected = os.environ.get("AGENTBREW_BOARD_UNDETECTED", "").split(",")
+    for name, agent in (("claude-code", "claude"), ("codex", "codex")):
+        if name in undetected:
+            del files[agent]
     return {agent: path for agent, path in files.items() if path.parent.is_dir()}
 
 
@@ -332,15 +336,15 @@ def turn_off(sync: bool) -> list[str]:
     except BoardError as exc:
         state = {}
         lines.append(f"Warning: {exc}")
+    if state and "stoppedAt" not in state:
+        state["stoppedAt"] = now().isoformat()
+        write_atomic(trial_dir() / "state.json", json.dumps(state) + "\n")
     # Never installed: `off` installs nothing.
     if not files or not (state or lines or wrapper_is_ours()):
         return lines
     changed = [agent for agent, path in files.items() if set_hook(agent, path, False)]
     if not tool_path().exists() or wrapper_is_ours():
         install_command()
-    if state and "stoppedAt" not in state:
-        state["stoppedAt"] = now().isoformat()
-        write_atomic(trial_dir() / "state.json", json.dumps(state) + "\n")
     if sync:
         sync_sandbox()
     purge()  # posts still expire while the board is off

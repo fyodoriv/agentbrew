@@ -178,12 +178,36 @@ export function builtinCommandsOff(state: AgentBrewState | undefined = loadState
   return state?.builtinCommands === "off";
 }
 
-/**
- * True when the user said no to the background repair job: `autoRepair: off`
- * in state.yaml, or `AGENTBREW_NO_AUTO_SYNC=1` for this process.
- */
+const repairAnswers = new Map<string, "on" | "off">([
+  ["on", "on"],
+  ["true", "on"],
+  ["yes", "on"],
+  ["off", "off"],
+  ["false", "off"],
+  ["no", "off"],
+]);
+
+// Module scope spans one CLI run, including any reloads of the settings file.
+let warnedUnknownRepair = false;
+
+/** The installer reads this same choice through config --json. */
+function savedAutoRepair(value: unknown): "on" | "off" | undefined {
+  if (value == null) return undefined;
+  if (typeof value === "string" || typeof value === "boolean") {
+    const answer = String(value).trim().toLowerCase();
+    if (!answer) return undefined;
+    const choice = repairAnswers.get(answer);
+    if (choice) return choice;
+  }
+  if (!warnedUnknownRepair) {
+    warnedUnknownRepair = true;
+    console.error("Unknown autoRepair value. Using off. To save it, run agentbrew config set autoRepair off.");
+  }
+  return "off";
+}
+
 export function autoRepairOptedOut(state: AgentBrewState | undefined = loadState()): boolean {
-  return process.env.AGENTBREW_NO_AUTO_SYNC === "1" || state?.autoRepair === "off";
+  return process.env.AGENTBREW_NO_AUTO_SYNC === "1" || savedAutoRepair(state?.autoRepair) === "off";
 }
 
 /** One row of `agentbrew config`: the value in effect and where it came from. */
@@ -210,7 +234,7 @@ function watchValue(setting: Setting, value: unknown): string {
 }
 
 function rowFor(setting: Setting, state: AgentBrewState | undefined): SettingRow {
-  const stored = state?.[setting.key];
+  const stored = setting.key === "autoRepair" ? savedAutoRepair(state?.autoRepair) : state?.[setting.key];
   const value = isWatchLimit(setting.key) ? watchValue(setting, stored) : stored;
   const isSet = typeof value === "string" && value === String(stored);
   return {

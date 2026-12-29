@@ -21,7 +21,10 @@ vi.mock("./state.js", () => ({
   saveState: vi.fn(),
 }));
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
 import type { ExportBundle } from "./portable.js";
 import { applyBundle, buildExportBundle, exportConfig, importConfig, parseBundle } from "./portable.js";
@@ -269,7 +272,7 @@ describe("applyBundle", () => {
     const result = applyBundle(state, bundle, true);
     expect(result.skillSourceDirsAdded).toEqual(["imported"]);
     expect(state.skillSourceDirs).toHaveLength(1);
-    expect(state.skillSourceDirs![0].path).toBe("~/imported-skills");
+    expect(state.skillSourceDirs![0].path).toBe(join(homedir(), "imported-skills"));
   });
 
   it("skips skillSourceDirs that already exist by path", () => {
@@ -298,14 +301,40 @@ describe("applyBundle", () => {
     expect(state.skillSourceDirs ?? []).toHaveLength(0);
   });
 
-  it("allows tilde paths without checking existence (portable)", () => {
+  it("skips missing local sources and skill directories after expanding tilde", () => {
     const state = makeState();
+    mockExistsSync.mockReturnValue(false);
     const bundle = makeBundle({
+      sources: [{ type: "local", url: "~/portable-source", skillsInstalled: [] }],
       skillSourceDirs: [{ label: "tilde", path: "~/portable-skills" }],
     });
 
     const result = applyBundle(state, bundle, true);
-    expect(result.skillSourceDirsAdded).toEqual(["tilde"]);
+    expect(mockExistsSync).toHaveBeenCalledWith(`${homedir()}/portable-source`);
+    expect(mockExistsSync).toHaveBeenCalledWith(`${homedir()}/portable-skills`);
+    expect(result.sourcesAdded).toEqual([]);
+    expect(result.skillSourceDirsAdded).toEqual([]);
+  });
+
+  it.each([true, false])("compares local paths in both spellings (absolute in state=%s)", (absolute) => {
+    mockExistsSync.mockReturnValue(true);
+    const state = makeState();
+    const saved = absolute ? homedir() : "~";
+    const incoming = absolute ? "~" : homedir();
+    Object.assign(state.sources![0], { type: "local", url: `${saved}/demo` });
+    state.skillSourceDirs = [{ label: "demo", path: `${saved}/demo/skills` }];
+    const result = applyBundle(
+      state,
+      makeBundle({
+        sources: [{ type: "local", url: `${incoming}/demo`, skillsInstalled: [] }],
+        skillSourceDirs: [{ label: "demo", path: `${incoming}/demo/skills` }],
+      }),
+      true,
+    );
+    expect(result.sourcesAdded).toEqual([]);
+    expect(result.skillSourceDirsAdded).toEqual([]);
+    expect(state.sources).toHaveLength(1);
+    expect(state.skillSourceDirs).toHaveLength(1);
   });
 
   it("handles v1 bundles without skillSourceDirs gracefully", () => {
@@ -383,7 +412,7 @@ describe("importConfig", () => {
     vi.clearAllMocks();
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
-    mockExistsSync.mockReturnValue(true);
+    mockExistsSync.mockImplementation((path) => path === "bundle.yaml");
     mockReadFileSync.mockReturnValue(validBundleYaml);
   });
 
@@ -426,6 +455,21 @@ describe("importConfig", () => {
     const savedState = mockSaveState.mock.calls[0][0] as AgentBrewState;
     const pgServer = (savedState.mcpServers ?? []).find((s) => s.name === "pg");
     expect(pgServer?.command).toBe("replaced-cmd");
+  });
+
+  it.each([true, false])("previews rules and commands without writes (merge=%s)", async (merge) => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => !merge || path === "bundle.yaml");
+    mockReadFileSync.mockReturnValueOnce(`${validBundleYaml}\nsharedRules: Replacement\ncommands: { demo: New }`);
+    mockReadFileSync.mockReturnValue("Original");
+
+    await importConfig({ file: "bundle.yaml", dryRun: true, merge });
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("demo"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Shared rules would be written"));
+    expect(writeFileSync).not.toHaveBeenCalled();
+    expect(mkdirSync).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
   });
 
   it("does not save state in dry-run mode", async () => {
@@ -553,6 +597,193 @@ describe("exportConfig", () => {
 
   afterEach(() => {
     consoleSpy.mockRestore();
+  });
+
+  it.each([
+    { env: { API_KEY: "example-value" } },
+    { headers: { Authorization: "example-value" } },
+    { args: ["--token", "example-value"] },
+    { url: "https://example.com/?token=example-value" },
+  ])("refuses literal credentials before YAML or JSON output", async (fields) => {
+    const state = makeState();
+    Object.assign(state.mcpServers![0], fields);
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+
+    for (const json of [false, true]) {
+      await expect(exportConfig({ json })).rejects.toThrow(
+        /^Cannot export a literal secret\. Replace credentials with \$\{NAME\} references and retry\.$/,
+      );
+    }
+    expect(writeFileSync).not.toHaveBeenCalled();
+    expect(consoleSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "AWS_SECRET_ACCESS_KEY=example-value",
+    "SECRET_KEY=example-value",
+    "PRIVATE_KEY=example-value",
+    "DB_PASSWD=example-value",
+    '"apiKey": "example-value"',
+    "- accessToken: example-1234",
+  ])("detects a credential assignment in prose (case %#)", (assignment) => {
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    mockReadFileSync.mockReturnValue(`# Rules\n${assignment}`);
+    expect(buildExportBundle).toThrow("shared-rules.md:2");
+  });
+
+  it.each([
+    "Basic internationalization",
+    "token: <your-token>",
+    "password: never-share",
+    "Credentials: never commit them",
+    "Token: see the vault",
+    "Auth: use OAuth",
+    "author: some-name",
+    "Secrets: never-share",
+    "API_KEY=<value>",
+    "API_KEY=***",
+    "API_KEY=changeme",
+    "API_KEY=your-key",
+    '"apiKey": ""',
+    "accessToken: example-value",
+    "Token: example-123",
+    "Use token: example-1234",
+  ])("keeps instructions and placeholders in prose (case %#)", (line) => {
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    mockReadFileSync.mockReturnValue(line);
+    expect(buildExportBundle().sharedRules).toBe(line);
+  });
+
+  it.each([
+    ["--token=abc123", "refuse"],
+    ["--password=hunter2", "refuse"],
+    ["client-secret=abc", "refuse"],
+    ["https://example.com/x?api-key=abc", "refuse"],
+    ["MAX_TOKENS=4096", "pass"],
+    ['"max_tokens": 1024', "pass"],
+    ["TOKEN=$TOKEN", "pass"],
+    ["TOKEN=$(gh auth token)", "pass"],
+    ['"author": "Jane"', "pass"],
+    ["API_KEY=${API_KEY:-real-value}", "refuse"],
+    ['api_key = "abc123"', "refuse"],
+    ["API_KEY=${API_KEY}", "pass"],
+    ["API_KEY=${API_KEY:-}", "pass"],
+    ["--password-store=basic", "pass"],
+    ["api_key_file=/x", "pass"],
+    ["TOKEN_ENV=GITHUB_TOKEN", "pass"],
+    ["client_id=abc", "pass"],
+    ['client_key = "amp"', "pass"],
+    ['client_key = "kiro"', "pass"],
+    ["const token = getToken()", "pass"],
+    ["const apiKey = process.env.API_KEY", "pass"],
+    ["token = await login()", "pass"],
+    ["TOKEN=getToken()", "pass"],
+    ["token=process.env.TOKEN", "pass"],
+  ])("checks assignments in Markdown and fenced code (case %#)", (text, expected) => {
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    for (const content of [text, `~~~sh\n${text}\n~~~`]) {
+      mockReadFileSync.mockReturnValue(content);
+      if (expected === "refuse") expect(buildExportBundle).toThrow("literal secret in shared-rules.md");
+      else expect(buildExportBundle().sharedRules).toBe(content);
+    }
+  });
+
+  it("exports every tracked Markdown document, skill, command and rule", async () => {
+    const root = join(import.meta.dirname, "..");
+    const files = execFileSync(
+      "git",
+      ["ls-files", "-z", "--", "docs", "skill-plugins", "commands", "templates", "rules"],
+      {
+        cwd: root,
+        encoding: "utf8",
+      },
+    )
+      .split("\0")
+      .filter((file) => /\.mdc?$/i.test(file));
+    expect(files).toContain("docs/shared-rules.md");
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    for (const file of files) {
+      mockReadFileSync.mockReturnValue(fs.readFileSync(join(root, file), "utf8"));
+      expect(buildExportBundle, file).not.toThrow();
+    }
+  });
+
+  it("keeps ordinary Markdown headings and labels", () => {
+    const prose = "## Basic usage\nauthor: Jane\nKey: be concise\nSecrets: never commit them";
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    mockReadFileSync.mockReturnValue(prose);
+    expect(buildExportBundle().sharedRules).toBe(prose);
+  });
+
+  it("reports the original rule line for an embedded token without printing it", () => {
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    const token = `ghp_${"a".repeat(36)}`;
+    mockReadFileSync.mockReturnValue(`\n# Rule\nKeep ${token} out of logs.`);
+    expect(buildExportBundle).toThrow(/^Cannot export a literal secret in shared-rules\.md:3\.$/);
+  });
+
+  it("keeps token limits and author names but checks their values", () => {
+    const state = makeState();
+    const env = { MAX_TOKENS: "4096", GIT_AUTHOR_NAME: "Jane" };
+    state.mcpServers![0].env = env;
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+    expect(buildExportBundle().mcpServers[0].env).toEqual(env);
+    env.GIT_AUTHOR_NAME = `ghp_${"a".repeat(36)}`;
+    expect(buildExportBundle).toThrow("literal secret");
+  });
+
+  it("shortens local sources and directories under the current home", () => {
+    const state = makeState();
+    Object.assign(state.sources![0], { type: "local", url: `${homedir()}/demo` });
+    state.skillSourceDirs = [{ label: "demo", path: `${homedir()}/demo/skills` }];
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+    const bundle = buildExportBundle();
+    expect(bundle.sources[0].url).toBe("~/demo");
+    expect(bundle.skillSourceDirs?.[0].path).toBe("~/demo/skills");
+  });
+
+  it("checks source URLs and command text before returning a bundle", () => {
+    const state = makeState();
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+    state.sources![0].url = "https://example.com/?token=example-value";
+    expect(buildExportBundle).toThrow("literal secret");
+
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("commands"));
+    mockReaddirSync.mockReturnValue(["deploy.md"] as unknown as ReturnType<typeof readdirSync>);
+    mockReadFileSync.mockReturnValue("# Deploy\nAPI_KEY=example-value");
+    expect(buildExportBundle).toThrow("commands/deploy.md:2");
+    mockReadFileSync.mockReturnValue("See https://user:example-value@example.com/docs for details.");
+    expect(buildExportBundle).toThrow("commands/deploy.md:1");
+  });
+
+  it("keeps references and explains how to preserve permission prompts", async () => {
+    const state = makeState();
+    state.mcpServers![0].env = { API_KEY: "${API_KEY}" };
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+
+    await exportConfig();
+
+    expect(writeFileSync).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("${API_KEY}"), "utf-8");
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("agentbrew config set claudePermissions keep"));
+
+    consoleSpy.mockClear();
+    await exportConfig({ json: true });
+    expect(consoleSpy).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(consoleSpy.mock.calls[0][0])).version).toBe("1");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("claudePermissions keep"));
   });
 
   it("logs commands count when bundle has commands", async () => {

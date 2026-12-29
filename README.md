@@ -1020,7 +1020,7 @@ agentbrew sync
 
 Linked setup: `(cd ~/.config/agentbrew/team && git pull) && agentbrew sync`. Check with `agentbrew status --ci` (exit 1 on drift).
 
-Or share without git: `agentbrew export -o my-setup.yaml` → teammate runs `agentbrew import --bundle my-setup.yaml`.
+To share without git, run `agentbrew export -o my-setup.yaml`. Export refuses detected literal secrets. Use `${VAR}` references and review the [bundle](docs/user-stories/19-export-import.md) before sharing it. Your teammate runs `agentbrew import --bundle my-setup.yaml`.
 
 ## Company plugins
 

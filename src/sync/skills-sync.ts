@@ -929,15 +929,23 @@ interface DeployTarget {
  *  any non-delegated agents that still receive native sync writes). */
 function resolveDetectedAgents(stateAgents: AgentConfig[]): Omit<AgentConfig, "detected">[] {
   const detectedNames = new Set(stateAgents.filter((a) => a.detected).map((a) => a.name));
+  const skip = undetectedAgentNames({ agents: stateAgents });
   const selected = AGENT_DEFINITIONS.filter((agent) =>
-    detectedNames.size > 0 ? detectedNames.has(agent.name) : existsSync(dirname(expandHome(agent.skillsDir))),
+    detectedNames.size > 0
+      ? detectedNames.has(agent.name)
+      : !skip.has(agent.name) && existsSync(dirname(expandHome(agent.skillsDir))),
   );
-  if (process.env.CODEX_HOME && !selected.some((agent) => agent.name === "codex") && existsSync(codexHome())) {
+  const codexExcluded = stateAgents.find((agent) => agent.name === "codex")?.excludedByAgentfiles?.length;
+  if (
+    process.env.CODEX_HOME &&
+    !codexExcluded &&
+    !selected.some((agent) => agent.name === "codex") &&
+    existsSync(codexHome())
+  ) {
     const codex = AGENT_DEFINITIONS.find((agent) => agent.name === "codex");
     if (codex) selected.push({ ...codex, skillsDir: join(codexHome(), "skills") });
   }
-  const skip = undetectedAgentNames({ agents: stateAgents });
-  return selected.filter((agent) => !skip.has(agent.name));
+  return selected;
 }
 
 /** Carve-out: shared (one DeployTarget per detected carve-out + the optional

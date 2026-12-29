@@ -28,7 +28,7 @@ jobs:
           # No npm cache: measured slower than a cold `npm ci` (docs/ci.md).
 
       - name: Check lockfile integrity before install
-        run: node scripts/check-lockfile-integrity.mjs --github-actions
+        run: node scripts/check-lockfile-integrity.mjs --base origin/main
 
       - name: Install
         run: npm ci

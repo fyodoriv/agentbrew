@@ -35,11 +35,14 @@ vi.mock("./mcp/adapters.js", () => ({
   })),
 }));
 
+import { checkCatalogPinDrift, checkPlaywrightIsolatedDrift } from "./drift-checks/mcp.js";
 import { lint, lintRuleOwnership, validateConfig } from "./lint.js";
+import * as manifest from "./manifest.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { parseSkillsOff } from "./skills-off.js";
 import { getStatePath, loadState } from "./state.js";
 import { getCanonicalInstructionsPath, getInstructionsSourcePath } from "./sync/instructions-sync.js";
+import { entryRecord } from "./sync/mcp-ownership.js";
 import { findRuleSkillsNotDeployed, getSkillSources } from "./sync/skills-sync.js";
 import type { AgentConfig, McpFormatAdapter } from "./types.js";
 import { AGENT_DEFINITIONS } from "./types.js";
@@ -1119,6 +1122,38 @@ describe("validateConfig", () => {
     expect(result.errors).toBe(0);
     expect(result.warnings).toBe(0);
     expect(result.details).toEqual([]);
+  });
+
+  it("reports only repairable Playwright entries in lint and drift", () => {
+    const configPath = join(mockHome, ".claude.json");
+    const playwright = { command: "npx", args: ["-y", "@playwright/mcp@latest"] };
+    const contents = JSON.stringify({ mcpServers: { playwright } });
+    writeFileSync(configPath, contents);
+    const agent = { name: "claude-code", skillsDir: "", detected: true, mcpConfig: configPath };
+    vi.mocked(loadState).mockReturnValue({ agents: [agent], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    const record = vi
+      .spyOn(manifest, "loadManifest")
+      .mockReturnValue({ hashes: {}, managedMcpServers: ["playwright"] });
+    const definitions = AGENT_DEFINITIONS as AgentConfig[];
+    definitions.push(agent);
+    try {
+      expect.soft(validateConfig().details).toEqual([]);
+      expect.soft(checkCatalogPinDrift()).toEqual([]);
+      expect.soft(checkPlaywrightIsolatedDrift()).toEqual([]);
+      lint();
+      expect
+        .soft(vi.mocked(console.log).mock.calls.flat().join(" "))
+        .not.toMatch(/missing --isolated|outdated catalog MCP/);
+
+      record.mockReturnValue({ hashes: {}, mcpEntryOwners: { "claude-code/playwright": entryRecord(playwright) } });
+      expect(validateConfig().details).toHaveLength(2);
+      expect(checkCatalogPinDrift()).toHaveLength(1);
+      expect(checkPlaywrightIsolatedDrift()).toHaveLength(1);
+      expect(readFileSync(configPath, "utf-8")).toBe(contents);
+    } finally {
+      definitions.pop();
+      record.mockRestore();
+    }
   });
 
   it("checks catalog pins in the fixture home without writing the client config", () => {

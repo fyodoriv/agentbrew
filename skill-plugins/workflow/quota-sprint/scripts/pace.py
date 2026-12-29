@@ -320,20 +320,6 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
     readings = {host: read(host, accounts, now) for host in hosts}
     if not dry:
         record(readings, now)
-    if "codex" in readings:
-        rows = readings["codex"]
-        # Reuse the last explicit look without contacting the site during admission.
-        try:
-            notice = next_reset.check(rows, now, dry=dry)
-        except (OSError, TypeError, ValueError, KeyError):
-            notice = {"state": "unknown"}
-        if next_reset.line(notice):
-            print(next_reset.line(notice))
-        for row in rows:
-            if row["window"] == "weekly":
-                row.pop("pace_reset", None)
-                if notice.get("target") and row["reset"]:
-                    row["pace_reset"] = min(row["reset"], notice["target"])
     claude_model = None
     claude_ids = []
     fable = []
@@ -371,6 +357,21 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
             ):
                 unsafe_runs.append(run)
         contain(unsafe_runs, "pause", failed)
+    if "codex" in readings:
+        rows = readings["codex"]
+        weekly = next((r for r in rows if r["window"] == "weekly"), None)
+        if weekly:
+            weekly.pop("pace_reset", None)
+        # Optional estimates must never interrupt the remaining safety checks.
+        try:
+            notice = next_reset.check(rows, now, dry=dry)
+            message = next_reset.line(notice)
+            if message:
+                print(message)
+            if weekly and weekly["reset"] and notice.get("target"):
+                weekly["pace_reset"] = min(weekly["reset"], notice["target"])
+        except Exception:
+            print("Codex reset estimate unavailable. Use the weekly date.")
     ci_capacity = 0
     try:
         backlog = work(config["repos"], config["draft_workflows"])

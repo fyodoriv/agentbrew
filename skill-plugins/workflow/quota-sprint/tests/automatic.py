@@ -537,6 +537,8 @@ class Admission(unittest.TestCase):
         ):
             answer = dict(state="announced", reset_type=kind, ready=ready,
                           announced_at=NOW - 43200)
+            if ready is None:
+                del answer["ready"]
             saved = json.dumps(dict(looks=[], checked=NOW, answer=answer))
             file.write_text(saved)
             output = self.check()
@@ -685,6 +687,27 @@ class Admission(unittest.TestCase):
         self.prior = {"5-hour": 99.49}
         self.check(False)
         self.assertIn("pause", self.actions)
+
+    def test_damaged_reset_state_cannot_prevent_pause(self):
+        (self.root / "enabled").touch()
+        run = self.root / "runs" / "sample@repo-999"
+        (run / "workers" / run.name).mkdir(parents=True)
+        (run / "queue").write_text("sample/repo\trepo\t999\n")
+        (run / "host").write_text("codex")
+        (run / "reset").write_text(str(NOW + 3600))
+        self.tasks = []
+        self.rows[1]["used"] = 99.5
+        file = self.root / ".local/state/agentbrew/quota-sprint/next-reset.json"
+        file.parent.mkdir(parents=True)
+        for data in ({"looks": [], "answer": None}, {"looks": None}, []):
+            with self.subTest(data=data):
+                file.write_text(json.dumps(data))
+                self.check(True)
+                self.check(False)
+                self.assertIn("pause", self.actions)
+        with patch.object(pace.next_reset, "check", side_effect=RuntimeError("reader")):
+            self.check(False)
+            self.assertIn("pause", self.actions)
 
     def test_backlog_failure_still_pauses_and_saves_check(self):
         (self.root / "enabled").touch()

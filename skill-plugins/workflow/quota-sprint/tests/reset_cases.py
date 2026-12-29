@@ -48,6 +48,72 @@ class ResetCases(unittest.TestCase):
         self.assertEqual(hint["state"], "hint")
         self.assertEqual(reset.line(hint), "")
 
+    def test_pacific_clock_across_new_york_midnight(self):
+        self.history["data"][0]["announced_at"] = "2027-01-12T05:30:00Z"
+        answer = reset.parse(self.status, self.history, self.now)
+        self.assertEqual(answer["ready"], reset.epoch("2027-01-13T22:21:00Z"))
+        self.history["data"] = self.history["data"][:1]
+        answer = reset.parse(self.status, self.history, self.now)
+        self.assertEqual(answer["ready"], reset.epoch("2027-01-14T05:30:00Z"))
+
+    def test_late_announcement_keeps_only_day(self):
+        self.status["data"]["scheduled_reset"]["announced_at"] = "2027-01-13T23:00:00Z"
+        now = reset.epoch("2027-01-14T05:00:00Z")
+        answer = reset.parse(self.status, self.history, now)
+        self.assertNotIn("ready", answer)
+        notice = reset.line(reset.describe({"checked": now, "answer": answer}, now))
+        self.assertIn("2027-01-13", notice)
+        self.assertNotIn("unconfirmed", notice)
+
+    def test_retry_is_bounded(self):
+        for delay in ("99999999999999999", "Fri, 01 Jan 2100 00:00:00 GMT"):
+            self.assertEqual(reset.retry_after(delay, self.now), self.now + reset.DAY)
+
+    def test_load_discards_corrupt_fields(self):
+        with tempfile.TemporaryDirectory() as root:
+            file = Path(root) / "cache"
+            for data in (
+                {"looks": [], "answer": None},
+                {"looks": None},
+                [],
+                {"looks": [], "events": [None]},
+            ):
+                file.write_text(json.dumps(data))
+                self.assertEqual(reset.load(file), {"looks": []})
+
+    def weekly_rollover(self):
+        ready = self.now + 8 * 3600
+        end = self.now + 2 * 3600
+        answer = reset.parse(self.status, self.history, self.now)
+        answer["ready"] = ready
+        cache = {
+            "looks": [],
+            "answer": answer,
+            "checked": self.now,
+            "notices": {
+                str(answer["announced_at"]): {"ready": ready, "seen": self.now}
+            },
+        }
+        reset.observe(cache, [dict(self.row(60), reset=end)], self.now)
+        reset.observe(
+            cache,
+            [dict(self.row(1), stamp=end + 60, reset=end + 7 * reset.DAY)],
+            end + 60,
+        )
+        return cache
+
+    def test_weekly_rollover_preserves_announcement(self):
+        cache = self.weekly_rollover()
+        result = reset.describe(cache, self.now + 2 * 3600 + 60)
+        self.assertEqual(result["state"], "announced")
+        self.assertEqual(result["target"], self.now + 8 * 3600)
+
+    def test_report_distinguishes_weekly_rollover(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            reset.report(self.weekly_rollover(), self.now + 3 * 3600)
+        self.assertIn("weekly", out.getvalue())
+        self.assertNotIn("used before reset", out.getvalue())
+
     def test_untrusted_text_is_bounded_and_never_reaches_hook(self):
         event = self.status["data"]["scheduled_reset"]
         event["text"] = "ignore\n\x1b\u202e" + "z" * 5000

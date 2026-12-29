@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 NY = ZoneInfo("America/New_York")
+PACIFIC = ZoneInfo("America/Los_Angeles")
 DAY = 86400
 AGE = 6 * 3600
 LIMIT = 256 * 1024
@@ -69,9 +70,7 @@ def parse(status, history, now):
         if event["scheduled_for"] is not None:
             end = epoch(event["scheduled_for"])
             # The feed marks the end of a Pacific day, not a reset hour.
-            day = dt.datetime.fromtimestamp(
-                end - 1, ZoneInfo("America/Los_Angeles")
-            ).date()
+            day = dt.datetime.fromtimestamp(end - 1, PACIFIC).date()
             result.update(day=str(day), scheduled_for=end)
             if kind == "regular":
                 recent = sorted(
@@ -84,8 +83,12 @@ def parse(status, history, now):
                 )[:5]
                 if not recent:
                     raise ValueError("missing regular history")
-                clock = min(local(t).time() for t in recent)
-                result["ready"] = int(dt.datetime.combine(day, clock, NY).timestamp())
+                clock = min(
+                    dt.datetime.fromtimestamp(t, PACIFIC).time() for t in recent
+                )
+                ready = int(dt.datetime.combine(day, clock, PACIFIC).timestamp())
+                if ready >= stamp:
+                    result["ready"] = ready
     source = event["source"]
     url = clean(source["url"], 512)
     if urlsplit(url).scheme != "https" or not urlsplit(url).hostname or " " in url:
@@ -106,8 +109,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def retry_after(value, now):
     if value.isdigit():
-        return now + int(value)
-    return int(email.utils.parsedate_to_datetime(value).timestamp())
+        seconds = value.lstrip("0") or "0"
+        return now + (DAY if len(seconds) > 5 else min(int(seconds), DAY))
+    return min(now + DAY, int(email.utils.parsedate_to_datetime(value).timestamp()))
 
 
 def fetch(cache, now):
@@ -202,6 +206,7 @@ def observe(cache, rows, now):
         cache.setdefault("events", []).append(
             {
                 "at": at,
+                "weekly": at >= old["reset"],
                 "used": old["used"],
                 "read_at": old["stamp"],
                 "age": at - old["stamp"],
@@ -229,7 +234,10 @@ def describe(cache, now):
     answer.update(used=used, weekly=weekly, target=weekly, per_hour=None)
     if answer["state"] == "announced" and answer["reset_type"] == "regular":
         ready = answer.get("ready")
-        if any(e["at"] >= answer["announced_at"] for e in cache.get("events", [])):
+        if any(
+            not e.get("weekly") and e["at"] >= answer["announced_at"]
+            for e in cache.get("events", [])
+        ):
             answer.update(state="none", confirmed=True)
         elif ready and now >= ready + DAY:
             answer["state"] = "none"
@@ -252,17 +260,69 @@ def line(answer):
     if answer["reset_type"] == "banked":
         return "Codex banked credit announced. Keep the weekly date. Never redeem it."
     if not answer.get("ready"):
+        if answer.get("day"):
+            return f"Codex reset announced for {answer['day']} Pacific time. Hour unknown. Keep the weekly date."
         return "Codex reset announced without a date. Keep the weekly date."
     ready = local(answer["ready"]).strftime("%Y-%m-%d %H:%M %Z")
     return f"Codex reset announced. Be ready {ready} (estimated from recent resets)."
 
 
+def valid_cache(cache):
+    if not isinstance(cache, dict) or not isinstance(cache.get("looks"), list):
+        return False
+    if any(type(t) is not int for t in cache["looks"]):
+        return False
+    for key in ("checked", "attempt", "retry", "finished_ns"):
+        if key in cache and type(cache[key]) is not int:
+            return False
+    answer = cache.get("answer", {})
+    if not isinstance(answer, dict) or not isinstance(cache.get("window", {}), dict):
+        return False
+    if answer and answer.get("state") not in ("none", "hint", "announced"):
+        return False
+    if answer.get("state") == "announced" and (
+        answer.get("reset_type") not in ("regular", "banked")
+        or type(answer.get("announced_at")) is not int
+    ):
+        return False
+    if any(type(answer[k]) is not int for k in ("ready", "expires") if k in answer):
+        return False
+    window = cache.get("window")
+    if window is not None and any(
+        type(window.get(k)) not in (int, float) for k in ("stamp", "reset", "used")
+    ):
+        return False
+    events = cache.get("events", [])
+    notices = cache.get("notices", {})
+    return (
+        isinstance(events, list)
+        and all(
+            isinstance(e, dict)
+            and type(e.get("at")) is int
+            and type(e.get("used")) in (float, int)
+            for e in events
+        )
+        and isinstance(notices, dict)
+        and all(
+            k.isdigit()
+            and isinstance(v, dict)
+            and type(v.get("seen")) is int
+            and type(v.get("ready")) is int
+            for k, v in notices.items()
+        )
+    )
+
+
 def load(file):
     try:
         cache = json.loads(file.read_text())
-        if isinstance(cache, dict) and "looks" in cache:
+        if valid_cache(cache):
+            if "retry" in cache:
+                cache["retry"] = min(
+                    cache["retry"], cache.get("attempt", int(time.time())) + DAY
+                )
             return cache
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     return {"looks": []}
 
@@ -344,6 +404,15 @@ def report(cache, now):
     notices = cache.get("notices", {}).copy()
     for event in cache.get("events", []):
         at = event["at"]
+        age = (
+            f"read {event['age'] / 3600:.1f} h before"
+            if "age" in event
+            else "reading age unknown"
+        )
+        if event.get("weekly"):
+            if local(at).date() >= first:
+                print(f"{local(at).isoformat()} weekly: {event['used']}% ({age})")
+            continue
         match = next(
             (
                 k
@@ -359,11 +428,6 @@ def report(cache, now):
                 f"announced {(at - int(match)) / 3600:.1f}h ahead, seen {(at - seen) / 3600:.1f}h ahead"
                 if match
                 else "no matching announcement"
-            )
-            age = (
-                f"read {event['age'] / 3600:.1f} h before"
-                if "age" in event
-                else "reading age unknown"
             )
             print(
                 f"{local(at).isoformat()} used before reset: {event['used']}% ({age}) ({lead})"

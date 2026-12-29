@@ -61,7 +61,7 @@ import {
 } from "./sync-runner.js";
 import { snapshotBeforeSync } from "./sync-snapshot.js";
 import { registerTeamCommands } from "./team/commands/cli-team.js";
-import { update } from "./update.js";
+import { type UpdateResult, update } from "./update.js";
 
 declare const __AGENTBREW_CHECKOUT_VERSION__: { release: string; display: string } | null;
 const checkoutVersion = typeof __AGENTBREW_CHECKOUT_VERSION__ === "undefined" ? null : __AGENTBREW_CHECKOUT_VERSION__;
@@ -255,14 +255,14 @@ interface SyncCommandOptions {
 async function handleSyncCommand(options: SyncCommandOptions): Promise<void> {
   const started = Date.now();
   let ok = false;
-  let deployed = false;
+  let ran = false;
   try {
-    deployed = await runSyncCommand(options);
-    if (deployed) await reportOldSkillCopies(options);
+    ran = await runSyncCommand(options);
+    if (ran) await reportOldSkillCopies(options);
     ok = !process.exitCode;
   } finally {
     if (!options.dryRun) {
-      const gain = syncGain(ok, deployed ? await syncedAgentCount(options.only) : 0);
+      const gain = syncGain(ok, ran ? await syncedAgentCount(options.only) : 0);
       recordEvent({ event: "sync", story: syncStory(options), ok, ms: Date.now() - started, ...gain });
     }
   }
@@ -305,7 +305,7 @@ function syncStory(options: SyncCommandOptions): string {
   return "US08";
 }
 
-/** Runs the sync. True when it reached a deploy step (a full sync or a pull), false when it stopped before one. */
+/** A preview or partial pull still ran and needs its reports. */
 async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
   if (options.pull) {
     const { readUpdateSkillRequests } = await import("./update-skill-policy.js");
@@ -346,17 +346,14 @@ async function runPreparedSync(
   compact: boolean,
   agentfileBaseDir?: string,
 ): Promise<boolean> {
-  const early = await handleSyncEarlyExits(options);
-  if (options.pull && process.exitCode) {
-    if (!options.dryRun)
-      console.warn("Pull failed. Plugin launchers were not refreshed. Fix the errors and rerun agentbrew sync --pull.");
-    return early === "deployed";
-  }
-  if (early === "stopped") return false;
-
   const syncModules = options.only === undefined ? undefined : modules.map(({ name }) => name);
-  if (!options.dryRun && !(await emitNativePluginOutput(syncModules, early === "deployed"))) return false;
-  if (early === "deployed") return true;
+  if (options.pull || options.rollback) {
+    const result = await handleSyncEarlyExits(options);
+    if (options.pull && !options.dryRun) await publishAfterPull(result, syncModules);
+    return result !== undefined && result !== "stopped";
+  }
+
+  if (!options.dryRun && !(await emitNativePluginOutput(syncModules, false))) return false;
   await handleSyncFirstRun(options);
 
   const installAgentfileItems = shouldInstallAgentfileItems(options.only);
@@ -399,8 +396,16 @@ async function handleSyncWorkspaces(
   return outputPath ? dirname(workspace.workspaceAgentfilePath()) : undefined;
 }
 
-/** Only a completed pull deploy may publish plugins. Rollback, preview and early exits stop here. */
-async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deployed" | "stopped" | undefined> {
+async function publishAfterPull(result: UpdateResult | undefined, syncModules?: string[]): Promise<void> {
+  if (process.exitCode) {
+    console.warn("Pull failed. Plugin launchers were not refreshed. Fix the errors and rerun agentbrew sync --pull.");
+  } else if (result === "deployed") {
+    await emitNativePluginOutput(syncModules, true);
+  }
+}
+
+/** Rollback and pull bypass the regular sync runner. */
+async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<UpdateResult | undefined> {
   if (options.rollback) {
     const { rollbackAgentConfigs } = await import("./ops.js");
     if (!(await rollbackAgentConfigs())) process.exitCode = 1;
@@ -427,7 +432,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     }
     await warnMissingSkillsAfterPull(applied, options);
     await warnChangedRulesAfterPull(options);
-    return result === "deployed" ? "deployed" : "stopped";
+    return result;
   }
   return undefined;
 }

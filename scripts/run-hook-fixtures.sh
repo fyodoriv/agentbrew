@@ -76,14 +76,15 @@ jq_bin="/usr/bin/jq"
 [[ -x "$jq_bin" ]] || jq_bin="$(command -v jq || true)"
 [[ -z "$jq_bin" ]] || ln -s "$jq_bin" "$shim_dir/jq"
 
+# The caller may be reading the fixture list from stdin.
 run_fixture() {
   if [[ "${HOOK_FIXTURES_HOST_ENV:-0}" == 1 ]]; then
-    bash "$1"
+    bash "$1" </dev/null
     return
   fi
   env -i HOME="$fixture_home" PATH="$shim_dir:/usr/bin:/bin:/usr/sbin:/sbin" \
     TMPDIR="${TMPDIR:-/tmp}" USER="${USER:-}" LANG="${LANG:-en_US.UTF-8}" \
-    HOOK_DECISIONS_LOG="$HOOK_DECISIONS_LOG" "$fixture_bash" "$1"
+    HOOK_DECISIONS_LOG="$HOOK_DECISIONS_LOG" "$fixture_bash" "$1" </dev/null
 }
 
 # HOOK_FIXTURES_NATIVE=<agentbrew-hook binary> runs the native parity check:
@@ -195,7 +196,7 @@ runs_alone() {
   case "${1##*/}" in
     goal-judges-before-stop.test.sh|ci-watch-fail-fast.test.sh|ci-watch-targets.test.sh|local-judge.test.sh|judge-*.test.sh|\
     a-pr-is-not-ready.test.sh|always-on-watch-stop.test.sh|chat-facts.test.sh|issue-assignee-claim.test.sh|\
-    memory-sync-projects-session-end.test.sh|pr-merge-*.test.sh|reset-watch.test.sh|review-ask-event-runner.test.sh|\
+    memory-sync-projects-session-end.test.sh|poll-loop-hint.test.sh|pr-merge-*.test.sh|reset-watch.test.sh|review-ask-event-runner.test.sh|\
     session-entry-context.test.sh|session-memory-profile.test.sh|tasks-md-lint-on-edit.test.sh|\
     updates-landed.test.sh|verify-before-completion.test.sh) return 0 ;;
     *) return 1 ;;

@@ -34,17 +34,21 @@ if (!selected?.length || JSON.stringify(discover(selected)) !== JSON.stringify(s
   throw new Error("Vitest selection differs from the planned part");
 }
 console.error(`Vitest ${part}: ${selected.length} files. Exact partition of ${all.length} files.`);
-// Finish checkout builds, npm cache users and port listeners before starting
+// Finish timed tests, checkout builds, npm cache users and port listeners before starting
 // any concurrent forks. The cacheable suites run separately in verify.sh.
 const serial = new Set([
   "src/build-pipeline-guard.test.ts",
   "src/check-oss-command.test.ts",
   "src/cli-build-health.test.ts",
   "src/cli-version.test.ts",
+  "src/core/events.test.ts",
   "src/core/telemetry-cli.test.ts",
   "src/core/telemetry-sink.test.ts",
   "src/core/telemetry.test.ts",
   "src/lint.test.ts",
+  "src/mcp/git-candidate-env.test.ts",
+  "src/revamp-usage-gaps.test.ts",
+  "src/scripts/agent-perf.test.ts",
   "src/scripts/verify-cache.test.ts",
   "src/skills/skill-eval.test.ts",
   "src/source-build-capability.test.ts",

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { applyAgentfile } from "./agentfile-apply.js";
+import { buildProgram } from "./cli.js";
 import { registerCoreCommands } from "./commands/cli-core.js";
 import { buildTestProgram } from "./commands/test-program.js";
 import { INIT_REQUIRED } from "./core/cli-error.js";
@@ -13,7 +14,16 @@ import { defaultState, getStatePath, stateModuleDiskIO } from "./state.js";
 import { autoSync } from "./sync-runner.js";
 import type { Source } from "./types.js";
 
-vi.mock("./sync-runner.js", () => ({ autoSync: vi.fn() }));
+vi.mock("./sync-runner.js", async (original) => ({
+  ...(await original<typeof import("./sync-runner.js")>()),
+  autoSync: vi.fn(),
+}));
+vi.mock("./plugins/claude-native.js", () => ({ emitClaudeNative: vi.fn() }));
+vi.mock("./sync/mcp-sync.js", async (original) => ({
+  ...(await original<typeof import("./sync/mcp-sync.js")>()),
+  syncMcpServers: vi.fn(),
+}));
+vi.mock("./motd.js", () => ({ printMotd: vi.fn() }));
 
 it.each([
   ["import"],
@@ -200,6 +210,58 @@ it("adopts an unchanged legacy MCP entry on project apply and still prunes uncla
     expect(stateModuleDiskIO.read()?.mcpServers).toEqual([adopted]);
   });
 });
+
+it.each(["global", "repository", "workspace off"])(
+  "sync releases a removed %s declaration while keeping an outside project",
+  async (scenario) => {
+    const root = mkdtempSync(join(homedir(), "workspace-"));
+    const projects = join(root, "projects");
+    const repo = join(projects, "repo");
+    const outside = join(root, "outside");
+    const machine = join(homedir(), ".config", "agentbrew", "Agentfile.yaml");
+    const previous = replaceStateManager(createStateManager(stateModuleDiskIO));
+    const cwd = vi.spyOn(process, "cwd");
+    const exitCode = process.exitCode;
+    const sync = async (dir: string) => {
+      cwd.mockReturnValue(dir);
+      await buildProgram().parseAsync(["node", "test", "sync", "--only", "mcp", "--no-recommended"]);
+      expect(process.exitCode ?? 0).toBe(0);
+    };
+    const target = [{ name: "target", command: "local" }];
+    const names = () =>
+      stateModuleDiskIO
+        .read()
+        ?.mcpServers?.map((server) => server.name)
+        .sort();
+    try {
+      process.exitCode = undefined;
+      stateModuleDiskIO.write(defaultState());
+      for (const folder of [repo, outside]) mkdirSync(folder, { recursive: true });
+      writeFileSync(join(outside, "Agentfile.yaml"), "mcp: [{name: outside, command: stable}]");
+      writeFileSync(machine, "mcp: []");
+      await sync(outside);
+      const file = scenario === "global" ? machine : join(repo, "Agentfile.yaml");
+      writeFileSync(file, JSON.stringify({ mcp: target }));
+      await sync(scenario === "repository" ? repo : root);
+      const roots = { workspaceRoots: [projects] };
+      writeFileSync(machine, JSON.stringify({ ...roots, mcp: scenario === "global" ? target : [] }));
+      await sync(root);
+      expect(names()).toEqual(["outside", "target"]);
+
+      writeFileSync(file, JSON.stringify({ ...(scenario === "global" ? roots : {}), mcp: [] }));
+      if (scenario === "workspace off") writeFileSync(machine, "mcp: []");
+      await sync(root);
+      expect(names()).toEqual(["outside"]);
+    } finally {
+      cwd.mockRestore();
+      process.exitCode = exitCode;
+      replaceStateManager(previous);
+      rmSync(machine, { force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  CLI_TEST_TIMEOUT_MS,
+);
 
 it("retains workspace-only MCP state through the project apply without a generated file", () => {
   withMcpState((project, machine) => {

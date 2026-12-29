@@ -52,6 +52,25 @@ function makeState(overrides: Partial<AgentBrewState> = {}): AgentBrewState {
 // ── addMcpServer ──────────────────────────────────────────────────────────────
 
 describe("addMcpServer", () => {
+  it("refreshes the personal fallback while a project owns the name", async () => {
+    const personalSettings = { source: "user" as const, command: "old", args: [], env: {} };
+    const borrowed = {
+      name: "example",
+      source: "agentfile",
+      command: "project",
+      args: [],
+      env: {},
+      declaredBy: ["/project/Agentfile.yaml"],
+      personalSettings,
+    };
+    const ctx = createTestContext(makeState({ mcpServers: [borrowed] }));
+    await addMcpServer("example", "new", ["arg"], {}, { ctx });
+    expect(ctx.stateManager.require()?.mcpServers?.[0].personalSettings).toMatchObject({
+      command: "new",
+      args: ["arg"],
+    });
+  });
+
   it("adds a new server when name does not exist", async () => {
     const ctx = createTestContext(makeState());
     await addMcpServer("my-server", "npx", ["-y", "@scope/pkg"], {}, { ctx });

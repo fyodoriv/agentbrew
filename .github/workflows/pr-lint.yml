@@ -135,6 +135,11 @@ jobs:
           pair 6 src/memory/backup.ts 's/nowSec - mtime/mtime - nowSec/' "$v" run src/memory/backup.test.ts -t 'reports backup age'
           pair 7 "$q/scripts/sprint.sh" 's/remaining=$cap$/remaining=$((cap+1))/' fixture "$q/tests/sprint.sh"
           pair 8 "$q/scripts/sprint.sh" 's/>= stop/> stop/' fixture "$q/tests/sprint.sh"
+          probe=src/mcp/probe.ts
+          pair 11 "$probe" '/status: initOk ? "tools_list_timeout" : "init_timeout"/{n;s/Date.now() - t0/498/;}' "$v" run src/mcp/probe.test.ts -t 'reports init_timeout'
+          sed -i '/status: initOk ? "tools_list_timeout" : "init_timeout"/{n;s/Date.now() - t0/499/;}' "$probe"
+          "$v" run src/mcp/probe.test.ts -t 'reports init_timeout'
+          cp "$RUNNER_TEMP/original" "$probe"
           cd rust/agentbrew-hook
           lazy() {
             cargo build --offline --locked && STARTER=target/debug/agentbrew-hook node --test --test-name-pattern='TERM during' tests/lazy-regressions.mjs

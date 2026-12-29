@@ -368,6 +368,47 @@ class ResetCases(unittest.TestCase):
         self.assertNotIn("text", result)
         self.assertEqual(result["feed_data"]["text"], answer["text"])
 
+    def test_report_after_pacific_midnight(self):
+        midnight = reset.epoch("2027-01-14T08:00:00Z")
+        yesterday = {"ready": midnight - 1, "seen": midnight - 3600}
+        today = {"ready": midnight + 54000, "seen": midnight - 1200}
+        for delay, extra, expected in (
+            (600, {}, "seen 1.2h ahead"),
+            (600, {"2": today}, "seen 0.5h ahead"),
+            (3 * 3600, {}, "no matching announcement"),
+        ):
+            with self.subTest(delay=delay, expected=expected):
+                cache = {
+                    "looks": [],
+                    "notices": {"1": yesterday, **extra},
+                    "events": [{"at": midnight + delay, "used": 40}],
+                }
+                with patch("sys.stdout", new_callable=io.StringIO) as out:
+                    reset.report(cache, midnight + reset.DAY)
+                self.assertIn(expected, out.getvalue())
+                self.assertEqual(out.getvalue().count("unconfirmed"), int(bool(extra) or delay >= 3 * 3600))
+
+    def test_report_tracks_moved_notice_from_first_sighting(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(reset, "path", return_value=Path(root) / "state"),
+        ):
+            cache = {"looks": []}
+            for seen, end in ((self.now, "14"), (self.now + 3600, "15")):
+                event = self.status["data"]["scheduled_reset"]
+                event["scheduled_for"] = f"2027-01-{end}T08:00:00Z"
+                answer = reset.parse(self.status, self.history, seen)
+                cache.update(answer=answer, checked=seen)
+                reset.save(reset.path(), cache)
+                reset.check([], seen)
+                cache = reset.load(reset.path())
+        at = reset.epoch("2027-01-14T22:00:00Z")
+        cache["events"] = [{"at": at, "used": 40}]
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            reset.report(cache, at + reset.DAY)
+        self.assertIn("seen 32.0h ahead", out.getvalue())
+        self.assertNotIn("unconfirmed", out.getvalue())
+
     def test_report_matches_only_its_own_day(self):
         notices = {}
         for day, key in (("13", "1"), ("14", "2")):

@@ -211,10 +211,12 @@ describe("attempts and blocked calls", () => {
     expect(startup).toContain("jobs: run_in_background, no &");
     expect(startup).toContain("git add <files>, no -A");
     expect(startup).toContain("git ls-tree");
+    // agentbrew#2914: "cargo clean" without the queue was the most refused Cargo form.
+    expect(startup).toContain("heavy-run <cmd>, cargo clean too");
     expect(startup).not.toContain("waits >60s");
     expect(startup).not.toMatch(/no local tests|ci-watch-fail-fast/);
     const plain = brief();
-    expect(plain).toContain("heavy-run for Cargo tests/builds");
+    expect(plain).toContain("heavy-run cargo <clean|check|clippy|test|build>");
     expect(plain).toContain("run_in_background, not nohup/&");
     expect(plain).toContain("--bail=50/--maxfail=50");
     expect(plain).toContain("git add <files>");
@@ -223,13 +225,23 @@ describe("attempts and blocked calls", () => {
 
     appendFileSync(join(lib, "ci-watch-fail-fast.sh"), "");
     expect(brief()).toContain(
-      "CI wait: bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh PR --repo OWNER/REPO (background, timeout 2700000)",
+      "CI wait: bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run-id> --repo OWNER/REPO (background, timeout 2700000)",
     );
 
     const inside = brief(join(checkout, "src"));
     expect(inside).toContain("push for CI tests");
     expect(inside.slice(inside.indexOf("Shell preflight:")).length).toBeLessThan(400);
     expect(inside.split("\n").length).toBeLessThanOrEqual(5);
+
+    // The fullest start text still fits its limit, so the blocked count follows it.
+    const hosted = buildBrief(
+      { project: "alpha", startup: true },
+      { ...ctx(), cwd: join(checkout, "src"), home, path: bin },
+    );
+    expect(hosted).toContain("heavy-run <cmd>, cargo clean too");
+    expect(hosted).toContain("Blocked: 1");
+    expect(hosted).not.toContain("maxfail");
+    expect([...hosted].length).toBeLessThanOrEqual(320);
   });
 
   it("gives shell preflight guidance before a project records its first refusal", () => {

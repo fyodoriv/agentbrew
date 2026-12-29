@@ -531,9 +531,14 @@ CI job itself, and rebuild it.
   request is up to date with its base. Wait for the other reported checks too.
   A green local test does not clear a pending or failed hosted check. Stop your
   own watchers after you confirm the merge.
-- Act on the first failed job, not the end of the run. Wait with
-  `ci-watch-fail-fast.sh <run-id>`: it exits on the first failure and never
-  cancels the run. Fix it, then run the same command with `--rest` to list
+- Act on the first failed job, not the end of the run. When only the hosted
+  run is left, do one step before the first stop: push the last edit and start
+  `ci-watch-fail-fast.sh <run-id>` in the background from the edited
+  worktree. Do not wait for a Stop hook to ask for that proof. Where the host
+  resumes the chat when a background command ends, end the turn once the
+  watcher has printed `Watch registered for <head>.` or has ended. Elsewhere, wait for
+  it inside the turn ([host routes](external-waits.md#host-routes)). The
+  watcher exits on the first failure and never cancels the run. Fix it, then run the same command with `--rest` to list
   every other failure, and fold them into one push
   ([external-waits.md](external-waits.md#act-on-the-first-failure)).
 - `--rest` lists other failed jobs, not later steps. A job that runs an

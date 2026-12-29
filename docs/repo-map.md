@@ -46,6 +46,10 @@ or update take their own snapshot.
 Agent sync skips pruning if a source folder or definition cannot be read.
 It reports the path and fails so the runner can show the recovery step.
 
+Instruction sync reports failed agent, context and helper writes after trying
+all targets. Quiet repair records these errors even when drift looks clear.
+Separate owner instructions stay in place.
+
 The global Agentfile still controls `skillsOff` and declared MCP servers
 under `--no-prune`. The runner disables removal of dropped entries separately.
 

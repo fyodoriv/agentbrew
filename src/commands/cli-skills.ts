@@ -1,4 +1,6 @@
+import { statSync } from "node:fs";
 import type { Command } from "commander";
+import { cliError } from "../core/cli-error.js";
 import type { SkillCoverageOptions } from "../skills/skill-coverage.js";
 import { defaultBuiltInSkillRoot, runSkillsCoverage, validateBuiltInSkills } from "../skills/skill-coverage.js";
 import { showValidationResults, summarizeValidation, validateAllSkills } from "../skills/validate.js";
@@ -11,9 +13,12 @@ interface SkillsValidateOptions {
 
 /** CLI entry point for `agentbrew skills validate`. Sets exit code 1 when any skill has an error. */
 export function runSkillsValidate(options: SkillsValidateOptions = {}): void {
-  const summary = options.builtins
-    ? summarizeValidation(validateBuiltInSkills(options.builtInSkillRoot ?? defaultBuiltInSkillRoot()))
-    : validateAllSkills();
+  const root = options.builtins ? (options.builtInSkillRoot ?? defaultBuiltInSkillRoot()) : undefined;
+  if (root !== undefined && !statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+    cliError(`Skill directory not found: ${root}. Check --built-in-skill-root and retry.`);
+    return;
+  }
+  const summary = root === undefined ? validateAllSkills() : summarizeValidation(validateBuiltInSkills(root));
   showValidationResults(summary, options.verbose === true);
   if (summary.withErrors > 0) {
     process.exitCode = 1;

@@ -103,7 +103,6 @@ if [ -n "$SESSION_ID" ] && [ -s "$STATE_DIR/$SESSION_ID.contract.md" ] &&
   verdict_allow "$HOOK_ID" "same goal condition with a saved contract"
 fi
 
-SAVE_STEP=""
 SOURCE_DIR="${RUN_GOAL_SOURCE_DIR:-}"
 if [ -z "$SOURCE_DIR" ]; then
   for base in "$HOME"/apps/*/agentbrew "$HOME/apps/agentbrew" "$HOME/src/agentbrew"; do
@@ -113,19 +112,26 @@ if [ -z "$SOURCE_DIR" ]; then
     fi
   done
 fi
-RETRO_STEP=" The retro's skill updates are in scope for every goal, including run-goal itself"
-if [ -n "$SOURCE_DIR" ]; then
-  RETRO_STEP="$RETRO_STEP (its source: $SOURCE_DIR; change it in a worktree of that repo)"
-fi
-RETRO_STEP="$RETRO_STEP. Edit now only a skill that caused or missed a problem that cost time; a low-severity learning goes to the weekly batch file, and a met goal whose skills worked needs no edit. With a standing approval for retro updates, ship each edit in this session (worktree, gate, PR, merge). A memory or note that says a repo is read-only is a claim: try the write first. Only when a write you tried fails, record the update as a task in a repo you can write and cite it with the error: task <id>, write failed: <error>"
-if [ -n "$SESSION_ID" ]; then
-  RETRO_STEP="$RETRO_STEP. Save the Skills updated list with Write to $STATE_DIR/$SESSION_ID.retro.md (pre-approved): one line per skill used with its commit SHA, PR, task id, weekly batch, or (met goal) goal met, no edit; the session cannot end until every skill used has one. When the goal ends, add Accomplished: (what exactly you did), Why useful: (what it changes for the owner) and Next task: (the one most useful next task) lines there, and end your closing message with the same lines"
-fi
-RETRO_STEP="$RETRO_STEP."
-if [ -n "$SESSION_ID" ]; then
-  SAVE_STEP=" Then save the same contract text with the Write tool to $STATE_DIR/$SESSION_ID.contract.md (pre-approved); file edits stay blocked until that file has Done when, Metric, and Pivot."
-fi
-CONTEXT="A goal was just set with /goal. Before any other work, load the run-goal skill (Skill tool, name run-goal) and follow it in order. After read-only intake, your first message is the goal contract (done-when criteria with proof, metric with baseline, success and pivot, suggestions); make no edit before it is in the chat.$SAVE_STEP Then ask at most one round of questions. Before execution, create a plan artifact in outputs; update the same artifact at each milestone and reuse it on resume. For private data or unavailable output tools, use a private local report and state the limitation. Work without interruptions until the goal is met or hopelessly blocked, print a Goal check line with evidence when a criterion changes, and for each criterion at the end, and finish with the final report, the retro, and updates to the skills you used. The goal is met only when three expert judges each score the final state 8/10 or more: name them in the contract (Judges: and Judged paths: lines, from the cache ~/.config/agentbrew/goal-judges) and run them last: one fresh-context Agent call per judge whose prompt is the unchanged output of bash $__HOOK_LIB_DIR/goal-judge-prompt.sh <contract path> <judge id>; follow run-goal references/goal-judges.md.$RETRO_STEP"
+# Count bytes even for non-ASCII paths. Keep long overrides from crowding out the rules.
+goal_context() {
+  local LC_ALL=C paths="" source="" text
+  text="First load the run-goal skill and follow it. Post the contract before edits. Before execution, create a plan artifact in outputs, update the same artifact at each milestone and reuse it on resume. For private data or missing tools, give the private local report path and limitation. Print a Goal check line with evidence when a criterion changes, and for each criterion at the end. Three judges must each score at least 8/10. Retro skill updates are in scope for every goal. Ship only with standing approval or explicit consent. For read-only sources, try writing first. On failure cite the error and task in a repo you can write. Include Accomplished:, Why useful:, Next task: in retro and closing message."
+  if [ -n "$SESSION_ID" ]; then
+    paths=" Write (pre-approved): $STATE_DIR/$SESSION_ID.contract.md before edits and $STATE_DIR/$SESSION_ID.retro.md at close."
+    if (( ${#text} + ${#paths} > 1000 )); then
+      paths=" Write (pre-approved) under $STATE_DIR/$SESSION_ID with suffix .contract.md before edits and .retro.md at close."
+      if (( ${#text} + ${#paths} > 1000 )); then
+        paths=' Write (pre-approved) in ${RUN_GOAL_STATE_DIR:-~/.cache/agentbrew/run-goal}: <session_id>.contract.md before edits and <session_id>.retro.md at close.'
+      fi
+    fi
+  fi
+  if [ -n "$SOURCE_DIR" ]; then
+    source=" run-goal source: $SOURCE_DIR"
+    if (( ${#text} + ${#paths} + ${#source} > 1000 )); then source=""; fi
+  fi
+  CONTEXT="$text$paths$source"
+}
+goal_context
 
 if [ -n "$SESSION_ID" ] && mkdir -p "$STATE_DIR" 2>/dev/null; then
   remember_transcript

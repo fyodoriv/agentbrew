@@ -254,7 +254,7 @@ describe("watch-issues pass", () => {
         .split("\n")
         .filter((row) => row.startsWith("new\t"))
         .map((row) => row.split("\t")[1]);
-      expect(keys).toEqual(["task second/ready-first", "task first/ready-second"]);
+      expect(keys).toEqual(["task acme/second/ready-first", "task acme/first/ready-second"]);
       expect(lastLine(out)).toBe("watch: 3 new (showing 2), 0 handled");
     }
   });
@@ -287,8 +287,8 @@ describe("watch-issues pass", () => {
     git(origin, "symbolic-ref", "HEAD", "refs/heads/current");
     git(repo, "branch", "origin/current", "main");
     const out = pass(root, fakeGh(root, [], []), ["--limit", "1", repo]);
-    expect(out).toContain(line("task demo/current", "Current task"));
-    expect(out).not.toContain("task demo/fix-sync-crash");
+    expect(out).toContain(line("task acme/demo/current", "Current task"));
+    expect(out).not.toContain("task acme/demo/fix-sync-crash");
   });
 
   it("allows GitHub work when the remote tree has no optional task file", () => {
@@ -303,7 +303,7 @@ describe("watch-issues pass", () => {
     const nested = join(fixtureRepo(root), "nested");
     mkdirSync(nested);
     const out = pass(root, fakeGh(root, [], []), ["--limit", "1", nested]);
-    expect(out).toContain(line("task nested/fix-sync-crash", "Fix the sync crash"));
+    expect(out).toContain(line("task acme/demo/fix-sync-crash", "Fix the sync crash"));
   });
 
   it("withholds work when the default tree points to a task file outside that tree", () => {
@@ -347,9 +347,9 @@ describe("watch-issues pass", () => {
   it("lists ready tasks, tagged issues, and broken PRs nobody is on, each with its exact --done key", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
     const out = pass(root, fakeGh(root, ISSUES), ["--limit", "50", fixtureRepo(root)]);
-    expect(out).toContain(line("task demo/fix-sync-crash", "Fix the sync crash"));
-    expect(out).toContain(line("task demo/add-flag", "Add a flag"));
-    expect(out).toContain(line("task demo/title:Task without an id", "Task without an id"));
+    expect(out).toContain(line("task acme/demo/fix-sync-crash", "Fix the sync crash"));
+    expect(out).toContain(line("task acme/demo/add-flag", "Add a flag"));
+    expect(out).toContain(line("task acme/demo/title:Task without an id", "Task without an id"));
     for (const hidden of ["wait-a-week", "claimed-one", "after-crash", "nice-to-have"])
       expect(out).not.toContain(hidden);
     expect(out).toContain(line("issue acme/demo#12", "by someone (outside): sync crashes"));
@@ -458,9 +458,9 @@ describe("watch-issues pass", () => {
       .filter((l) => l.startsWith("new\t"))
       .map((l) => l.split("\t")[1]);
     expect(keys).toEqual([
-      "task demo/fix-sync-crash",
-      "task demo/add-flag",
-      "task demo/title:Task without an id",
+      "task acme/demo/fix-sync-crash",
+      "task acme/demo/add-flag",
+      "task acme/demo/title:Task without an id",
       "pr acme/demo#7 red abcdef1",
     ]);
     expect(lastLine(out)).toBe("watch: 6 new (showing 4), 0 handled");
@@ -518,9 +518,9 @@ describe("watch-issues pass", () => {
       .filter((l) => l.startsWith("new\t"))
       .map((l) => l.split("\t")[1]);
     expect(keys).toEqual([
-      "task demo/fix-sync-crash",
-      "task demo/add-flag",
-      "task demo/title:Task without an id",
+      "task acme/demo/fix-sync-crash",
+      "task acme/demo/add-flag",
+      "task acme/demo/title:Task without an id",
       "pr acme/demo#7 red abcdef1",
       "issue acme/demo#12",
     ]);
@@ -529,7 +529,7 @@ describe("watch-issues pass", () => {
   it("--include-p3 adds P3 tasks", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
     const out = pass(root, fakeGh(root, [], []), ["--include-p3", "--limit", "50", fixtureRepo(root)]);
-    expect(out).toContain(line("task demo/nice-to-have", "Nice to have"));
+    expect(out).toContain(line("task acme/demo/nice-to-have", "Nice to have"));
   });
 
   it("reads a dotted repo name from an https origin, without the network", () => {
@@ -549,7 +549,7 @@ describe("watch-issues pass", () => {
     mkdirSync(join(root, ".config", "watch-issues"), { recursive: true });
     writeFileSync(join(root, ".config", "watch-issues", "repos"), "# nothing watched yet\n   # still nothing\n");
     const out = pass(root, fakeGh(root, [], []), ["--limit", "50"], { shell: "/bin/bash", cwd: repo });
-    expect(out).toContain(line("task demo/fix-sync-crash", "Fix the sync crash"));
+    expect(out).toContain(line("task acme/demo/fix-sync-crash", "Fix the sync crash"));
   });
 
   it("reads the repo list from the config file, trims spaces, expands ~, and skips a non-git folder", () => {
@@ -559,7 +559,7 @@ describe("watch-issues pass", () => {
     mkdirSync(join(root, ".config", "watch-issues"), { recursive: true });
     writeFileSync(join(root, ".config", "watch-issues", "repos"), "# watched\n  ~/demo  \n~/plain  # not a repo\n");
     const out = pass(root, fakeGh(root, [], []), ["--limit", "50"]);
-    expect(out).toContain(line("task demo/fix-sync-crash", "Fix the sync crash"));
+    expect(out).toContain(line("task acme/demo/fix-sync-crash", "Fix the sync crash"));
     expect(out).toContain(`skip  ${join(root, "plain")}: not a git checkout`);
   });
 
@@ -583,7 +583,7 @@ describe("watch-issues pass", () => {
     const repo = fixtureRepo(root);
     const bin = fakeGh(root, [], []);
     for (const k of ["fix-sync-crash", "add-flag", "title:Task without an id"])
-      pass(root, bin, ["--done", `task demo/${k}`]);
+      pass(root, bin, ["--done", `task acme/demo/${k}`]);
     // An issue arrives 6 s after the wait starts.
     writeFileSync(
       join(root, "arrive.sh"),
@@ -603,7 +603,7 @@ describe("watch-issues pass", () => {
     const repo = fixtureRepo(root);
     const bin = fakeGh(root, [], []);
     for (const k of ["fix-sync-crash", "add-flag", "title:Task without an id"])
-      pass(root, bin, ["--done", `task demo/${k}`]);
+      pass(root, bin, ["--done", `task acme/demo/${k}`]);
     const started = Date.now();
     const out = pass(root, bin, ["--wait", "3", "--interval", "1", repo]);
     expect(Date.now() - started).toBeLessThan(15000);

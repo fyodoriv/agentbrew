@@ -182,8 +182,14 @@ for repo in "${repos[@]}"; do
       echo "skip  $name: could not read the fetched task file"
       incomplete=1
     else
+      task_scope="$slug"
+      if [ -z "$task_scope" ]; then
+        # Linked worktrees share the Git directory. Keep its path out of pass output.
+        task_scope="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir | git hash-object --stdin)" ||
+          { echo "skip  $name: cannot identify the task repository"; incomplete=1; continue; }
+      fi
       while IFS="$(printf '\t')" read -r priority key title; do
-        [ -n "$key" ] && emit task task "$name/$key" "$title" "$priority"
+        [ -n "$key" ] && emit task task "$task_scope/$key" "$title" "$priority"
       done < <(printf '%s\n' "$tasks" | ready_tasks)
     fi
   fi

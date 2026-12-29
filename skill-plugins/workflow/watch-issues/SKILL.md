@@ -147,6 +147,9 @@ Before you add, claim, or close a task, detect each repo's backend
    that breaks later returns as a `pr` item:
    `bash <skill-dir>/scripts/watch-pass.sh --done "<kind> <key>"` with the
    line's middle column, for example `--done "issue fyodoriv/dotfiles#244"`.
+   File task keys use the GitHub owner and repository, or a local Git
+   directory identifier for other origins. Old folder-only entries in the
+   persistent seen list cannot identify a repository. Recheck those tasks once.
    It exits 1 with `cannot write` when the seen list is read-only (the Bash
    sandbox blocks `~/.local/state`); rerun it outside the sandbox.
    Do not mark a parked task: its `Blocked` line already hides it, and it comes

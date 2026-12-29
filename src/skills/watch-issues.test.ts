@@ -609,6 +609,15 @@ describe("watch-issues pass", () => {
     expect(out).toContain(line("issue acme/demo#30", "by me (owner): new one"));
   });
 
+  it("--wait keeps an early match when the pass output is longer than a pipe buffer (issue 3153)", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
+    const repo = fixtureRepo(root, undefined, { tasks: null });
+    const issues = Array.from({ length: 500 }, (_, i) => ({ ...ISSUES[1], number: i + 1, title: "x".repeat(500) }));
+    const out = pass(root, fakeGh(root, issues, []), ["--limit", "500", "--wait", "3", "--interval", "1", repo]);
+    expect(out.match(/^new\t/gm)).toHaveLength(500);
+    expect(lastLine(out)).toBe("watch: 500 new (showing 500), 0 handled");
+  });
+
   it("--wait ends with only the summary line when nothing new arrives in time", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
     const repo = fixtureRepo(root);

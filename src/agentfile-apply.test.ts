@@ -655,7 +655,9 @@ describe("applyAgentfile", () => {
       expect(result?.serversAdded).toEqual(["fresh"]);
       expect(result?.serversRemoved).toEqual(["stale"]);
       expect(state.mcpServers?.map((s) => s.name)).toEqual(["fresh"]);
-      expect(mockSaveState).toHaveBeenCalledWith(expect.objectContaining({ mcpServers: [fresh] }));
+      expect(mockSaveState).toHaveBeenCalledWith(
+        expect.objectContaining({ mcpServers: [{ ...fresh, declaredBy: ["/project/Agentfile.yaml"] }] }),
+      );
     });
 
     it("keeps an added source when a stale source is pruned", () => {

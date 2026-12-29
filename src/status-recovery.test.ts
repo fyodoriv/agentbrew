@@ -5,17 +5,17 @@ import { stripVTControlCharacters } from "node:util";
 import { beforeAll, expect, it, vi } from "vitest";
 import { checkBrokenSymlinks } from "./drift-checks/skills.js";
 import { pluginsRoot } from "./plugins/store.js";
-import { saveState } from "./state.js";
+import { loadState, saveState } from "./state.js";
 import { status } from "./status.js";
 
 beforeAll(() => {
   saveState({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
 });
 
-async function output(json = false) {
+async function output(json = false, verbose = false) {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   try {
-    await status({ json });
+    await status({ json, verbose });
     return stripVTControlCharacters(log.mock.calls.flat().join("\n"));
   } finally {
     log.mockRestore();
@@ -79,4 +79,20 @@ it("#3123 returns JSON with local skills and an unreadable lock warning", async 
   const data = JSON.parse(await output(true));
   expect(data.pluginUpdateWarnings).toContainEqual(expect.stringMatching(/Cannot read .*agentbrew\.lock/));
   expect(data.skills).toContainEqual({ source: "local", names: ["demo"] });
+});
+
+it("#3142 lists local skills in the verbose form and says plugin skills are not counted", async () => {
+  localSkillWithBrokenLock();
+  saveState({ ...loadState()!, skillsOff: { "plugin-only": "not needed" } });
+  vi.stubEnv("AGENTBREW_DIR", join(homedir(), "empty-builtins"));
+  try {
+    const text = await output(false, true);
+    expect(text).toMatch(/Skills \(1\) — 1 from local, plugin skills not counted/);
+    expect(text).toMatch(/local: +demo/);
+    expect(text).toContain("Fix the file, then run the command again.");
+    expect(text).toContain("plugin-only — not needed");
+    expect(text).not.toContain("matches no skill");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

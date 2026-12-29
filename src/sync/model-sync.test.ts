@@ -106,8 +106,18 @@ describe("syncModels with settings it cannot parse", () => {
     writeFileSync(path, "{");
     vi.mocked(loadState).mockReturnValue(stateWith({ agents: [agent("claude-code")] }));
 
-    await expect(syncModels({ quiet: true, dryRun })).rejects.toThrow(`Invalid JSON in ${path}, line 1.`);
+    await expect(syncModels({ quiet: true, dryRun })).rejects.toThrow(
+      "Invalid JSON in ~/.claude/settings.json, line 1.",
+    );
     expect(readFileSync(path, "utf-8")).toBe("{");
+  });
+
+  it("only warns for an empty file", async () => {
+    mkdirSync(join(mockHome, ".claude"), { recursive: true });
+    writeFileSync(join(mockHome, ".claude", "settings.json"), "");
+    vi.mocked(loadState).mockReturnValue(stateWith({ agents: [agent("claude-code")] }));
+
+    await expect(syncModels({ quiet: true })).resolves.toBeUndefined();
   });
 });
 

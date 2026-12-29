@@ -4,7 +4,6 @@ import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
-import { errorMessage } from "../core/errors.js";
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
@@ -101,15 +100,22 @@ function parseErrorLine(error: unknown, raw: string): number | undefined {
   return position === undefined ? undefined : raw.slice(0, Number(position)).split("\n").length;
 }
 
-function readConfigFile(filePath: string, format: ModelConfig["format"]): Record<string, unknown> | undefined {
+/** `shownPath` is the "~" form: the error is saved, so it must not hold the home folder. */
+function readConfigFile(
+  filePath: string,
+  format: ModelConfig["format"],
+  shownPath = filePath,
+): Record<string, unknown> | undefined {
   const raw = readFileSync(filePath, "utf-8");
   let parsed: unknown;
   try {
     parsed = format === "toml" ? TOML.parse(raw) : JSON.parse(raw);
   } catch (error) {
+    // An empty file only warns: there is no text to repair.
+    if (raw.trim() === "") throw error;
     // Not the parser's text: it can quote the file, and settings hold secrets.
     const line = parseErrorLine(error, raw);
-    const where = line ? `${filePath}, line ${line}` : filePath;
+    const where = line ? `${shownPath}, line ${line}` : shownPath;
     throw new ConfigParseError(`Invalid ${(format ?? "json").toUpperCase()} in ${where}.`, { cause: error });
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
@@ -158,7 +164,7 @@ function syncSingleTarget(target: ModelTarget, run: ModelPlan): TargetOutcome {
 }
 
 function editModelConfig(target: ModelTarget, run: ModelPlan, model: string, filePath: string): TargetOutcome {
-  const config = readConfigFile(filePath, target.modelConfig.format);
+  const config = readConfigFile(filePath, target.modelConfig.format, target.modelConfig.file);
   if (!config) return { kind: "skipped", reason: "config file is not a key/value object" };
 
   const changes: string[] = [];
@@ -225,8 +231,7 @@ function processModelTargets(targets: ModelTarget[], run: ModelSyncRun): { updat
     } catch (e) {
       logSkipped(`sync/model-sync/${target.agentName}`, e);
       run.log.warn(`  ⚠ ${target.agentName} — model sync failed (see debug log)`);
-      const reason = e instanceof ConfigParseError ? e.message : errorMessage(e);
-      failures.push(`${target.agentName}: ${reason}`);
+      if (e instanceof ConfigParseError) failures.push(`${target.agentName}: ${e.message}`);
     }
   }
   return { updates, failures };

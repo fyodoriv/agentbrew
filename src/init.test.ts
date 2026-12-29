@@ -787,3 +787,25 @@ describe("init when the sync fails", () => {
     expect(printed).not.toContain("Synced to all agents");
   });
 });
+
+describe("init when a recommended item fails", () => {
+  it("prints no tick for the recommended set and exits 1", async () => {
+    mockDetectAgents.mockReturnValue([{ name: "claude-code", skillsDir: "x", detected: true }]);
+    mockDiscoverAllSkills.mockReturnValue(new Map());
+    mockDiscoverMcpServers.mockReturnValue([]);
+    mockInstall.mockImplementationOnce(async () => {
+      process.exitCode = 1;
+    });
+
+    try {
+      await init({ skipSync: true });
+
+      const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+      expect(printed).toContain("Recommended setup incomplete");
+      expect(printed).not.toContain("Recommended skills + MCP servers installed");
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = undefined;
+    }
+  });
+});

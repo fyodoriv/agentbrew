@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import chalk from "chalk";
 import { getStateServers } from "./agentfile.js";
 import { cliError, INIT_REQUIRED } from "./core/cli-error.js";
+import { ConfigError } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { redactArgs } from "./core/secret-detector.js";
 import { getAdapter } from "./mcp/adapters.js";
@@ -27,6 +28,23 @@ function readDiscoveredServers(
   configPath: string,
 ): McpServer[] {
   return getAdapter(agentDef).discoverServers(configPath, agentDef.mcpKey ?? "mcpServers");
+}
+
+/** Discovery reads an unreadable file as empty, so read it strictly first and name the failure. */
+function canReadConfig(
+  agentDef: Pick<AgentConfig, "name" | "mcpFormat" | "mcpKey" | "mcpConfig">,
+  configPath: string,
+): boolean {
+  try {
+    getAdapter(agentDef).readEntries(configPath, agentDef.mcpKey ?? "mcpServers", true);
+    return true;
+  } catch (error) {
+    console.error(chalk.yellow(`${agentDef.name} config cannot be read: ${agentDef.mcpConfig}`));
+    // Only ConfigError is safe to print: another parser message can quote the file.
+    const reason = error instanceof ConfigError ? error.message : "Fix the file, then retry.";
+    console.log(chalk.dim(`  ${reason}`));
+    return false;
+  }
 }
 
 /** Print import results: imported and skipped servers. */
@@ -88,6 +106,11 @@ export async function importFromAgent(agentName: string): Promise<void> {
         `  The agent may not be installed, or hasn't been configured yet.\n  Run the agent once to create its config file, then retry.`,
       ),
     );
+    refuseImport();
+    return;
+  }
+
+  if (!canReadConfig(agentDef, configPath)) {
     refuseImport();
     return;
   }

@@ -293,7 +293,7 @@ If a catalog install reports that setup is missing, it exits with status 1. Run 
 
 **A failed step is reported as failed.** The command exits with status 1 in these cases:
 
-- `import` finds no config to read. It does not sync.
+- `import --from <agent>` cannot find or read that agent's config. It does not sync.
 - The sync after `init` or `install` fails. The run says `Sync incomplete` and names the error.
 - `mcp setup` cannot save a variable. The value lasts for that session only. Check write permissions and retry.
 - `sync` or `sync --dry-run` cannot parse an agent's model settings file. The error names the file and line.

@@ -50,6 +50,16 @@ describe("importFromAgent", () => {
     expect(mockSaveState).not.toHaveBeenCalled();
   });
 
+  it("names a config it cannot read and imports nothing", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue("{");
+    await importFromAgent("kiro");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("cannot be read"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Nothing imported or synced."));
+    expect(process.exitCode).toBe(1);
+  });
+
   it("rejects unknown agent name", async () => {
     mockLoadState.mockReturnValue(makeState());
     await importFromAgent("nonexistent");

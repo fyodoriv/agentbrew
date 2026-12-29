@@ -1,18 +1,17 @@
 ---
 name: report-upstream
 description: >
-  Offer to report a problem or an improvement idea in a tool you are using
-  (agentbrew, dotfiles, careerbrew, or any repo with a "Report problems and
-  ideas" section in its CONTRIBUTING.md) as an issue on that tool's own repo,
-  safely: check current upstream, scrub private details, show the exact text,
-  and post only with approval for that finding, action and destination.
-  Reuse that approval without asking again; a fix PR needs its own yes. Use when such a
-  tool fails, surprises you, has a wrong or missing doc, or could clearly work
-  better, or when the person says "report this", "file an issue upstream", or
-  "tell the author". Don't use for bugs in the person's own project code.
+  Report problems or ideas for agentbrew, dotfiles, careerbrew or tools with "Report
+  problems and ideas" in CONTRIBUTING.md. Use for "report this", "file an issue upstream"
+  or "tell the author". Scrub, preview and get approval. Fix PRs need a separate yes.
+  Don't use for the user's own project bugs.
 ---
 
 # Report upstream
+
+Check current upstream. Scrub private details and show the exact text. Post only with approval
+for that finding, action and destination. Reuse that approval without asking again. A fix PR
+needs its own yes.
 
 The authors of these tools want to hear about every problem and every idea.
 Fyodor, the author of agentbrew, dotfiles, and careerbrew, reads every report

@@ -13,6 +13,11 @@ const block = (name: string): string =>
 const section = "## Scope discipline\n\n- Make the smallest change that satisfies\n  the request.\n";
 
 describe("catalog rules that a shared-rules section already states", () => {
+  it("removes only the framing bars from deployed section labels", () => {
+    const rest = "\n<!-- rule: example -->\nKeep ── inline ── text.\n────\n── One side\n";
+    expect(renderDeployRules(`── Review (before ── after) ──────${rest}`)).toBe(`Review (before ── after)${rest}`);
+  });
+
   it("drops every covered rule when docs/shared-rules.md is the deployed text", () => {
     const deployed = renderDeployRules(`${sharedDocs}\n${covered.map((rule) => block(rule.name)).join("\n")}`);
     expect(covered.map((rule) => rule.name)).not.toEqual([]);

@@ -2,14 +2,16 @@
 name: watch-issues
 limits: ["no-questions-when-unattended"]
 description: >
-  Monitor repos and ship new issues, safe reports, unblocked tasks and fixes to your
-  failing or conflicting PRs. Use for "watch for new issues", "keep implementing new
-  tasks", "keep on the lookup", "/watch-issues" or continued work after a goal queue
-  empties. Don't use for one task (next-task) or a single-repo marathon (grind).
+  Monitor repos and ship issues, tasks and PR fixes. Use for "watch for new issues", "keep
+  implementing new tasks", "keep on the lookup", "/watch-issues" or continued work after a
+  goal queue empties. Don't use for one task (next-task) or a single-repo marathon
+  (grind).
 argument-hint: "[repo paths; default: ~/.config/watch-issues/repos, else this repo]"
 ---
 
 # Watch issues
+
+Include safe reports, unblocked tasks and fixes to your failing or conflicting PRs.
 
 One pass finds what needs work, ships what it can, and says only what changed.
 The next pass runs on a schedule.

@@ -1,15 +1,18 @@
 ---
 name: companion-competitor-watch
 description: >
-  Use with companion-researcher (no source edits) for "what are competitors doing",
-  "refresh competitor research" or "scan the market". Check releases, changelogs and blogs.
-  Update competition docs and file gap tasks like "competitor X now has feature Y we don't".
-  Don't use for feature proposals or vision rewrites (write-vision).
+  Use with companion-researcher for "what are competitors doing", "refresh competitor
+  research" or "scan the market". Check releases and blogs, update competition docs and
+  file gap tasks. Don't use for source edits, feature proposals or vision rewrites
+  (write-vision).
 argument-hint: "[--repo path] [--competitors comma,separated] [--max-age-days 30] [--dir path]"
 triggers:
   - user
   - model
 ---
+
+Check releases, changelogs and blogs. File gaps such as "competitor X now has feature Y we
+don't".
 
 ## Role
 

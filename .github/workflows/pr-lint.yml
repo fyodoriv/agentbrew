@@ -75,6 +75,18 @@ jobs:
             npx vitest run src/state-and-hooks.test.ts src/sync/auto-sync-watch.test.ts
           fi
 
+      - name: Check session text and skill routing when budgets change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA" HEAD -- src/catalog/skill-description-budget.test.ts src/catalog/covered-rules.ts templates/scripts/load-project-context.sh hooks/checks/goal-set-loads-run-goal.sh; then
+            npx vitest run src/catalog/{covered-rules,skill-description-budget}.test.ts \
+              src/skills/{agentbrew-add-catalog-source,agentbrew-add-skill,agentfile-init,competitor-spot-check,context-budget,load-project-context,prefer-reuse-over-reinvent,sync-agent-config,verify-vision-trace,write-vision}-contract.test.ts \
+              src/skills/run-goal-{closeout,real-goal-lessons}.test.ts
+            bash hooks/checks/session-entry-context.test.sh
+            bash hooks/checks/goal-set-loads-run-goal.test.sh
+          fi
+
       - name: Check the browser skill against a fake debug port
         run: node --test scripts/browser-check.test.mjs
 

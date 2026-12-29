@@ -1,9 +1,15 @@
 ---
 name: load-project-context
-description: Load every canonical project doc (VISION, ARCHITECTURE, MILESTONES/ROADMAP, README, user-stories, competitors, TASKS, AGENTS) into working context when entering any repository. Use at the start of any non-trivial session in a project folder, especially after `cd` into a new repo, before proposing features, planning changes, or claiming a task. Don't use for read-only one-line questions or pure tool invocations where the project's strategic context is irrelevant. Also use when asked what a repo does and how to test it.
+description: >
+  Load canonical project docs at the start of any non-trivial session, after switching
+  repos, before proposals, plans or task claims, or when asked what a repo does and how to
+  test it. Don't use for read-only one-line questions or tools that need no project
+  context.
 ---
 
 # load-project-context
+
+Load every canonical project doc (VISION, ARCHITECTURE, MILESTONES/ROADMAP, README, user-stories, competitors, TASKS, AGENTS) into working context when entering any repository. Use at the start of any non-trivial session in a project folder, especially after `cd` into a new repo, before proposing features, planning changes, or claiming a task. Don't use for read-only one-line questions or pure tool invocations where the project's strategic context is irrelevant. Also use when asked what a repo does and how to test it.
 
 > The agent equivalent of "read the project's mission statement before doing anything." Runs the canonical-doc discovery script, lists every found doc, then reads them into the working context window.
 

@@ -1,12 +1,16 @@
 ---
 name: agentbrew-add-skill
 description: >
-  Add a skill source to agentbrew so it deploys to all agents. Handles GitHub
-  repos, local folders, and catalog installs. Use when the user says "add a
-  skill", "install skill", or "I want all agents to have X". Don't use for
-  creating skills from scratch (use Anthropic skill-creator or Superpowers writing-skills, if installed).
-  Otherwise start with a SKILL.md and a trigger example.
+  Add a skill source to agentbrew so it deploys to all agents. Use for "add a skill",
+  "install skill" or "I want all agents to have X" from GitHub, local folders or the
+  catalog. Don't use for creating skills from scratch.
 ---
+
+Add a skill source to agentbrew so it deploys to all agents. Handles GitHub
+repos, local folders, and catalog installs. Use when the user says "add a
+skill", "install skill", or "I want all agents to have X". Don't use for
+creating skills from scratch (use Anthropic skill-creator or Superpowers writing-skills, if installed).
+Otherwise start with a SKILL.md and a trigger example.
 
 ## Preflight: duplicates, conflicts, pins
 

@@ -1,12 +1,12 @@
 ---
 name: git-diagnose-codebase
 description: >
-  Reads any unfamiliar codebase's git history in 5 minutes — without opening a single file. Runs
-  five `git log` commands (churn, bus factor, bug clusters, velocity, firefighting), then
-  cross-references the top-churn list with the bug-keyword list to surface the highest-risk
-  files first. Use at the start of any audit, sweep, strategic review, or onboarding session.
-  Don't use for code review, implementing fixes, or a visual UX audit.
+  Read git history to rank high-risk files by churn, bus factor, bug clusters, velocity
+  and firefighting. Use at the start of any audit, sweep, strategic review, or onboarding
+  session. Don't use for code review, implementing fixes, or a visual UX audit.
 ---
+
+Cross-reference the top-churn list with the bug-keyword list before opening source files.
 
 ## When to use this skill
 

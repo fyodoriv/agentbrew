@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { findSkillDirInCache, parseFrontmatter } from "./index-source.js";
+import { findSkillDirInCache, parseFrontmatter, scanDirectoryForSkills } from "./index-source.js";
 
 // A fixed cohort lets unrelated skills join the catalog without using its budget.
 const originalCatalogChars = 28_761;
@@ -33,6 +33,29 @@ function description(name: string): string {
 }
 
 describe("S29 skill descriptions", () => {
+  it("keeps every built-in skill description within 300 characters", () => {
+    const root = join(import.meta.dirname, "../../skill-plugins");
+    const skills = readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap((entry) => scanDirectoryForSkills(join(root, entry.name)));
+    expect(skills.length).toBeGreaterThan(0);
+    for (const skill of skills) {
+      expect(skill.description.length, skill.name).toBeLessThanOrEqual(300);
+    }
+  });
+
+  it("names the tools and contribution guide that trigger upstream reports", () => {
+    const report = description("report-upstream");
+    for (const trigger of ["agentbrew", "dotfiles", "careerbrew", "CONTRIBUTING.md"]) {
+      expect(report).toContain(trigger);
+    }
+  });
+
+  // The review trigger used to appear only after the skill had already loaded.
+  it("routes reviews with missing citations to competitor-spot-check", () => {
+    expect(description("competitor-spot-check")).toContain("review of a pull request with a missing citation");
+  });
+
   it.each(routes)("keeps the trigger and exclusion for %s", (name, trigger, exclusion) => {
     const [when, avoid] = description(name).split(/don't use/i);
     expect(when).toContain(trigger);

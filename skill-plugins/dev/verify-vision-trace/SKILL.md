@@ -1,9 +1,14 @@
 ---
 name: verify-vision-trace
-description: Validate a PR's vision-trace block against the repo's VISION.md goals. Use when a PR body has a `## Vision trace` section and you want to verify the goal id (e.g. G1, G2) actually exists in VISION.md's structured frontmatter goals list. Don't use for repos whose VISION.md lacks YAML frontmatter (the skill falls back to a soft warning).
+description: >
+  Validate a PR's vision-trace block against VISION.md goals. Use when checking a goal id
+  in a PR's `## Vision trace` against structured frontmatter. Don't use for repos whose
+  VISION.md lacks YAML frontmatter.
 ---
 
 # verify-vision-trace
+
+If VISION.md lacks YAML frontmatter, the skill gives a soft warning.
 
 Companion to the `pr-vision-trace` CI gate. The gate enforces the *presence* of a Vision trace block; this skill enforces the *correctness* of its goal references against the repo's VISION.md.
 

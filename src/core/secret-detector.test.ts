@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { detectSecretsInServers, literalSecretFields, type McpServerLike, redactArgs } from "./secret-detector.js";
+import {
+  detectSecretsInServers,
+  literalSecretFields,
+  literalSensitiveHeaders,
+  type McpServerLike,
+  redactArgs,
+} from "./secret-detector.js";
+
+it("uses the same sensitive header names for both literal checks", () => {
+  const headers = { Cookie: "made-up-value", "X-Key-Id": "example", Authorization: "${AUTH}", Accept: "text/plain" };
+  expect(literalSensitiveHeaders(headers)).toEqual(["Cookie", "X-Key-Id"]);
+  expect(literalSecretFields({ name: "example", headers })).toEqual(["headers.Cookie", "headers.X-Key-Id"]);
+});
 
 // All record/args edge cases ride through `detectSecretsInServers` so the
 // tests pin the public API surface that callers (src/lint.ts) actually use.

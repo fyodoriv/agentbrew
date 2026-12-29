@@ -599,6 +599,43 @@ describe("agent-board command", () => {
     expect(board("reader", "read", "questions").stdout).not.toContain("word archived");
   });
 
+  it("keeps a busy topic from hiding other active threads at startup and in unread batches", () => {
+    say("writer", "yesterday", "finding", "questions");
+    sql("UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days')");
+    say("writer", "outage", "warning", "limits-outages");
+    say("writer", "build failed", "warning");
+    sql(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+       INSERT INTO entries(thread_id,author,kind,body,created_at)
+       SELECT 3, 'other', 'finding', 'work ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`,
+    );
+    const start = JSON.parse(hook("reader").stdout).hookSpecificOutput.additionalContext;
+    expect(start).toContain("work 1000");
+    expect(start).toContain("build failed");
+    const batch = board("reader", "inbox").stdout;
+    expect(batch.match(/^#\d+ thread/gm)).toHaveLength(10);
+    expect(batch).toContain("outage");
+    expect(batch).not.toContain("yesterday");
+    expect(batch.indexOf("build failed")).toBeLessThan(batch.indexOf("work 999"));
+    const next = board("reader", "inbox").stdout;
+    expect(next).toContain("work 992");
+    expect(next).not.toContain("outage");
+    expect(next).not.toContain("work 993");
+  });
+
+  it("can page through a busy topic without gaps, including a cut at the byte limit", () => {
+    for (let i = 1; i <= 11; i++) say("writer", `item-${i} ${"é".repeat(1400)}`);
+    let page = board("reader", "read", "broken-main").stdout;
+    const ids = (text: string) => [...text.matchAll(/^#(\d+) thread/gm)].map((match) => Number(match[1]));
+    const latest = ids(page);
+    expect(latest.length).toBeLessThan(10);
+    expect(page).toContain(`agent-board read 1 --before ${latest[0]}`);
+    page = board("reader", "read", "1", "--before", String(latest[0])).stdout;
+    expect([...ids(page), ...latest]).toEqual(Array.from({ length: 11 }, (_, i) => i + 1));
+    expect(page).not.toContain("--before");
+    expect(board("reader", "inbox").stdout).toContain("Nothing new");
+  });
+
   it("records a read for each post shown to another agent", () => {
     say("writer", "fact one");
     expect(board("reader", "inbox").stdout).toContain("fact one");

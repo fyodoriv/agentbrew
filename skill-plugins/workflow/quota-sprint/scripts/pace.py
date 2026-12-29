@@ -14,6 +14,7 @@ import tempfile
 import time
 from xml.sax.saxutils import escape
 
+import next_reset
 from capacity import (
     NEAR_LIMIT,
     NEAR_SHARE,
@@ -319,6 +320,20 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
     readings = {host: read(host, accounts, now) for host in hosts}
     if not dry:
         record(readings, now)
+    if "codex" in readings:
+        rows = readings["codex"]
+        # Reuse the last explicit look without contacting the site during admission.
+        try:
+            notice = next_reset.check(rows, now, dry=dry)
+        except (OSError, TypeError, ValueError, KeyError):
+            notice = {"state": "unknown"}
+        if next_reset.line(notice):
+            print(next_reset.line(notice))
+        for row in rows:
+            if row["window"] == "weekly":
+                row.pop("pace_reset", None)
+                if notice.get("target") and row["reset"]:
+                    row["pace_reset"] = min(row["reset"], notice["target"])
     claude_model = None
     claude_ids = []
     fable = []

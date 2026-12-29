@@ -265,7 +265,7 @@ export AGENTBREW_STUB_OUTCOME=degraded
 run_hook '{"hook_event_name":"SessionEnd"}'
 T9=$?
 assert_exit_code "Test 9 (degraded child still allows immediately)" 0 "$T9"
-if wait_for_sync && wait_for_outcome "degraded" && [ ! -e "$(last_success_path)" ]; then
+if wait_for_sync && wait_for_outcome "degraded" && wait_for_no_lock && [ ! -e "$(last_success_path)" ]; then
   PASS=$((PASS + 1))
 else
   FAIL=$((FAIL + 1))

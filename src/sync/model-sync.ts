@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import TOML from "@iarna/toml";
-import { errorMessage } from "../core/errors.js";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
+import { errorMessage } from "../core/errors.js";
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
@@ -110,7 +110,7 @@ function readConfigFile(filePath: string, format: ModelConfig["format"]): Record
     // Not the parser's text: it can quote the file, and settings hold secrets.
     const line = parseErrorLine(error, raw);
     const where = line ? `${filePath}, line ${line}` : filePath;
-    throw new ConfigParseError(`Invalid ${format.toUpperCase()} in ${where}.`, { cause: error });
+    throw new ConfigParseError(`Invalid ${(format ?? "json").toUpperCase()} in ${where}.`, { cause: error });
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
   return parsed as Record<string, unknown>;
@@ -269,6 +269,11 @@ export function collectModelDrift(): ModelDrift[] {
   return drift;
 }
 
+/** Fail the module, so sync and its preview do not report success. */
+function throwModelFailures(failures: readonly string[], dryRun: boolean): void {
+  if (failures.length > 0) throw new Error(`Model ${dryRun ? "preview" : "sync"} failed. ${failures.join(" ")}`);
+}
+
 /**
  * Sync the Agentfile's `defaultModel` to every detected agent that declares a
  * `modelConfig` surface in agents.yaml (claude-code, codex today; agents
@@ -309,5 +314,5 @@ export async function syncModels(options?: SyncOptions, ctx?: Partial<Context>):
   if (!quiet && updates > 0) {
     log.log(log.bold(`\n${dryRun ? "Would apply:" : "Done."} ${updates} model change(s).\n`));
   }
-  if (failures.length > 0) throw new Error(`Model ${dryRun ? "preview" : "sync"} failed. ${failures.join(" ")}`);
+  throwModelFailures(failures, dryRun);
 }

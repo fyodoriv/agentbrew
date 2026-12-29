@@ -494,10 +494,13 @@ export function buildSyncModules(
  */
 export async function autoSync(options?: { installAgentfileItems?: boolean }): Promise<boolean> {
   console.log(chalk.dim("\n  Syncing to all agents..."));
-  const collector = await runSyncWithErrorCollection(buildSyncModules({ quiet: true }, { warnOnSkillNameClashes: true }), {
-    installAgentfileItems: options?.installAgentfileItems ?? true,
-    skipAgentfileRulesCheck: true,
-  });
+  const collector = await runSyncWithErrorCollection(
+    buildSyncModules({ quiet: true }, { warnOnSkillNameClashes: true }),
+    {
+      installAgentfileItems: options?.installAgentfileItems ?? true,
+      skipAgentfileRulesCheck: true,
+    },
+  );
   if (collector.hasErrors) {
     console.error(chalk.yellow(`  ⚠ Sync incomplete.\n${collector.summary()}`));
     return false;

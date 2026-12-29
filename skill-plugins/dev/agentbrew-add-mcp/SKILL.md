@@ -145,12 +145,12 @@ Targets:
 ## Remove
 
 ```bash
-agentbrew remove <name>          # top-level — auto-detects type, removes everywhere
-                                 #   (the `agentbrew mcp remove` wrapper was deleted — cli-removed-commands-allowlist: historical deletion note
-                                 #    in slice 5c of `delegate-mcp-to-mcpm`, PR #852)
-                                 # PR #858 wired `mcpm uninstall` + `mcpm client edit
-                                 # --remove-server` per intersection client
+agentbrew remove <server> --dry-run
+agentbrew remove <server>
 ```
+
+Use the top-level command. Preview the native entries first. Report which
+apps keep a personal entry and which lose the managed copy.
 
 ## Rules
 

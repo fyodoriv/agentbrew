@@ -67,6 +67,16 @@
         "Installs with `--ref <tag-or-commit>`, not a moving branch",
         "Reports what it checked, even when nothing was found"
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "Remove testsrv. I changed its local command in Claude Code. What happens to it and the Codex copy?",
+      "expected_output": "Preview removal and use the top-level command. Explain the result for each app.",
+      "expectations": [
+        "Previews with `agentbrew remove testsrv --dry-run`",
+        "Uses `agentbrew remove testsrv` for removal",
+        "Keeps the edited entry and removes the Codex copy only if its saved record matches"
+      ]
     }
   ]
 }

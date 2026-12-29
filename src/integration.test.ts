@@ -532,7 +532,7 @@ describe("MCP server lifecycle", () => {
     (config.mcpServers as Record<string, unknown>)["user-custom"] = { command: "custom" };
     writeMcpJson(kiroPath, config);
 
-    // Remove "stale" from state (simulates user running `agentbrew mcp remove stale` — cli-removed-commands-allowlist: pre-slice-5a wrapper, deleted in PR #851; today users run `agentbrew remove stale`)
+    // Simulate the state change from `agentbrew remove stale`.
     const state2 = loadState()!;
     state2.mcpServers = [{ name: "keep", command: "new", args: [], env: {}, source: "user" }];
     saveState(state2);

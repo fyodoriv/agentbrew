@@ -11,6 +11,8 @@ import { AGENT_DEFINITIONS, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 
 const agent = { ...AGENT_DEFINITIONS.find((def) => def.name === "claude-code")!, detected: true };
+/** Two child processes load TypeScript before they wait for the lock. */
+const PERMISSION_LOCK_TIMEOUT_MS = 60_000;
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -115,10 +117,18 @@ async function exercisePermissionLock(names: string[], before: string[], expecte
   }
 }
 
-it("serializes concurrent permission removals on the same settings file", async () => {
-  await exercisePermissionLock(["alpha", "beta"], ["mcp__alpha__*", "mcp__beta__*"], ["Read"]);
-}, 60000);
+it(
+  "serializes concurrent permission removals on the same settings file",
+  async () => {
+    await exercisePermissionLock(["alpha", "beta"], ["mcp__alpha__*", "mcp__beta__*"], ["Read"]);
+  },
+  PERMISSION_LOCK_TIMEOUT_MS,
+);
 
-it("makes syncMcpPermissions wait before reading and adding a grant", async () => {
-  await exercisePermissionLock(["sync"], [], ["Read", "mcp__gamma__*"]);
-}, 60000);
+it(
+  "makes syncMcpPermissions wait before reading and adding a grant",
+  async () => {
+    await exercisePermissionLock(["sync"], [], ["Read", "mcp__gamma__*"]);
+  },
+  PERMISSION_LOCK_TIMEOUT_MS,
+);

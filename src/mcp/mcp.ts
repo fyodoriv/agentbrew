@@ -191,6 +191,13 @@ function repairGooseText(text: string, config: GooseConfig): string {
     },
   }) as GooseConfig;
   const changed = Object.entries(raw).flatMap(([key, value]) => {
+    // A kept extension can share this section with a repaired one.
+    if (key === "extensions" && raw.extensions) {
+      return Object.entries(raw.extensions).flatMap(([name, entry]) => {
+        const span = sections.get(entry);
+        return span && !isDeepStrictEqual(entry, config.extensions?.[name]) ? [span] : [];
+      });
+    }
     const span = sections.get(value);
     return span && !isDeepStrictEqual(value, config[key]) ? [span] : [];
   });

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { getStateServers } from "../agentfile.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
@@ -10,7 +11,7 @@ import { lazyCatalogLaunches } from "../mcp/lazy-launch.js";
 import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import { requireState, saveState } from "../state.js";
-import type { AgentConfig, McpServer } from "../types.js";
+import { AGENT_DEFINITIONS, type AgentConfig, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { isMcpmAvailable, readMcpmServer } from "./mcp-delegate.js";
 import { mcpmDefinitionHint } from "./mcp-handover.js";
@@ -130,6 +131,21 @@ export async function addMcpServer(
   if (options?.reportSuccess !== false) log.success("✓", `MCP server '${name}' registered.`);
 }
 
+/** Detection can change after a write. Include recorded apps for this removal only. */
+function removalAgents(agents: AgentConfig[], manifest: Manifest, name: string): AgentConfig[] {
+  const targets = new Map(agents.map((agent) => [agent.name, agent]));
+  for (const def of AGENT_DEFINITIONS) {
+    const agent = targets.get(def.name);
+    if (agent?.excludedByAgentfiles?.length) {
+      targets.delete(def.name);
+      continue;
+    }
+    if (agent?.detected || !def.mcpConfig || !manifest.mcpEntryOwners?.[`${def.name}/${name}`]) continue;
+    if (existsSync(expandHome(def.mcpConfig))) targets.set(def.name, { ...def, detected: true });
+  }
+  return [...targets.values()];
+}
+
 function validateRemovalConfigs(agents: AgentConfig[], log: Logger): AgentConfig[] {
   const skipped = new Set<string>();
   for (const agent of getMcpTargetAgents(agents, { mcpmAvailable: false })) {
@@ -165,7 +181,7 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
   }
 
   const manifest = ctx?.manifest ?? loadManifest();
-  const agents = validateRemovalConfigs(state.agents, log);
+  const agents = validateRemovalConfigs(removalAgents(state.agents, manifest, name), log);
   const [removed] = state.mcpServers.splice(index, 1);
   state.declinedMcpServers = [...new Set([...(state.declinedMcpServers ?? []), name])];
   if (ctx) ctx.state.save(state);
@@ -190,10 +206,11 @@ export function previewMcpRemoval(name: string, ctx = createContext()): void {
   const state = ctx.state.require();
   const server = state?.mcpServers?.find((item) => item.name === name);
   if (!state || !server) return;
-  const agents = validateRemovalConfigs(state.agents, ctx.logger);
+  const manifest = ctx.manifest ?? loadManifest();
+  const agents = validateRemovalConfigs(removalAgents(state.agents, manifest, name), ctx.logger);
   pruneRemovedServer(server, agents, {
     mcpmAvailable: isMcpmAvailable(),
-    manifest: ctx.manifest ?? loadManifest(),
+    manifest,
     log: ctx.logger,
     dryRun: true,
   });

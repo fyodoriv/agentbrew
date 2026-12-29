@@ -1556,7 +1556,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // here are non-fatal: the sweep is best-effort and the drift check
   // (`checkBarePlaceholdersDrift`) will re-flag any leftovers on the next status.
   if (!dryRun) {
-    runPostSyncResilientSweep(state.agents, log, quiet);
+    runPostSyncResilientSweep(state.agents, log, quiet, rewriteGate(ownership));
     // Catalog pins are the only post-sync sweep that handles Codex TOML.
     const orcaPinNames = new Set([...orca.managedNames].filter((name) => !orca.skippedServers.has(name)));
     const orcaConfigs = orca.targets.map(({ configPath, label }) => ({
@@ -1683,9 +1683,9 @@ function runPostSyncCatalogPinSweep(
 
 /** Post-sync sweep that rewrites bare `${VAR}` to `${VAR:-}` in every detected agent's MCP config.
  *  See `src/mcp/resilient-sweep.ts` for the full rationale. */
-function runPostSyncResilientSweep(agents: AgentConfig[], log: Logger, quiet: boolean): void {
+function runPostSyncResilientSweep(agents: AgentConfig[], log: Logger, quiet: boolean, mayRewrite: SweepGate): void {
   try {
-    const results = sweepMcpConfigs({ detected: agents });
+    const results = sweepMcpConfigs({ detected: agents, mayRewrite });
     const totalFixed = results.reduce((sum, r) => sum + r.fixedCount, 0);
     if (totalFixed === 0 || quiet) return;
     log.log(

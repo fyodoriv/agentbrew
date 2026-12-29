@@ -299,6 +299,48 @@ it("removes a uvx entry after sync adds its CA bundle", async () => {
   expect(ctx.manifest.mcpEntryOwners?.["kiro/other"]).toBe(entryRecord(prior));
 });
 
+it.each(["kiro", "goose"])("keeps the placeholder spelling of a personal edit in %s", async (app) => {
+  const { agent, path, key } = fixture(app, "same");
+  const env = app === "goose" ? "envs" : "env";
+  const launch = app === "goose" ? { type: "stdio", cmd: "node" } : { command: "node" };
+  const prior = { ...launch, [env]: { MODE: "${MODE:-}" } };
+  const bare = { ...launch, [env]: { MODE: "${MODE}" } };
+  const edited = { ...bare, timeout: 42 };
+  const config = { [key]: { personal: edited, owned: bare } };
+  writeFileSync(path, app === "goose" ? yaml.dump(config) : JSON.stringify(config));
+  const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [server], catalogVersion: "0" });
+  const hash = entryRecord(prior);
+  ctx.manifest = { hashes: {}, mcpEntryOwners: { [`${app}/personal`]: hash, [`${app}/owned`]: hash } };
+  vi.mocked(isMcpmAvailable).mockReturnValue(false);
+  await syncMcpServers({}, ctx);
+  const result = yaml.load(readFileSync(path, "utf8")) as Record<string, Record<string, unknown>>;
+  expect(result[key].personal).toEqual(edited);
+  expect(result[key].owned).toEqual(prior);
+  expect(ctx.manifest.mcpEntryOwners?.[`${app}/personal`]).toBe(hash);
+});
+
+it.each([false, true])("checks a native receipt in an undetected app unless excluded (%s)", async (excluded) => {
+  const { agent, path, key, adapter } = fixture("claude-code", "same");
+  const native = { command: "node", args: ["server.js"] };
+  writeFileSync(path, JSON.stringify({ [key]: { testsrv: native } }));
+  const settings = expandHome(agent.mcpPermissionsConfig!.file);
+  mkdirSync(dirname(settings), { recursive: true });
+  const grant = "mcp__testsrv__*";
+  writeFileSync(settings, JSON.stringify({ permissions: { allow: [grant] } }));
+  agent.detected = false;
+  if (excluded) agent.excludedByAgentfiles = ["example"];
+  const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [server], catalogVersion: "0" });
+  ctx.manifest = { hashes: {}, mcpEntryOwners: { "claude-code/testsrv": entryRecord(native) } };
+  const log = vi.spyOn(ctx.logger, "log");
+  previewMcpRemoval(server.name, ctx);
+  expect(log.mock.calls.some(([line]) => String(line).includes("claude-code — would remove"))).toBe(!excluded);
+  expect(adapter.readEntries(path, key).testsrv).toEqual(native);
+  await removeMcpServer(server.name, ctx);
+  expect(adapter.readEntries(path, key).testsrv).toEqual(excluded ? native : undefined);
+  expect(JSON.parse(readFileSync(settings, "utf8")).permissions.allow).toEqual(excluded ? [grant] : []);
+  expect(agent.detected).toBe(false);
+});
+
 it("removes the native node entry and grant after mcpm becomes available", async () => {
   const { agent, path, key, adapter } = fixture("claude-code", "same");
   writeFileSync(path, "{}");

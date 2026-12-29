@@ -120,9 +120,11 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       Old launch receipts can authorize updates only.
                                                                       JSON writes merge changed entries under the lock.
                                                                       Each app records the hash of the entry it wrote.
-                                                                      CA, GitHub launcher and memory repairs update that
-                                                                      hash after a successful write. Removal checks native
-                                                                      records even after mcpm becomes available.
+                                                                      Placeholder, CA, GitHub launcher and memory repairs
+                                                                      update that hash after a successful write. Removal
+                                                                      checks a recorded native entry if its file still
+                                                                      exists, even if detection or mcpm availability
+                                                                      changed. Explicit app exclusions still apply.
                                                                       Cleanup removes obsolete wrappers before CA repair.
                                                                       A project using a wrapper keeps its existing grant.
                                                                       Project paths have separate scopes. A project warning

@@ -132,12 +132,14 @@ describe("run-goal CI fail-fast loop", () => {
     const hosted = execution.slice(execution.indexOf("## Hosted checks"));
     expect(hosted).toMatch(/push the last edit and\s+start\s+`ci-watch-fail-fast\.sh <run-id>`\s+in the background/);
     expect(hosted).toMatch(
-      /resumes the chat when a background command ends,\s+end the turn once the\s+watcher has printed its first line/,
+      /resumes the chat when a background command ends,\s+end the turn once the\s+watcher has printed `Watch registered for <head>\.` or has ended/,
     );
     expect(hosted).toMatch(/Elsewhere,\s+wait for\s+it inside the turn[\s\S]{0,40}external-waits\.md#host-routes/);
     const cases = evals.filter((e) => /pushed your last commit/.test(e.prompt));
     expect(cases).toHaveLength(1);
     expect(cases[0]?.expectations.join(" ")).toMatch(/before the first stop/);
-    expect(cases[0]?.expectations.join(" ")).toMatch(/On Claude Code ends the turn[\s\S]*On Codex waits/);
+    expect(cases[0]?.expectations.join(" ")).toMatch(
+      /On Claude Code ends the turn[\s\S]*Watch registered[\s\S]*or has ended[\s\S]*On Codex waits/,
+    );
   });
 });

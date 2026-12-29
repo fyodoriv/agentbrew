@@ -224,7 +224,7 @@ describe("attempts and blocked calls", () => {
 
     appendFileSync(join(lib, "ci-watch-fail-fast.sh"), "");
     expect(brief()).toContain(
-      "CI wait: bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh PR --repo OWNER/REPO (background, timeout 2700000)",
+      "CI wait: bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run-id> --repo OWNER/REPO (background, timeout 2700000)",
     );
 
     const inside = brief(join(checkout, "src"));

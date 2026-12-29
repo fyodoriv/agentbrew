@@ -536,7 +536,7 @@ CI job itself, and rebuild it.
   `ci-watch-fail-fast.sh <run-id>` in the background from the edited
   worktree. Do not wait for a Stop hook to ask for that proof. Where the host
   resumes the chat when a background command ends, end the turn once the
-  watcher has printed its first line for the pushed head. Elsewhere, wait for
+  watcher has printed `Watch registered for <head>.` or has ended. Elsewhere, wait for
   it inside the turn ([host routes](external-waits.md#host-routes)). The
   watcher exits on the first failure and never cancels the run. Fix it, then run the same command with `--rest` to list
   every other failure, and fold them into one push

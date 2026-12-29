@@ -669,7 +669,8 @@ function suiteForms(has, home, hostedTests) {
   if (!has("background-suite-fail-fast")) return [];
   const forms = [];
   if (existsSync(join(home, CI_WATCHER))) {
-    const watcher = `bash ~/${CI_WATCHER} PR --repo OWNER/REPO`;
+    // Only a run ID writes the pending marker that verify-before-completion reads.
+    const watcher = `bash ~/${CI_WATCHER} <run-id> --repo OWNER/REPO`;
     forms.push([`CI wait: ${watcher} (background, timeout 2700000)`, `CI: ${watcher}`]);
   }
   // Where tests run on hosted CI, a local test flag contradicts "no local tests".

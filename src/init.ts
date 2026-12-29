@@ -166,7 +166,10 @@ function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {
 }
 
 /** Print post-init summary with discovered/installed counts. */
-function printInitSummary(result: InitResult, options?: { skipInstall?: boolean; skipSync?: boolean }): void {
+function printInitSummary(
+  result: InitResult,
+  options?: { skipInstall?: boolean; skipSync?: boolean; syncFailed?: boolean },
+): void {
   const skipInstall = options?.skipInstall ?? false;
   const skipSync = options?.skipSync ?? false;
   console.log(chalk.bold("\n── Summary ─────────────────────────────────\n"));
@@ -174,7 +177,9 @@ function printInitSummary(result: InitResult, options?: { skipInstall?: boolean;
   console.log(`  ${ICON_SUCCESS} ${result.skills.size} skills discovered`);
   console.log(`  ${ICON_SUCCESS} ${result.mcpServers.length} MCP servers discovered`);
   if (!skipInstall) console.log(`  ${ICON_SUCCESS} Recommended skills + MCP servers installed`);
-  if (!skipSync) console.log(`  ${ICON_SUCCESS} Synced to all agents`);
+  if (options?.syncFailed) {
+    console.log(`  ${ICON_WARNING} Sync incomplete. Fix the error above, then run \`agentbrew sync\`.`);
+  } else if (!skipSync) console.log(`  ${ICON_SUCCESS} Synced to all agents`);
   console.log(`  ${ICON_SUCCESS} State saved to ${getStatePath()}`);
 
   const globalDir = globalAgentfileDir();
@@ -236,11 +241,10 @@ async function postInit(result: InitResult, options?: { skipInstall?: boolean; s
     await install(undefined, { recommended: true });
   }
 
-  if (!options?.skipSync) {
-    await autoSync({ installAgentfileItems: !options?.skipInstall });
-  }
+  const syncFailed =
+    !options?.skipSync && (await autoSync({ installAgentfileItems: !options?.skipInstall })) === false;
 
-  printInitSummary(result, options);
+  printInitSummary(result, { ...options, syncFailed });
 }
 
 /**

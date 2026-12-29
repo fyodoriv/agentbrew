@@ -361,9 +361,12 @@ function reportSyncPreview(collector: SyncErrorCollector): void {
  * Runs a list of sync modules sequentially, collecting errors so one failure
  * does not abort the rest. Real sync saves errors for `agentbrew status`.
  */
-export async function runSyncWithErrorCollection(modules: SyncModule[], options?: SyncRunnerOptions): Promise<void> {
+export async function runSyncWithErrorCollection(
+  modules: SyncModule[],
+  options?: SyncRunnerOptions,
+): Promise<SyncErrorCollector> {
   const startedAt = Date.now();
-  await runWithPreparedState(options, async (pins) => {
+  return runWithPreparedState(options, async (pins) => {
     const collector = new SyncErrorCollector();
     for (const { name, fn } of modules) {
       try {
@@ -375,7 +378,7 @@ export async function runSyncWithErrorCollection(modules: SyncModule[], options?
     }
     if (options?.dryRun) {
       reportSyncPreview(collector);
-      return;
+      return collector;
     }
     saveSyncErrors(collector, options?.syncModules);
     if (collector.hasErrors) {
@@ -388,6 +391,7 @@ export async function runSyncWithErrorCollection(modules: SyncModule[], options?
       reportPostSyncDrift();
       maybeMeasureContextBudgetAfterSync();
     }
+    return collector;
   });
 }
 
@@ -488,11 +492,16 @@ export function buildSyncModules(
  * Post-mutation auto-sync: runs all sync categories quietly after state changes
  * (e.g. install, add, remove) so all agents stay in sync automatically.
  */
-export async function autoSync(options?: { installAgentfileItems?: boolean }): Promise<void> {
+export async function autoSync(options?: { installAgentfileItems?: boolean }): Promise<boolean> {
   console.log(chalk.dim("\n  Syncing to all agents..."));
-  await runSyncWithErrorCollection(buildSyncModules({ quiet: true }, { warnOnSkillNameClashes: true }), {
+  const collector = await runSyncWithErrorCollection(buildSyncModules({ quiet: true }, { warnOnSkillNameClashes: true }), {
     installAgentfileItems: options?.installAgentfileItems ?? true,
     skipAgentfileRulesCheck: true,
   });
+  if (collector.hasErrors) {
+    console.error(chalk.yellow(`  ⚠ Sync incomplete.\n${collector.summary()}`));
+    return false;
+  }
   console.log(chalk.dim("  ✓ Synced."));
+  return true;
 }

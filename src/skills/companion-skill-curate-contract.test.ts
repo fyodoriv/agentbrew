@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ const skill = readFileSync(join(root, "SKILL.md"), "utf8");
 const processDoc = readFileSync(join(root, "references/process.md"), "utf8");
 const snippets = [...processDoc.matchAll(/```bash\n([\s\S]*?)```/g)].map((match) => match[1]);
 
-function audit(snippet: string) {
+function audit(snippet: string, shell = "bash") {
   const dir = mkdtempSync(join(tmpdir(), "curate-"));
   try {
     mkdirSync(join(dir, "companion-skill-curate"));
@@ -22,7 +22,7 @@ function audit(snippet: string) {
     const inventory = skill.match(/^> (\S+\/inventory\.tsv)$/m)?.[1];
     expect(inventory).toBeDefined();
     writeFileSync(join(dir, String(inventory).replace(/^\/tmp\//, "")), `${rows.join("\n")}\n`);
-    return execFileSync("/bin/bash", ["-eo", "pipefail", "-c", snippet.replaceAll("/tmp/", "./")], {
+    return execFileSync(shell, ["-eo", "pipefail", "-c", snippet.replaceAll("/tmp/", "./")], {
       cwd: dir,
       encoding: "utf8",
       env: { PATH: "/usr/bin:/bin" },
@@ -33,10 +33,12 @@ function audit(snippet: string) {
 }
 
 it("counts exact duplicates in the inventory from step one", () => {
+  expect(skill).not.toContain("read -r label path;");
   expect(audit(snippets[0]).trim()).toBe("2 review");
 });
 
-it("clusters only frontmatter and names without Bash 4 associative arrays", () => {
+const shells = spawnSync("zsh", ["--version"]).status === 0 ? ["bash", "zsh"] : ["bash"];
+it.each(shells)("clusters only frontmatter and names under %s", (shell) => {
   expect(snippets[1]).not.toContain("declare -A");
-  expect(audit(snippets[1])).toContain("cluster=security-scan count=4 skills=a/review,b/review,b/check,b/scan");
+  expect(audit(snippets[1], shell)).toContain("cluster=security-scan count=4 skills=a/review,b/review,b/check,b/scan");
 });

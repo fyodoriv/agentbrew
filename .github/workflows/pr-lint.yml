@@ -72,6 +72,11 @@ jobs:
       - name: Check the browser skill against a fake debug port
         run: node --test scripts/browser-check.test.mjs
 
+      - name: Check install and skill curation
+        run: |
+          command -v zsh || sudo apt-get install -y zsh
+          npx vitest run src/commands/cli-install.test.ts src/skills/companion-skill-curate-contract.test.ts
+
       - name: Lint
         run: npm run lint
 

@@ -358,6 +358,13 @@ describe("registerInstallCommand", () => {
   });
 
   describe("legacy flag install (--command, --url, --git)", () => {
+    it("explains how to pass server options after --", async () => {
+      const writeErr = vi.fn();
+      const cmd = buildInstallProgram().commands[0].configureOutput({ writeErr });
+      await expect(cmd.parseAsync("node test srv -c node -a server.js --port 3000".split(" "))).rejects.toThrow();
+      expect(writeErr).toHaveBeenCalledWith(expect.stringContaining("-- node server.js --port 3000"));
+    });
+
     it("installs MCP server with --command", async () => {
       const program = buildInstallProgram();
       await program.parseAsync(["node", "test", "install", "my-server", "--command", "npx"]);

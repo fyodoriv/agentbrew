@@ -38,4 +38,5 @@ The skill does not read `.tasksmd.json`: check it yourself. If two files differ,
 - Invalid backend config: stop and report the error. Do not fall back to `TASKS.md`.
 
 For an issues-backed repo, read "TASKS.md" in the rest of this skill as "the
-issue queue", and "remove the task block" as "`Closes #N` in the PR".
+issue queue", and "remove the task block" as "close the issue as the
+**Complete** line above says".

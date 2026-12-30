@@ -115,26 +115,27 @@ def locked(log: Path):
 
 
 def write(log: Path, row: dict) -> None:
-    """Replace the line for row's goal, or append one. Write atomically."""
-    kept = []
-    if log.exists():
+    """Replace the line for row's goal, or append one. Lock, then write atomically."""
+    with locked(log):
+        kept = []
+        if log.exists():
+            try:
+                old = log.read_text(encoding="utf-8")
+            except OSError as e:
+                raise RecordError(f"cannot read goal record {log}: {e.strerror}") from e
+            kept = [line for line in old.splitlines() if line.strip() and line_goal(line) != row["goal"]]
+        kept.append(json.dumps(row, separators=(",", ":")))
         try:
-            old = log.read_text(encoding="utf-8")
+            fd, tmp = tempfile.mkstemp(prefix=".goal-retros.", dir=str(log.parent))
         except OSError as e:
-            raise RecordError(f"cannot read goal record {log}: {e.strerror}") from e
-        kept = [line for line in old.splitlines() if line.strip() and line_goal(line) != row["goal"]]
-    kept.append(json.dumps(row, separators=(",", ":")))
-    try:
-        fd, tmp = tempfile.mkstemp(prefix=".goal-retros.", dir=str(log.parent))
-    except OSError as e:
-        raise RecordError(f"cannot write goal record {log}: {e.strerror}") from e
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write("\n".join(kept) + "\n")
-        os.replace(tmp, log)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+            raise RecordError(f"cannot write goal record {log}: {e.strerror}") from e
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("\n".join(kept) + "\n")
+            os.replace(tmp, log)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
 
 
 def main() -> int:
@@ -159,9 +160,7 @@ def main() -> int:
                 raise RecordError("--goal must be a short id (4 to 16 letters, digits, - or _), not the goal text")
             goal, outcome = args.goal, args.outcome
         row = {"goal": goal, "finished": args.finished, "outcome": outcome, "skill_edits": args.skill_edits}
-        log = Path(args.log)
-        with locked(log):
-            write(log, row)
+        write(Path(args.log), row)
     except RecordError as e:
         print(f"record-goal: {e}; nothing written", file=sys.stderr)
         return 1

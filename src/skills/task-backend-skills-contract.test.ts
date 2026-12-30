@@ -63,4 +63,9 @@ describe("every task-backend.md copy", () => {
     expect(rule(copies[0])).toContain("`Closes owner/queue#12`");
     expect(new Set(copies.map(rule)).size).toBe(1);
   });
+
+  // A second short form elsewhere in a copy would send the agent back to the bare number.
+  it("names `Closes #N` once, on the closing line that the rule follows", () => {
+    for (const path of copies) expect(read(path).match(/Closes #N/g), path).toHaveLength(1);
+  });
 });

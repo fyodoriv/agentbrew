@@ -203,6 +203,7 @@ Effort is fixed at launch. After reset, leave workers paused or run `RESUME_EFFO
 If pause or resume reports `Pause not confirmed`, inspect the chat before
 repairing `paused.tmp` or an unreadable `paused` receipt. Both commands skip
 that worker and exit with status 1. They do not repeat the checkpoint.
+Both `STOPPED` and `WRAPPED` end the need to pause, and `resume` continues a `STOPPED` worker once it is idle, waiting or done, even with a damaged receipt.
 
 An uncertain answer in answers/ needs manual reconciliation before retry. A lost create or resume receipt leaves a reservation under workers/. Inspect the worktree and chat in Orca before repairing it. Automatic pacing gives each sprint call 180 seconds. On a timeout it sends SIGTERM, then SIGKILL after 10 seconds, and removes the `lock/` the call left, and a failed run never stops the pause or reap of the other runs: pacing reports the failed run names and ends with "Quota check incomplete" after the other runs are handled. If a coordinator dies holding lock/, verify its command and child sends have ended before removing that empty directory. Keep the sprint directory until every PR and local change has a recorded disposition. Report results with the quota samples, PR links, CI state and first remaining step.
 

@@ -119,6 +119,10 @@ def view(repo, number):
     )
 
 
+def worktree_name(receipt):
+    return "pickup-" + re.sub(r"[^A-Za-z0-9._-]+", "-", receipt.name)
+
+
 def recover(receipt):
     """Match the exact create name in Orca's repo-id::path agent records."""
     matches = {}
@@ -127,7 +131,7 @@ def recover(receipt):
         if not isinstance(identity, str):
             continue
         tree = identity.partition("::")[2]
-        if Path(tree).is_absolute() and Path(tree).name == f"pickup-{receipt.name}":
+        if Path(tree).is_absolute() and Path(tree).name == worktree_name(receipt):
             matches.setdefault(tree, []).append(agent["state"])
     if len(matches) != 1:
         return None
@@ -216,7 +220,7 @@ def launch(repo, number, receipt, selector, host, options):
             "--repo",
             f"id:{selector}",
             "--name",
-            f"pickup-{receipt.name}",
+            worktree_name(receipt),
             "--issue",
             str(number),
             "--surface",

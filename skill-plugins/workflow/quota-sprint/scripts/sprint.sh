@@ -207,11 +207,6 @@ wait_sends() {
 for worker in workers/*; do
   [[ -s $worker/path && -s $worker/repo ]] || { echo "Inspect uncertain launch: $worker"; continue; }
   [[ ! -e $worker/reaped ]] || { echo "Reaped $worker"; continue; }
-  if [[ $action == pause || $action == resume ]] && ! pause_receipt; then
-    echo "Pause not confirmed for $worker" >&2
-    uncertain=1
-    continue
-  fi
   path=$(cat "$worker/path")
   if [[ $action == collect ]]; then
     [[ -d $path ]] || { echo "Missing worktree: $worker"; continue; }
@@ -224,10 +219,22 @@ for worker in workers/*; do
   fi
   row=$(jq -c --arg host "$host" --arg path "$path" '[.[]|select(.kind=="chat" and .agent==$host and (.worktreeId//""|endswith("::"+$path)))]|if length==1 then first else null end' <<< "$agents")
   id=$(jq -r '.orcaSessionId // empty' <<< "$row")
-  [[ -n $id ]] || { echo "No confirmed session: $worker"; continue; }
   status=$(jq -r '.state' <<< "$row")
   msg=$(jq -r '.lastAssistantMessage // ""' <<< "$row")
   last=${msg##*$'\n'}
+  if [[ $action == pause || $action == resume ]]; then
+    # A continuation owns the next turn. Its predecessor's receipt is obsolete.
+    [[ ! -e $worker/resume-attempt ]] || continue
+    [[ $last != WRAPPED ]] || continue
+    if [[ $last == STOPPED ]]; then
+      [[ $action == resume ]] || continue
+    elif ! pause_receipt; then
+      echo "Pause not confirmed for $worker" >&2
+      uncertain=1
+      continue
+    fi
+  fi
+  [[ -n $id ]] || { echo "No confirmed session: $worker"; continue; }
   echo "$worker $status"
   case "$action" in
     tick)
@@ -243,7 +250,7 @@ for worker in workers/*; do
     pause|broadcast)
       [[ $status != 'done' && $last != STOPPED && $last != WRAPPED ]] || continue
       if [[ $action == pause ]]; then
-        [[ ! -e $worker/paused && ! -e $worker/resume-attempt ]] || continue
+        [[ ! -e $worker/paused ]] || continue
         pause_worker &
       else
         send "$id" "${1:?provide broadcast message}" &
@@ -252,13 +259,16 @@ for worker in workers/*; do
       names+=("$worker")
       if (( ${#pids[@]} >= 8 )); then wait_sends; fi ;;
     resume)
-      [[ ! -e $worker/resume-attempt && $last == STOPPED ]] || continue
+      [[ $last == STOPPED ]] || continue
       case "$status" in working|waiting|idle|done) ;; *) continue ;; esac
       if [[ $status == working ]]; then
         echo "Orca still reports working. Verify the turn ended before resuming."
-        [[ -s $worker/paused ]] || continue
-        request=$(cat "$worker/paused")
-        [[ $request != unavailable ]] || continue
+        if ! pause_receipt || [[ ! -s $worker/paused ]] ||
+          ! request=$(cat "$worker/paused") || [[ $request == unavailable ]]; then
+          echo "Pause not confirmed for $worker" >&2
+          uncertain=1
+          continue
+        fi
         if ! "$timer" 10 orca agent wait "$request" --timeout 8 --json >/dev/null; then continue; fi
       fi
       [[ -f host ]] || : "${MODEL:?set MODEL}"

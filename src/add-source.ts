@@ -35,6 +35,7 @@ interface RegisterSourceArgs {
   state: AgentBrewState;
   source: string;
   sourceType: Source["type"];
+  cachePath?: string;
   skillName?: string;
   origin?: "user" | "agentfile" | "catalog";
   bootstrapScript?: string;
@@ -452,7 +453,7 @@ function registerSource(args: RegisterSourceArgs): void {
     // appears, but the safe default is "first writer wins."
   } else {
     if (!state.sources) state.sources = [];
-    state.sources.push({
+    const entry: Source = {
       url: source,
       type: sourceType,
       skillsInstalled: skillName ? [skillName] : [],
@@ -460,7 +461,9 @@ function registerSource(args: RegisterSourceArgs): void {
       addedAt: new Date().toISOString(),
       origin,
       ...(bootstrapScript ? { bootstrapScript } : {}),
-    });
+    };
+    if (args.cachePath) keepLinkedSkills(state, entry, args.cachePath);
+    state.sources.push(entry);
   }
 }
 
@@ -514,21 +517,9 @@ function validateLocalSource(source: string, sourceType: Source["type"]): boolea
 }
 
 /** Handle remote source that was successfully cloned with items. Returns true if handled. */
-function handleClonedRemoteSource(
-  state: AgentBrewState,
-  source: string,
-  sourceType: Source["type"],
-  indexedSource: IndexedSource,
-  options: AddSourceOptions,
-): boolean {
-  registerSource({
-    state,
-    source,
-    sourceType,
-    skillName: options.skill,
-    origin: options.origin,
-    bootstrapScript: indexedSource.bootstrapScript,
-  });
+function handleClonedRemoteSource(args: RegisterSourceArgs, indexedSource: IndexedSource): boolean {
+  const { state, source } = args;
+  registerSource({ ...args, bootstrapScript: indexedSource.bootstrapScript });
   const targetSource = getStateSources(state).find((s) => s.url === source);
   if (targetSource) {
     targetSource.availableItems = indexedSource.items;
@@ -588,18 +579,21 @@ export async function addSource(source: string, options: AddSourceOptions): Prom
       addedAt: "",
     });
     maybeRunSkillsCliDelegation(source, options, state, clonedItems?.items, cachePath);
-    if (clonedItems) return handleClonedRemoteSource(state, source, sourceType, clonedItems, options);
+    if (clonedItems) {
+      return handleClonedRemoteSource(
+        { state, source, sourceType, cachePath, skillName: options.skill, origin: options.origin },
+        clonedItems,
+      );
+    }
     if (!delegateRemoteSkill(source, options, wantsNonSkill, state)) return false;
   }
 
   return finalizeSource({ state, source, sourceType, isRemote, wantsNonSkill, options });
 }
 
-/** Select the skills of a local folder that are linked already, so no sync removes them. */
-function keepLinkedSkills(state: AgentBrewState, source: Source): void {
-  const linked = linkedSkillNames(expandHome(source.url), state.agents ?? []).filter(
-    (name) => !source.skillsInstalled.includes(name),
-  );
+/** Keep skills linked from a local folder or a Git cache after tracking resumes. */
+function keepLinkedSkills(state: AgentBrewState, source: Source, root: string): void {
+  const linked = linkedSkillNames(root, state.agents ?? []).filter((name) => !source.skillsInstalled.includes(name));
   if (linked.length === 0) return;
   source.skillsInstalled.push(...linked);
   console.log(chalk.dim(`  Kept linked skill(s): ${linked.join(", ")}`));
@@ -631,7 +625,7 @@ async function finalizeSource(args: {
     return false;
   }
 
-  if (sourceType === "local") keepLinkedSkills(state, targetSource);
+  if (sourceType === "local") keepLinkedSkills(state, targetSource, expandHome(targetSource.url));
   const items = indexAndLockSource(source, targetSource, isRemote, options.skill);
   if (saveState(state) === false) return false;
 

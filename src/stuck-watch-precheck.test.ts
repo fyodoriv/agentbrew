@@ -99,6 +99,28 @@ describe("stuck watch precheck", () => {
     expect(precheck().status).toBe(expected);
   });
 
+  it.each([undefined, "stuckQueuedMinutes: '60'\n"])("uses quiet defaults with state %j", (state) => {
+    if (state !== undefined) {
+      mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+      writeFileSync(join(dir, ".config", "agentbrew", "state.yaml"), state);
+    }
+    fake("heavy-run", "echo 'free: 0/1 slots busy'");
+    seed([
+      agent("working", 14),
+      { ...agent("working", 60, "s2"), children: [{ state: "working" }] },
+      agent("waiting", 200, "s3"),
+    ], [worker("ready", "live", "s2"), worker("ready", "live", "s3")]);
+    const env = checkEnv(1, { STUCK_WATCH_HEAVY_RUN: join(dir, "heavy-run") });
+    const list = spawnSync(process.execPath, [script, "--list", "--dry-run"], { env, encoding: "utf8" });
+    const watch = spawnSync(process.execPath, [script, "--scheduled", "--dry-run"], { env, encoding: "utf8" });
+    expect(list.status).toBe(RUN);
+    expect(list.stdout.trim()).toBe("nothing is stuck");
+    expect(watch.status).toBe(SKIP);
+    expect(existsSync(statePath())).toBe(false);
+    expect(existsSync(logPath())).toBe(false);
+    expect(list.stderr + watch.stderr).toBe("");
+  });
+
   it.each(["0", "4", "721", "9".repeat(400), "text", ""])("falls back for out-of-range limits", (value) => {
     mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
     writeFileSync(

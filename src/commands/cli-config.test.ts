@@ -53,8 +53,9 @@ describe("agentbrew config", () => {
   });
 
   it("shows every setting with its value, source, and allowed values", async () => {
-    const { out, exitCode } = await run("config");
+    const { out, err, exitCode } = await run("config");
     expect(exitCode).toBe(0);
+    expect(err).toBe("");
     expect(out).toMatch(/claudePermissions\s+manage \(default\)\s+manage \| keep/);
     expect(out).toMatch(/skillInstallMode\s+auto \(default\)\s+auto \| delegate \| native/);
     expect(out).toContain("agentbrew config set <key> <value>");

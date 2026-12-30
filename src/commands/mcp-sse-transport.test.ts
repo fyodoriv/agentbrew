@@ -8,7 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The commands, the registry mapping and the MCP writes run for real, in the scratch HOME.
 
 import { resolveRegistryServer } from "../adapters/mcp-registry.js";
+import { keepNewMcpOwners, withMcpDefinitions } from "../agentfile-mcp-owners.js";
+import { buildEntry } from "../agentfile-mutate.js";
 import { installMcpServer } from "../catalog/install-other.js";
+import { loadCatalog } from "../catalog/types.js";
 import { requireState, saveState } from "../state.js";
 import { syncMcpServers } from "../sync/mcp-sync.js";
 import { AGENT_DEFINITIONS, type McpServer } from "../types.js";
@@ -189,4 +192,58 @@ it("leaves the entries of an old record as they are on disk", async () => {
   await syncMcpServers({ quiet: true });
 
   for (const [name, entry] of Object.entries(onDisk)) expect(readEntry(name)).toEqual(entry);
+});
+
+describe("an entry that an app without SSE already has", () => {
+  it.each(REFUSES)("stays in %s through sync --prune", async (name) => {
+    start([], [name]);
+    await agentbrew("mcp", "add", "s", "--url", URL_SSE);
+    const before = readEntry(name);
+    expect(before).toBeDefined();
+    await agentbrew("mcp", "add", "s", "--url", URL_SSE, "--transport", "sse");
+
+    await syncMcpServers({ quiet: true, prune: true });
+
+    expect(readEntry(name)).toEqual(before);
+    expect(printed().filter((line) => line.includes("Skipping") && line.includes("stays"))).not.toEqual([]);
+  });
+});
+
+it("writes an SSE server in full when only the form differs from the catalog", () => {
+  const shipped = loadCatalog().mcp_servers.find((server) => server.url);
+  if (!shipped) throw new Error("the catalog has no URL server");
+  const saved = {
+    ...shipped,
+    command: shipped.command ?? "",
+    args: shipped.args ?? [],
+    env: shipped.env ?? {},
+    source: "user",
+  } as McpServer;
+
+  expect(buildEntry(saved)).toBe(shipped.name);
+  expect(buildEntry({ ...saved, transport: "sse" })).toMatchObject({ name: shipped.name, transport: "sse" });
+});
+
+describe("an HTTP definition that comes back", () => {
+  const http = { command: "", args: [], env: {}, url: URL_SSE };
+  const sse = (): McpServer => ({ name: "s", ...http, transport: "sse", source: "agentfile" });
+
+  it("replaces the SSE mark of an Agentfile owner", () => {
+    const next = withMcpDefinitions(sse(), new Map([["/a/Agentfile.yaml", http]]));
+    expect(next?.transport).toBeUndefined();
+  });
+
+  it("replaces the SSE mark with the personal settings", () => {
+    const saved = { ...sse(), declaredBy: ["/a/Agentfile.yaml"], personalSettings: { ...http, source: "user" } };
+    expect(withMcpDefinitions(saved as McpServer, new Map())?.transport).toBeUndefined();
+  });
+
+  it("replaces the SSE mark when only a newer owner is left", () => {
+    const older = "/a/Agentfile.yaml";
+    const newer = "/b/Agentfile.yaml";
+    const target = { ...sse(), declaredBy: [newer, older], fallbackSettings: { [newer]: http } } as McpServer;
+
+    expect(keepNewMcpOwners(target, { ...sse(), declaredBy: [older] } as McpServer)).toBe(true);
+    expect(target.transport).toBeUndefined();
+  });
 });

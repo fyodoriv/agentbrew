@@ -259,7 +259,9 @@ async function postInit(result: InitResult, options?: { skipInstall?: boolean; s
   // for users with pre-existing config too, not just brand-new machines.
   const installFailed = !options?.skipInstall && (await recommendedInstallFailed());
 
-  const syncFailed = !options?.skipSync && (await autoSync({ installAgentfileItems: !options?.skipInstall })) === false;
+  const syncFailed =
+    !options?.skipSync &&
+    (await autoSync({ installAgentfileItems: !options?.skipInstall, projectAgentfile: true })) === false;
 
   printInitSummary(result, { ...options, installFailed, syncFailed });
 }

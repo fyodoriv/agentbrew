@@ -38,6 +38,8 @@ interface SyncRunnerOptions {
   skipGlobalAgentfile?: boolean;
   compact?: boolean;
   installAgentfileItems?: boolean;
+  /** True for the sync after a command: it changes only what the command named. */
+  skipProjectAgentfile?: boolean;
   dryRun?: boolean;
   agentfilePath?: string;
   agentfileBaseDir?: string;
@@ -221,7 +223,9 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
     }
   }
 
-  const projectResult = applyProjectAgentfile(options, installAgentfileItems, dryRun, virtualState);
+  const projectResult = options?.skipProjectAgentfile
+    ? undefined
+    : applyProjectAgentfile(options, installAgentfileItems, dryRun, virtualState);
 
   warnOtherAgentfileRules(options, virtualState);
 
@@ -492,14 +496,20 @@ export function buildSyncModules(
 /**
  * Post-mutation auto-sync: runs all sync categories quietly after state changes
  * (e.g. install, add, remove) so all agents stay in sync automatically.
+ * It does not apply the Agentfile of the current folder unless `projectAgentfile`
+ * asks: `install one-thing` must not add what a project declares.
  */
-export async function autoSync(options?: { installAgentfileItems?: boolean }): Promise<boolean> {
+export async function autoSync(options?: {
+  installAgentfileItems?: boolean;
+  projectAgentfile?: boolean;
+}): Promise<boolean> {
   console.log(chalk.dim("\n  Syncing to all agents..."));
   const collector = await runSyncWithErrorCollection(
     buildSyncModules({ quiet: true }, { warnOnSkillNameClashes: true }),
     {
       installAgentfileItems: options?.installAgentfileItems ?? true,
       skipAgentfileRulesCheck: true,
+      skipProjectAgentfile: !options?.projectAgentfile,
     },
   );
   if (collector.hasErrors) {

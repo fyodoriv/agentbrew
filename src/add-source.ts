@@ -21,6 +21,7 @@ import { requireState, saveState } from "./state.js";
 import { writeOwnedCommand } from "./sync/command-source-files.js";
 import { addMcpServer } from "./sync/mcp-sync.js";
 import { loadSharedRules, saveSharedRules } from "./sync/rules-sync.js";
+import { linkedSkillNames } from "./sync/skills-sync.js";
 import type { AgentBrewState, SkillSourceDir, Source, SourceItem } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
@@ -594,6 +595,16 @@ export async function addSource(source: string, options: AddSourceOptions): Prom
   return finalizeSource({ state, source, sourceType, isRemote, wantsNonSkill, options });
 }
 
+/** Select the skills of a local folder that are linked already, so no sync removes them. */
+function keepLinkedSkills(state: AgentBrewState, source: Source): void {
+  const linked = linkedSkillNames(expandHome(source.url), state.agents ?? []).filter(
+    (name) => !source.skillsInstalled.includes(name),
+  );
+  if (linked.length === 0) return;
+  source.skillsInstalled.push(...linked);
+  console.log(chalk.dim(`  Kept linked skill(s): ${linked.join(", ")}`));
+}
+
 /** Register, index, install non-skills, lock, and save a source. */
 async function finalizeSource(args: {
   state: AgentBrewState;
@@ -620,6 +631,7 @@ async function finalizeSource(args: {
     return false;
   }
 
+  if (sourceType === "local") keepLinkedSkills(state, targetSource);
   const items = indexAndLockSource(source, targetSource, isRemote, options.skill);
   if (saveState(state) === false) return false;
 

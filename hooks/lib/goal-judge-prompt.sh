@@ -44,6 +44,8 @@ contract_text() {
     /^#/ { skip = 0 }
     skip { next }
     l ~ /^[-*_ ]*judged paths:/ { next }
+    # Not part of the frozen contract hash, so judges never read it (issue 3222).
+    /^[-*_ \t]*Judged path moved:/ { next }
     l ~ /^[-*_ ]*judges:/ { print; next }
     # Ignore reviewer counts when detecting scores. Print the original line.
     { gsub(/(^|[^a-z])(at least|at most|no fewer than|no less than) +([0-9]+|one|two|three|four|five|six|seven|eight|nine|ten) +judges?([^a-z]|$)/, " judges ", l) }
@@ -152,6 +154,33 @@ if [ "$PATHS_FILE" != "$CONTRACT" ]; then
       exit 2
     }
   fi
+  # Proof of each folder, for a later rename (issue #3222). A new frozen list
+  # starts new proofs; a saved proof is never replaced.
+  IDS_FILE="${CONTRACT%.contract.md}.pathids"
+  ids=""
+  [ -n "$saved" ] && [ -f "$IDS_FILE" ] && ids="$(<"$IDS_FILE")"
+  new_ids="$ids"
+  while IFS= read -r p; do
+    p="${p#- }"; p="${p%/}"
+    # Only a folder with .git can be the top of a work tree; skip the child for the rest.
+    [ -d "$p" ] && [ ! -L "$p" ] && [ -e "$p/.git" ] && [[ "$new_ids"$'\n' != *$'\t'"$p"$'\n'* ]] || continue
+    line="$(bash "$LIB/goal-state.sh" --proof "$p")" || continue
+    new_ids="${new_ids:+$new_ids$'\n'}$line"
+  done <<<"$PATHS"
+  if [ "$new_ids" != "$ids" ] || { [ -z "$saved" ] && [ -f "$IDS_FILE" ]; }; then
+    { printf '%s\n' "$new_ids" >"$IDS_FILE.tmp.$$" && mv -f "$IDS_FILE.tmp.$$" "$IDS_FILE"; } 2>/dev/null || {
+      rm -f "$IDS_FILE.tmp.$$"
+      printf 'goal-judge-prompt: cannot save the folder proofs to %s; a later rename will be refused\n' "$IDS_FILE" >&2
+    }
+  fi
+fi
+MOVED_NOTE=""
+if [[ "$(<"$CONTRACT")" == *"Judged path moved:"* ]]; then
+  before="$PATHS"
+  PATHS="$(bash "$LIB/goal-state.sh" --moved "$CONTRACT" <<<"$before")" || exit 2
+  PATHS="$(sed 's/^/- /' <<<"$PATHS")"
+  gone="$(printf '%s\n' "$before" | while IFS= read -r p; do grep -qxF -- "$p" <<<"$PATHS" || printf '%s\n' "${p#- }"; done)"
+  [ -z "$gone" ] || MOVED_NOTE=$'\n\nRenamed during the goal (proven: same folder and repository), so no longer at the old path:\n'"$gone"
 fi
 
 # Warn only for explicit, disjoint kinds. Keep stderr out of the signed prompt.
@@ -214,7 +243,7 @@ $OWNER_TEXT
 
 Goal contract (written by the runner):
 
-$(contract_text "$CONTRACT")
+$(contract_text "$CONTRACT")$MOVED_NOTE
 
 End your answer with this block, once, with your score filled in, and nothing after it:
 

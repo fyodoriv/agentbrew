@@ -11,6 +11,20 @@
 #        bash goal-state.sh --unjudged <contract path> [judge dir]
 #            reads changed files (absolute paths, one per line) on stdin and
 #            prints each one that no judged path covers (issue #1403)
+#        bash goal-state.sh --moved <contract path>
+#            reads judged paths on stdin and prints them with each declared,
+#            proven rename applied (issue #3222)
+#        bash goal-state.sh --proof <folder>
+#            prints the proof line for a folder that is the top of a git work
+#            tree with a commit; goal-judge-prompt.sh saves it in round 1
+#
+# Renamed judged folder (issue #3222): the contract line
+# `Judged path moved: <old> -> <new>` counts only when <old> is gone and <new>
+# is the same folder (device and inode, which a move keeps and a copy or a
+# clone does not), the top of a git work tree, with the same root commit and
+# the round-1 HEAD commit. <session>.pathids, beside <session>.paths, keeps
+# those facts, one `dev:ino<TAB>roots<TAB>head<TAB>path` line per path. A move
+# to another file system changes the inode and stays blocked.
 #
 # Unjudged files: a judged path covers a file when it is the file or a
 # folder above it (symlinks resolved). A changed file that no longer exists,
@@ -137,9 +151,76 @@ if [ "${1:-}" = "--rubric-sha" ]; then
 fi
 if [ "${1:-}" = "--file-sha" ]; then
   [ -f "${2:-}" ] || { echo "goal-state: file missing: ${2:-}" >&2; exit 2; }
-  sha16 <"$2"
+  # A rename declaration is added after round 1, so it is not part of the
+  # frozen contract; the judge prompt drops the line too (issue #3222).
+  if [[ "$(<"$2")" == *"Judged path moved:"* ]]; then
+    awk '!/^[-*_ \t]*Judged path moved:/' "$2" | sha16
+  else
+    sha16 <"$2"
+  fi
   exit 0
 fi
+
+proof() { # folder -> "dev:ino<TAB>roots<TAB>head<TAB>folder"
+  local d="$1" head roots node
+  [ -d "$d" ] && [ ! -L "$d" ] || return 1
+  [ "$(git -C "$d" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || return 1
+  [ -z "$(git -C "$d" rev-parse --show-prefix 2>/dev/null)" ] || return 1
+  head="$(git -C "$d" rev-parse --verify -q HEAD)" || return 1
+  roots="$(git -C "$d" rev-list --max-parents=0 HEAD | LC_ALL=C sort | tr '\n' ' ')" || return 1
+  node="$(perl -e 'my @s = lstat($ARGV[0]) or exit 1; print "$s[0]:$s[1]"' "$d")" || return 1
+  printf '%s\t%s\t%s\t%s\n' "$node" "$roots" "$head" "$d"
+}
+
+refuse() { # old, new, why
+  local undo="remove the 'Judged path moved:' line"
+  [ -e "$1" ] || undo="$undo and move the folder back to $1"
+  printf "goal-state: cannot accept 'Judged path moved: %s -> %s': %s; %s, or write Goal result: partly met (<why>) in the retro\n" "$1" "$2" "$3" "$undo" >&2
+  return 2
+}
+
+# stdin: judged paths, with or without "- ". stdout: the same paths, renames
+# applied. A declaration for a path that is not judged does nothing.
+moved() { # contract
+  local contract="$1" rows p cur next hops saved now ids="" old_ids="${1%.contract.md}.pathids"
+  local paths_file="${1%.contract.md}.paths" owner_file="${1%.contract.md}.owner.md"
+  rows="$(awk -v home="$HOME" '
+    function clean(x) { sub(/^[[:space:]`]+/, "", x); sub(/[[:space:]`]+$/, "", x)
+      if (substr(x, 1, 1) == "~") x = home substr(x, 2)
+      sub(/\/+$/, "", x); return x }
+    match($0, /^[-*_ \t]*Judged path moved:[*_ ]*/) { n = split(substr($0, RLENGTH + 1), a, " -> ")
+      o = clean(a[1]); t = clean(a[2])
+      if (n != 2 || substr(o, 1, 1) != "/" || substr(t, 1, 1) != "/") { bad = "write it as: Judged path moved: <old> -> <new>, with full paths" }
+      else if (seen[o]++) { bad = "two declarations for " o }
+      else print o "\t" t }
+    END { if (bad != "") { print "goal-state: cannot accept a Judged path moved line: " bad > "/dev/stderr"; exit 2 } }
+  ' "$contract")" || return 2
+  [ -n "$rows" ] || { sed 's/^- //'; return 0; }
+  # A proof counts only beside the frozen list it was saved with.
+  if [ -s "$paths_file" ] && [ ! "$owner_file" -nt "$paths_file" ] && [ -f "$old_ids" ]; then ids="$(<"$old_ids")"; fi
+  while IFS= read -r p; do
+    p="${p#- }"; p="${p/#\~/$HOME}"
+    [ -n "$p" ] || continue
+    cur="${p%/}"; hops=0
+    while next="$(printf '%s\n' "$rows" | P="$cur" awk -F'\t' '$1 == ENVIRON["P"] { print $2; exit }')"; [ -n "$next" ]; do
+      [ ! -e "$cur" ] && [ ! -L "$cur" ] || { refuse "$cur" "$next" "$cur still exists, so nothing was renamed"; return 2; }
+      cur="$next"; hops=$((hops + 1))
+      [ "$hops" -le 20 ] || { refuse "$p" "$cur" "the declarations form a loop"; return 2; }
+    done
+    if [ "$hops" = 0 ]; then printf '%s\n' "$p"; continue; fi
+    saved="$(printf '%s\n' "$ids" | P="${p%/}" awk -F'\t' '$4 == ENVIRON["P"] { print; exit }')"
+    [ -n "$saved" ] || { refuse "$p" "$cur" "no saved proof for the old path (the goal started before proofs were saved, or that path was not the top of a git repository with a commit)"; return 2; }
+    now="$(proof "$cur")" || { refuse "$p" "$cur" "the new path is not the top of a git repository with a commit"; return 2; }
+    local node roots head _rest
+    IFS=$'\t' read -r node roots head _rest <<<"$saved"
+    [[ "$now" == "$node"$'\t'"$roots"$'\t'* ]] && git -C "$cur" cat-file -e "$head^{commit}" 2>/dev/null ||
+      { refuse "$p" "$cur" "the new path is not the same folder and repository as the old one"; return 2; }
+    printf '%s\n' "$cur"
+  done | awk '!seen[$0]++'
+  return "${PIPESTATUS[0]}"
+}
+if [ "${1:-}" = "--proof" ]; then proof "${2:-}"; exit $?; fi
+if [ "${1:-}" = "--moved" ]; then moved "${2:-}"; exit $?; fi
 
 UNJUDGED=0
 [ "${1:-}" != "--unjudged" ] || { UNJUDGED=1; shift; }
@@ -170,6 +251,9 @@ PATHS="${PATHS#$'\n'}"
 PFILE="${CONTRACT%.contract.md}.paths"; OFILE="${CONTRACT%.contract.md}.owner.md"
 if [ "$PFILE" != "$CONTRACT" ] && [ -s "$PFILE" ] && [ ! "$OFILE" -nt "$PFILE" ]; then
   PATHS="$(printf '%s\n%s\n' "$(sed -E 's/^- //' "$PFILE")" "$(sed "s|^~|$HOME|" <<<"$PATHS")" | awk 'NF && !seen[$0]++')"
+fi
+if [[ "$(<"$CONTRACT")" == *"Judged path moved:"* ]]; then
+  PATHS="$(moved "$CONTRACT" <<<"$PATHS")" || exit 2
 fi
 # Use the same frozen and newly added paths as the state token.
 if [ "$BASH_SCOPE" = 1 ]; then
@@ -245,7 +329,7 @@ if grep -qiE "$STEER|scored [0-9]|[0-9]+/[0-9]+/[0-9]+|(lowest|judge|round [0-9]
   exit 2
 fi
 while IFS= read -r p; do
-  [ -e "${p/#\~/$HOME}" ] || { echo "goal-state: judged path missing: ${p/#\~/$HOME}. Judged paths must be a comma-separated list of file paths" >&2; exit 2; }
+  [ -e "${p/#\~/$HOME}" ] || { echo "goal-state: judged path missing: ${p/#\~/$HOME}. Judged paths must be a comma-separated list of file paths. A renamed repository folder can be declared with 'Judged path moved: <old> -> <new>' (see goal-judges.md)" >&2; exit 2; }
 done <<<"$PATHS"
 
 # Hash cache (issue #1409): one file per judged path beside the contract

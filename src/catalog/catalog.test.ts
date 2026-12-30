@@ -39,6 +39,7 @@ vi.mock("../sync/rules-sync.js", () => ({
 
 vi.mock("../sync/skills-sync.js", () => ({
   getSkillSources: vi.fn(() => []),
+  linkedSkillNames: vi.fn(() => []),
 }));
 
 vi.mock("./index-source.js", async (importOriginal) => {

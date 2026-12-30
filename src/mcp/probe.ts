@@ -32,7 +32,11 @@
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { performStreamableHttpHandshake, StreamableHttpError } from "../memory/mcp-client.js";
+import {
+  performStreamableHttpHandshake,
+  StreamableHttpError,
+  type StreamableHttpHandshakeOptions,
+} from "../memory/mcp-client.js";
 import { installCorporateTrust } from "./corporate-tls.js";
 import { fromCanonical, toCanonical } from "./env-vars.js";
 import { performSseHandshake } from "./probe-sse.js";
@@ -49,7 +53,7 @@ export interface McpProbeSpec {
   args?: readonly string[];
   env?: Record<string, string>;
   url?: string;
-  transport?: "sse";
+  transport?: "sse" | "http-first";
   headers?: Record<string, string>;
 }
 
@@ -196,6 +200,29 @@ function resolveProbeHeaders(headers: Record<string, string> | undefined): Recor
   return resolved;
 }
 
+async function probeRemote(
+  transport: McpProbeSpec["transport"],
+  options: StreamableHttpHandshakeOptions & { timeoutMs: number },
+) {
+  if (transport === "sse") return performSseHandshake(options);
+  const deadline = Date.now() + options.timeoutMs;
+  try {
+    return await performStreamableHttpHandshake(options);
+  } catch (error) {
+    // Gemini retries only a bare URL. A login challenge still needs a login.
+    if (
+      transport !== "http-first" ||
+      !(error instanceof StreamableHttpError) ||
+      error.status === 401 ||
+      error.stage !== "initialize"
+    )
+      throw error;
+    const timeoutMs = deadline - Date.now();
+    if (timeoutMs <= 0) throw error;
+    return performSseHandshake({ ...options, timeoutMs });
+  }
+}
+
 async function probeHttpMcpServer(
   name: string,
   agent: string,
@@ -207,8 +234,7 @@ async function probeHttpMcpServer(
   // remote MCP into `fetch failed`, which is indistinguishable from an outage.
   installCorporateTrust();
   try {
-    const connect = spec.transport === "sse" ? performSseHandshake : performStreamableHttpHandshake;
-    const handshake = await connect({
+    const handshake = await probeRemote(spec.transport, {
       url: spec.url,
       headers: resolveProbeHeaders(spec.headers),
       timeoutMs: options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
@@ -234,7 +260,9 @@ async function probeHttpMcpServer(
       latencyMs: Date.now() - t0,
       ...(status === "needs_auth"
         ? {}
-        : { error: offline ?? (error instanceof Error ? error.message : String(error)) }),
+        : {
+            error: (spec.transport ? undefined : offline) ?? (error instanceof Error ? error.message : String(error)),
+          }),
     };
   }
 }

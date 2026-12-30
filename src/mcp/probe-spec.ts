@@ -1,4 +1,5 @@
 import type { McpProbeSpec } from "./probe.js";
+import { readRemoteEntry } from "./remote-entry.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -30,15 +31,8 @@ function normalizeHeaders(value: unknown): Record<string, string> | undefined {
 export function normalizeMcpProbeSpec(raw: unknown, agentName?: string): McpProbeSpec | undefined {
   if (!isRecord(raw)) return undefined;
 
-  if (agentName === "gemini-cli" && typeof raw.httpUrl === "string") {
-    return { url: raw.httpUrl, headers: normalizeHeaders(raw.headers) };
-  }
-  if (typeof raw.url === "string") {
-    if (agentName === "gemini-cli" || raw.type === "sse" || raw.transport === "sse") {
-      return { url: raw.url, transport: "sse", headers: normalizeHeaders(raw.headers) };
-    }
-    return { url: raw.url, headers: normalizeHeaders(raw.headers) };
-  }
+  const remote = readRemoteEntry(raw, agentName);
+  if (remote) return { ...remote, headers: normalizeHeaders(raw.headers) };
 
   if (Array.isArray(raw.command)) {
     const parts = raw.command.filter((part): part is string => typeof part === "string");

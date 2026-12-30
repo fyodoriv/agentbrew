@@ -5,6 +5,44 @@ import {
   type StreamableHttpHandshakeStage,
 } from "../memory/mcp-client.js";
 
+// Only locally defined descriptions may appear in probe output.
+class SseProtocolError extends Error {}
+
+const networkCauses = new Map([
+  ["ECONNREFUSED", "connection refused"],
+  ["ECONNRESET", "connection reset"],
+  ["ENOTFOUND", "host not found"],
+  ["EAI_AGAIN", "name lookup failed"],
+  ["ETIMEDOUT", "connection timed out"],
+  ["UND_ERR_CONNECT_TIMEOUT", "connection timed out"],
+  ["UND_ERR_SOCKET", "socket closed"],
+  ["EHOSTUNREACH", "host unreachable"],
+  ["ENETUNREACH", "network unreachable"],
+]);
+
+function sseFailure(error: unknown, stage: StreamableHttpHandshakeStage, timedOut: boolean) {
+  const prefix = `SSE ${stage}: `;
+  if (error instanceof StreamableHttpError) {
+    const reason =
+      error.kind === "http" && error.status && error.status >= 300 ? `HTTP ${error.status}` : error.message;
+    return new StreamableHttpError(prefix + reason, stage, error.kind, error.status, {
+      bearerChallenge: error.bearerChallenge,
+    });
+  }
+  if (timedOut) return new StreamableHttpError(`${prefix}timed out`, stage, "timeout");
+  const code = networkErrorCode(error);
+  const cause = code && networkCauses.get(code);
+  if (cause)
+    return new StreamableHttpError(`${prefix}${cause} (${code})`, stage, "http", undefined, { networkCode: code });
+  const reason =
+    error instanceof SseProtocolError
+      ? error.message
+      : error instanceof SyntaxError
+        ? "invalid JSON"
+        : "request failed";
+  return new StreamableHttpError(prefix + reason, stage, "invalid_response");
+}
+
 async function* streamLines(body: NonNullable<Response["body"]>) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -15,7 +53,7 @@ async function* streamLines(body: NonNullable<Response["body"]>) {
       if (chunk.done) return;
       const lines = (rest + decoder.decode(chunk.value, { stream: true })).split("\n");
       rest = lines.pop() ?? "";
-      if (rest.length > 1024 * 1024) throw new Error("MCP event line too large");
+      if (rest.length > 1024 * 1024) throw new SseProtocolError("MCP event line too large");
       for (const line of lines) yield line.replace(/\r$/, "");
     }
   } finally {
@@ -30,7 +68,7 @@ async function* events(body: NonNullable<Response["body"]>) {
   let size = 0;
   for await (const line of streamLines(body)) {
     size += line.length;
-    if (size > 1024 * 1024) throw new Error("MCP event too large");
+    if (size > 1024 * 1024) throw new SseProtocolError("MCP event too large");
     if (!line) {
       if (data.length) yield { event, data: data.join("\n") };
       data = [];
@@ -42,7 +80,7 @@ async function* events(body: NonNullable<Response["body"]>) {
       data.push(line.slice(5).replace(/^ /, ""));
     }
   }
-  throw new Error("MCP event stream ended early");
+  throw new SseProtocolError("MCP event stream ended early");
 }
 
 async function reply(stream: ReturnType<typeof events>, id: number) {
@@ -52,7 +90,7 @@ async function reply(stream: ReturnType<typeof events>, id: number) {
     const frame = JSON.parse(value.data);
     if (frame.id !== id || frame.method) continue;
     if (frame.jsonrpc !== "2.0" || frame.error || !frame.result || typeof frame.result !== "object") {
-      throw new Error("Invalid MCP response");
+      throw new SseProtocolError("Invalid MCP response");
     }
     return frame.result;
   }
@@ -66,14 +104,14 @@ async function openStream(response: Response, url: URL) {
   }
   const stream = events(response.body);
   const { value } = await stream.next();
-  if (!value || value.event !== "endpoint" || !value.data.trim()) throw new Error("Missing SSE endpoint");
+  if (!value || value.event !== "endpoint" || !value.data.trim()) throw new SseProtocolError("Missing SSE endpoint");
   const endpoint = new URL(value.data, url);
-  if (endpoint.origin !== url.origin) throw new Error("Unexpected SSE endpoint origin");
+  if (endpoint.origin !== url.origin) throw new SseProtocolError("Unexpected SSE endpoint origin");
   return { stream, endpoint };
 }
 
 export async function performSseHandshake(options: StreamableHttpHandshakeOptions) {
-  if (!options.url) throw new Error("Missing SSE URL");
+  if (!options.url) throw new SseProtocolError("Missing SSE URL");
   const url = new URL(options.url);
   const send = options.fetchImpl ?? fetch;
   const controller = new AbortController();
@@ -106,15 +144,7 @@ export async function performSseHandshake(options: StreamableHttpHandshakeOption
     if (!Array.isArray(tools) || !tools.length) throw new StreamableHttpError("No tools", stage, "empty");
     return { tools };
   } catch (error) {
-    if (error instanceof StreamableHttpError) throw error;
-    const timedOut = controller.signal.aborted;
-    throw new StreamableHttpError(
-      timedOut ? "SSE probe timed out" : "SSE probe failed",
-      stage,
-      timedOut ? "timeout" : "invalid_response",
-      undefined,
-      { networkCode: networkErrorCode(error) },
-    );
+    throw sseFailure(error, stage, controller.signal.aborted);
   } finally {
     clearTimeout(timer);
     controller.abort();

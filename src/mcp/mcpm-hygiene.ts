@@ -384,7 +384,7 @@ export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHyg
 }
 
 function bareEntryMatches(entry: Record<string, unknown>, server: McpServer): boolean {
-  if (server.url) return entry.url === server.url;
+  if (server.url) return (entry.httpUrl ?? entry.url) === server.url;
   return (
     entry.command === server.command &&
     (JSON.stringify(entry.args ?? []) === JSON.stringify(server.args ?? []) ||

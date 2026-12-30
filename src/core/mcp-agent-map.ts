@@ -128,7 +128,7 @@ export const STDIO_ONLY_MCP_AGENTS: ReadonlySet<string> = new Set(["claude-deskt
 
 /**
  * The apps whose documents accept an SSE server, with the fields that say so.
- * Gemini CLI reads a bare `url` as SSE. An app that is not listed is skipped
+ * Gemini CLI tries HTTP first for a bare `url`. An unlisted app is skipped
  * and named, never given an HTTP entry. Sources and dates: PR for issue #3235.
  */
 const SSE_MCP_FIELDS: Readonly<Record<string, Readonly<Record<string, "sse">>>> = {
@@ -137,7 +137,7 @@ const SSE_MCP_FIELDS: Readonly<Record<string, Readonly<Record<string, "sse">>>> 
   cline: { type: "sse" },
   "roo-code": { type: "sse" },
   "kimi-cli": { transport: "sse" },
-  "gemini-cli": {},
+  "gemini-cli": { type: "sse" },
 };
 
 /** The entry fields of an SSE server for this app, or undefined when it does not accept SSE. */

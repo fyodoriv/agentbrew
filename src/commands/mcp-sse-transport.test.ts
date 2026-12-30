@@ -228,6 +228,17 @@ describe("mcp add --url with --transport", () => {
   });
 });
 
+it("writes Gemini HTTP with httpUrl and retires the owned SSE field", async () => {
+  start([], ["gemini-cli"]);
+  await agentbrew("mcp", "add", "s", "--url", URL_SSE);
+  expect(readEntry("gemini-cli")).toEqual({ httpUrl: URL_SSE });
+  await agentbrew("mcp", "add", "s", "--url", URL_SSE, "--transport", "sse");
+  expect(readEntry("gemini-cli")).toEqual({ url: URL_SSE });
+  await agentbrew("mcp", "add", "s", "--url", URL_SSE, "--transport", "http");
+  await syncMcpServers({ quiet: true });
+  expect(readEntry("gemini-cli")).toEqual({ httpUrl: URL_SSE });
+});
+
 it("leaves the entries of an old record as they are on disk", async () => {
   const url = "https://s.example.com/sse";
   const onDisk: Record<string, object> = {

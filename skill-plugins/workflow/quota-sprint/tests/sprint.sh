@@ -48,6 +48,7 @@ case "$1 $2" in
   else jq -n --arg s "$STATUS" --arg m "$MESSAGE" '{result:{agents:[{kind:"chat",agent:"codex",orcaSessionId:"owned",worktreeId:"repo-id::/fixture/worktree",state:$s,lastAssistantMessage:$m},{kind:"chat",agent:"codex",orcaSessionId:"other",worktreeId:"other::/other",state:"waiting"}]}}'; fi ;;
   'agent wait') exit 2 ;;
   'agent send'|'agent launch') [[ -z ${REFUSE:-} || $3 != "$REFUSE" ]] || exit 1
+    if [[ ${CUT:-} == 1 ]]; then echo '{"ok":true,'; exit 0; fi
     echo '{"ok":true,"result":{"requestId":"receipt"}}' ;;
   *) exit 1 ;;
 esac
@@ -194,3 +195,35 @@ many_out=$(SPRINT_DIR="$many" MANY=1 REFUSE=s1 run pause 2>&1) && exit 1
 SPRINT_DIR="$many" MANY=1 run pause
 [[ -s "$many/workers/example@project-1/paused" ]]
 echo 'PASS weekly reset, cap, retries, question hashes, urgent pause, one refused send and cheap continuation'
+
+# A cut success may already have delivered the checkpoint.
+export SPRINT_DIR="$temp/doubt" STATUS=working MESSAGE=""
+worker="$SPRINT_DIR/workers/example@project-2"
+mkdir -p "$worker"
+echo 1800001200 > "$SPRINT_DIR/reset"
+echo /fixture/worktree > "$worker/path"
+echo example/project > "$worker/repo"
+: > "$CALLS"
+check_doubt() {
+  local out rc=0
+  out=$(run "$1" 2>&1) || rc=$?
+  echo "$out"
+  [[ $rc == 1 && $out == *"Pause not confirmed for workers/example@project-2"* ]]
+  count 'agent send owned' 1
+  count 'agent wait' 0
+  count 'agent launch' 0
+  [[ ! -e $worker/resume-attempt ]]
+}
+CUT=1 check_doubt pause
+[[ ! -e $worker/paused ]]
+check_doubt pause
+MESSAGE=STOPPED check_doubt resume
+# Old runs could leave an empty or corrupt final file.
+rm "$worker/paused.tmp"
+for bad in "" "bad receipt"; do
+  printf '%s' "$bad" > "$worker/paused"
+  check_doubt pause
+  MESSAGE=STOPPED check_doubt resume
+  STATUS=idle MESSAGE=STOPPED check_doubt resume
+done
+echo 'PASS cut and invalid pause receipts block duplicate sends and unsafe resumes'

@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
+import { undetectedAgentNames } from "../agents.js";
 import { logSkipped } from "../core/logger.js";
 import { loadManifest } from "../manifest.js";
+import { loadState } from "../state.js";
 import {
   collectAgentDefs,
   getAgentDefTargets,
@@ -63,7 +65,7 @@ export function checkAgentDefsDrift(): DriftItem[] {
   });
   if (allAgents.size === 0) return drift;
 
-  const targets = getAgentDefTargets().filter((t) => existsSync(expandHome(t.dir)));
+  const targets = getAgentDefTargets(undetectedAgentNames(loadState())).filter((t) => existsSync(expandHome(t.dir)));
 
   for (const target of targets) {
     for (const [, agent] of allAgents) {

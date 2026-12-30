@@ -10,11 +10,11 @@
  * `agentbrew plugin rules`. agentbrew never writes system policy; `plugin
  * policy` prints a managed-settings fragment for admins.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
-import { hasRecordedEmptyPluginInventory, readStoredLock } from "../lock.js";
+import { hasRecordedEmptyPluginInventory, readLock, readStoredLock } from "../lock.js";
 import {
   certifyFullNativeOutput,
   type NativeFacet,
@@ -23,6 +23,7 @@ import {
   publishSelectedNativePlugins,
   verifyFullNativeHookCopyMask,
   withNativeFullSignerFence,
+  withPinnedManifest,
 } from "./claude-native-selected.js";
 import { type ActivePlugin, activePlugins } from "./contributions.js";
 import { launcherPath, readPluginMcpServers, renderLauncher } from "./mcp-launcher.js";
@@ -124,8 +125,26 @@ function updateSettings(names: string[], preserveDisabled = false): void {
 
 const supportsSignerFence = process.platform === "darwin" || process.platform === "linux";
 
+/** Only a plugin without contributed hooks can leave linked settings untouched. */
+function skipSettingsForRemoval(name: string): boolean {
+  const entry = readLock().plugins?.find((plugin) => plugin.name === name);
+  if (!entry) return false; // Let removePlugin report the missing registration.
+  const path = claudeSettingsPath();
+  try {
+    planNativeSettingsCheck(path);
+    return false;
+  } catch {
+    const file = lstatSync(path, { throwIfNoEntry: false });
+    if (file?.isSymbolicLink() || (file?.isFile() && file.nlink > 1)) {
+      const [plugin] = activePlugins([entry]);
+      if (plugin && !withPinnedManifest(plugin).manifest.contributes?.hooks) return true;
+    }
+    throw new Error(`Removal stopped before changing ${name}. Check the settings file.`);
+  }
+}
+
 /** Keep the installed pin and its full publication under the same owner. */
-export function publishPluginChange<T>(apply: () => T, discard?: () => void): T {
+export function publishPluginChange<T>(apply: () => T, options: { discard?: () => void; removing?: string } = {}): T {
   if (!supportsSignerFence) {
     const result = apply();
     publishNative(activePlugins());
@@ -135,12 +154,13 @@ export function publishPluginChange<T>(apply: () => T, discard?: () => void): T 
   try {
     return withNativePublicationLock((beginMutation) => {
       admitted = true;
+      const skipSettings = options.removing !== undefined && skipSettingsForRemoval(options.removing);
       const result = apply();
-      publishCertified(beginMutation);
+      publishCertified(beginMutation, skipSettings);
       return result;
     });
   } finally {
-    if (!admitted) discard?.();
+    if (!admitted) options.discard?.();
   }
 }
 

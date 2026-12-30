@@ -168,3 +168,40 @@ it.each([
   expect(result.error).toBe(`SSE initialize: ${expected}`);
   expect(result.error).not.toContain(url);
 });
+
+it("preserves a Gemini SSE login challenge after HTTP 405", async () => {
+  const { s } = normalizeMcpProbeServerMap({ s: { url } }, "gemini-cli");
+  const methods: string[] = [];
+  const result = await probeMcpServer("s", "gemini-cli", s, {
+    fetchImpl: async (_, init) => {
+      methods.push(init?.method ?? "GET");
+      if (init?.method === "POST") return new Response(null, { status: 405 });
+      return new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+    },
+  });
+  expect(methods).toEqual(["POST", "GET"]);
+  expect(result.status).toBe("needs_auth");
+});
+
+it("preserves a Gemini SSE tools/list failure after HTTP 405", async () => {
+  const { s } = normalizeMcpProbeServerMap({ s: { url } }, "gemini-cli");
+  const calls: string[] = [];
+  const result = await probeMcpServer("s", "gemini-cli", s, {
+    fetchImpl: async (target, init) => {
+      if (String(target) === url) {
+        calls.push(init?.method ?? "GET");
+        if (init?.method === "POST") return new Response(null, { status: 405 });
+        const reply = { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05", capabilities: {} } };
+        return new Response(`event: endpoint\ndata: /messages\n\nevent: message\ndata: ${JSON.stringify(reply)}\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      const { method } = JSON.parse(String(init?.body));
+      calls.push(method);
+      return new Response(null, { status: method === "tools/list" ? 503 : 202 });
+    },
+  });
+  expect(calls).toEqual(["POST", "GET", "initialize", "notifications/initialized", "tools/list"]);
+  expect(result.error).toBe("SSE tools/list: HTTP 503");
+  expect(result.status).toBe("tools_list_failed");
+});

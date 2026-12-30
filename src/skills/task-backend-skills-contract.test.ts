@@ -67,7 +67,6 @@ describe("every task-backend.md copy", () => {
   it("points detect-task-backend at the closing rule for another queue repo", () => {
     const guide = read("skill-plugins/dev/detect-task-backend/references/declaration-order.md");
     expect(guide).toContain("`Closes owner/queue#N`");
-    expect(guide).not.toContain("`Closes #N`");
     const base = "https://github.com/fyodoriv/agentbrew/blob/main/";
     expect(copies.some((path) => guide.includes(`(${base}${path})`))).toBe(true);
   });

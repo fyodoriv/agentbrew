@@ -434,22 +434,26 @@ When the search quota runs out, the command prints the wait in seconds to
 standard error and resumes at reset. The whole export has five minutes.
 Weekly counts skip the quota check.
 
-The four-week export above took 99 seconds in a live check. The careerbrew
-reader stops after 90 seconds. Save the JSON and point the reader at the
-file in the same shell. Use the date range the reader needs.
+The four-week export took 99 seconds in a live check. The careerbrew reader
+stops after 90 seconds. Save the JSON for the reading you need.
 
-```sh
-node revamp/token-usage.mjs --delivered 2026-11-30..2026-12-27 --json > delivered-changes.json
-export REVAMP_DELIVERED_CHANGES="$PWD/delivered-changes.json"
-```
+- **Fixed baseline.** Set `folder` to the frozen input folder passed to `careerbrew work measure --save-baseline "$folder"`. The baseline reads only this file and ignores `REVAMP_DELIVERED_CHANGES`.
+  ```sh
+  node revamp/token-usage.mjs --delivered 2026-11-30..2026-12-27 --json > "${folder:?}/delivered-changes.json"
+  ```
+- **Current reading.** Set `since` to the reading's start date and `yesterday` to yesterday's UTC date (both `YYYY-MM-DD`). Export `REVAMP_DELIVERED_CHANGES` as the output path. If unset, use the runner receipt folder as `runner_folder`.
+  ```sh
+  node revamp/token-usage.mjs --delivered "$since..$yesterday" --json > "${REVAMP_DELIVERED_CHANGES:-${runner_folder:?}/delivered-changes.json}"
+  ```
 
-With the variable unset, the reader looks for `delivered-changes.json`
-beside the runner receipt. If the file is missing, it runs the export again.
+Check that the saved file has `"complete": true` before use. A failed export
+also writes a file. The reader skips the export if the file exists.
 
 When `complete` is false, `changes` is empty. Treat this as no data even
-when `merged` is known. Check `reason` for a search limit, a failed page,
-a changed count or an export deadline. Missing merge evidence or conflicting
-first parents still give `unreadable`.
+when `merged` is known. `merged` is `null` if any repository lacks a count,
+including when a failure stops other searches. Check `reason` for a search
+limit, a failed page, a changed count or an export deadline. Missing merge
+evidence or conflicting first parents still give `unreadable`.
 
 AgentsView supplies daily new input, cache writes, cache reads and output.
 Add each once. The agent and model totals are separate views of that sum.

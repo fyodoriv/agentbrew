@@ -2,6 +2,7 @@ import chalk from "chalk";
 import type { Command } from "commander";
 import { addToAgentfile, globalAgentfileDir } from "../agentfile.js";
 import { assertAgentfileReadable } from "../agentfile-readable.js";
+import { TRANSPORT_FORMS, URL_OPTION_HELP } from "../cli-helpers.js";
 import { cliError, cliMissingArg } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { installMcpFromGit, updateMcpFromGit } from "../mcp/mcp-git.js";
@@ -18,6 +19,7 @@ interface McpAddOptions {
   args?: string[];
   env?: string[];
   url?: string;
+  transport?: string;
   headers?: string[];
   git?: string;
   ref?: string;
@@ -78,6 +80,21 @@ function bridgeCustomAddToMcpm(input: CustomAddBridgeInput): void {
   }
 }
 
+/**
+ * `mcp add` passes unknown options on to the server, and a local server can have its own `--transport`.
+ * So the option is not registered: it is read from the passed-on words only next to `--url`.
+ */
+function takeTransport(args: readonly string[]): { transport: string | undefined; rest: string[] } {
+  let transport: string | undefined;
+  const rest: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--transport") transport = args[++i] ?? "";
+    else if (args[i].startsWith("--transport=")) transport = args[i].slice("--transport=".length);
+    else rest.push(args[i]);
+  }
+  return { transport, rest };
+}
+
 /** Validate inputs and add an MCP server via stdio or remote URL. */
 async function addMcpServerFromFlags(
   name: string,
@@ -95,6 +112,11 @@ async function addMcpServerFromFlags(
     );
     return;
   }
+  if (options.transport !== undefined && !TRANSPORT_FORMS.includes(options.transport)) {
+    cliError(`--transport "${options.transport}" is not a form of a --url address. Use http, sse or streamable-http.`);
+    return;
+  }
+  const form = options.transport === "sse" ? ({ transport: "sse" } as const) : {};
   const env = options.env ? parseKeyValuePairs(options.env) : {};
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   // Collect args passed after `--` to support flag-like server args (e.g. -y, --registry).
@@ -104,25 +126,28 @@ async function addMcpServerFromFlags(
   assertAgentfileReadable(globalAgentfileDir());
   const adding = addMcpServer(name, options.command ?? "", allArgs, env, {
     url: options.url,
+    ...form,
     headers,
   });
   // The next sync reads the Agentfile and drops what it does not list. Without
   // one nothing is dropped, so none is created here.
-  const server = { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers };
+  const server = { name, command: options.command ?? "", args: allArgs, env, url: options.url, ...form, headers };
   await listRecordedServer(adding, () =>
     addToAgentfile(globalAgentfileDir(), { ...server, source: "user" }, { replace: true }),
   );
 
   // Bridge to mcpm for the MCP_INTERSECTION_AGENTS mcpm intersection (best-effort).
   // Slice 3 of `bridge-mcp-sync-to-mcpm-for-intersection`.
-  bridgeCustomAddToMcpm({
-    serverName: name,
-    command: options.command ?? "",
-    args: allArgs,
-    env,
-    url: options.url,
-    headers,
-  });
+  // MCPM has no SSE form, so sync writes such a server into each agent.
+  if (!form.transport)
+    bridgeCustomAddToMcpm({
+      serverName: name,
+      command: options.command ?? "",
+      args: allArgs,
+      env,
+      url: options.url,
+      headers,
+    });
 
   await autoSync();
 }
@@ -150,7 +175,7 @@ export function registerMcpCommands(program: Command, autoSync: () => Promise<un
       "-e, --env <pairs...>",
       "Environment variables (KEY=VALUE; with --git, KEY alone reads $KEY from the environment)",
     )
-    .option("-u, --url <url>", "Server URL (for SSE/HTTP transport)")
+    .option("-u, --url <url>", URL_OPTION_HELP)
     // biome-ignore lint/suspicious/noTemplateCurlyInString: intentional shell variable example in help text
     .option("-H, --headers <pairs...>", "HTTP headers for auth (KEY=VALUE, e.g. Authorization='Bearer ${TOKEN}')")
     .option("--git <url>", "Install from a git repo URL (clones, builds, and auto-detects entrypoint)")
@@ -167,7 +192,19 @@ export function registerMcpCommands(program: Command, autoSync: () => Promise<un
     )
     .allowUnknownOption()
     .allowExcessArguments(true)
+    .addHelpText(
+      "after",
+      "\nWith --url:\n  --transport <form>  http (default), sse or streamable-http; apps that do not accept sse are skipped and named\nWithout --url, --transport goes to the server.",
+    )
     .action(async (name: string | undefined, options: McpAddOptions, cmd: { args: string[] }) => {
+      let words = cmd.args;
+      if (options.url && !options.git) {
+        const taken = takeTransport(words);
+        options.transport = taken.transport;
+        words = taken.rest;
+        // The name is the first word left: `--transport sse` can stand before it.
+        name = words[0];
+      }
       if (options.freshRuntime && !options.git) {
         cliError("--fresh-runtime requires --git; it starts with new cache-local runtime state.");
         return;
@@ -193,7 +230,7 @@ export function registerMcpCommands(program: Command, autoSync: () => Promise<un
         return;
       }
 
-      await addMcpServerFromFlags(name ?? "", options, cmd.args, autoSync);
+      await addMcpServerFromFlags(name ?? "", options, words, autoSync);
     });
 
   mcp

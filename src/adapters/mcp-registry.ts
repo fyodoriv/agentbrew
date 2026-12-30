@@ -95,7 +95,12 @@ function fromRemote(base: CatalogMcpServer, remote: RegistryRemote): CatalogMcpS
   const headers = Object.fromEntries(
     (remote.headers ?? []).filter((h) => h.value).map((h) => [h.name, envPlaceholders(h.value ?? "")]),
   );
-  return { ...base, url: remote.url, ...(Object.keys(headers).length > 0 ? { headers } : {}) };
+  return {
+    ...base,
+    url: remote.url,
+    ...(remote.type === "sse" && { transport: "sse" }),
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
+  };
 }
 
 /** Map a registry server to a catalog MCP entry, or undefined when no package or remote is usable here. */
@@ -111,7 +116,9 @@ export function toCatalogMcpServer(server: RegistryServer): CatalogMcpServer | u
     const mapped = fromPackage(base, pkg);
     if (mapped) return mapped;
   }
-  for (const remote of server.remotes ?? []) {
+  // Each app takes Streamable HTTP, so it comes before SSE when a server offers both.
+  const remotes = [...(server.remotes ?? [])].sort((a, b) => Number(a.type === "sse") - Number(b.type === "sse"));
+  for (const remote of remotes) {
     const mapped = fromRemote(base, remote);
     if (mapped) return mapped;
   }

@@ -112,6 +112,7 @@ function buildFullSpec(server: McpServer): Record<string, unknown> {
   if (server.args.length > 0) entry.args = server.args;
   if (Object.keys(server.env).length > 0) entry.env = server.env;
   if (server.url) entry.url = server.url;
+  if (server.transport) entry.transport = server.transport;
   if (server.headers && Object.keys(server.headers).length > 0) entry.headers = server.headers;
   return entry;
 }
@@ -127,8 +128,9 @@ function noteLiteralHeaders(server: McpServer): void {
 
 /** The transport settings of one server, without empty fields, for comparison. */
 function settingsOf(server: Partial<McpServer>): Partial<McpServer> {
-  const { command, args, env, url, headers } = server;
+  const { command, args, env, url, headers, transport } = server;
   return {
+    transport,
     command: command ?? "",
     args: args ?? [],
     env: env ?? {},

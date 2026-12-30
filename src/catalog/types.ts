@@ -87,6 +87,8 @@ export interface CatalogMcpServer {
    * organization MCPs); omitted for stdio MCPs (which use `command`/`args`).
    */
   url?: string;
+  /** Set when `url` speaks only the older SSE form. Absent means HTTP. */
+  transport?: "sse";
   /** Optional HTTP headers (e.g. `Authorization: Bearer …`) for `url` transport. */
   headers?: Record<string, string>;
   env?: Record<string, string>;

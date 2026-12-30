@@ -2,8 +2,8 @@ import { isDeepStrictEqual } from "node:util";
 import { agentfileOwners } from "./agentfile-owners.js";
 import type { McpServer, McpServerSettings } from "./types.js";
 
-export function serverSettings({ command, args, env, url, headers }: McpServerSettings): McpServerSettings {
-  return { command, args, env, url, headers };
+export function serverSettings({ command, args, env, url, headers, transport }: McpServerSettings): McpServerSettings {
+  return { command, args, env, url, headers, ...(transport && { transport }) };
 }
 
 /** Ordered by priority within one saved server. The last owner supplies the active settings. */
@@ -28,10 +28,12 @@ export function withMcpDefinitions(
   const active = declaredBy.at(-1);
   if (!active) {
     if (!saved.personalSettings) return undefined;
-    const { declaredBy: _owners, personalSettings, fallbackSettings: _inactive, ...rest } = saved;
+    const { declaredBy: _owners, personalSettings, fallbackSettings: _inactive, transport: _form, ...rest } = saved;
     return { ...rest, ...serverSettings(personalSettings), source: personalSettings.source };
   }
-  const next = { ...saved, ...definitions.get(active), declaredBy };
+  // An HTTP definition has no `transport` field, so it must not inherit the saved one.
+  const { transport: _form, ...base } = saved;
+  const next = { ...base, ...definitions.get(active), declaredBy } as McpServer;
   if (declaredBy.length === 1) delete next.fallbackSettings;
   else next.fallbackSettings = Object.fromEntries([...definitions].slice(0, -1));
   return next;
@@ -51,6 +53,7 @@ function replaceDefinitions(target: McpServer, definitions: Map<string, McpServe
   delete target.fallbackSettings;
   delete target.declaredBy;
   delete target.personalSettings;
+  delete target.transport;
   Object.assign(target, result);
   return true;
 }

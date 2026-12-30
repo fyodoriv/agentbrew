@@ -101,6 +101,8 @@ export interface McpServerSettings {
   args: string[];
   env: Record<string, string>;
   url?: string;
+  /** The older SSE form of a URL server. Absent means HTTP, as in every older record. */
+  transport?: "sse";
   headers?: Record<string, string>;
 }
 

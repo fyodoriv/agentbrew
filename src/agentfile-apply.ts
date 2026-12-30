@@ -137,6 +137,7 @@ function reportAgentfileInstallRequests(
 function serverConfigChanged(existing: McpServerSettings, incoming: McpServerSettings): boolean {
   if (existing.command !== incoming.command) return true;
   if (existing.url !== incoming.url) return true;
+  if (existing.transport !== incoming.transport) return true;
   if (JSON.stringify(existing.args) !== JSON.stringify(incoming.args)) return true;
   if (JSON.stringify(existing.env) !== JSON.stringify(incoming.env)) return true;
   if (JSON.stringify(existing.headers ?? {}) !== JSON.stringify(incoming.headers ?? {})) return true;

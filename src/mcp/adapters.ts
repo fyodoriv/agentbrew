@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "@iarna/toml";
 import { sync as writeFileSync } from "write-file-atomic";
 import { withCodexConfigLock, withConfigLock } from "../core/codex-config-lock.js";
+import { sseMcpFields } from "../core/mcp-agent-map.js";
 import { contentHash } from "../manifest.js";
 import { missingMemoryToolRules } from "../memory/codex-tool-policy.js";
 import { MEMORY_MCP_URL } from "../memory/constants.js";
@@ -74,8 +75,10 @@ function desiredKeysMatch(existingValue: unknown, desiredValue: unknown): boolea
 /** URL-based servers (SSE/HTTP transport with optional auth headers). */
 function toJsonRemoteEntry(server: McpServer, url: string, agentName: string): JsonEntry {
   const entry: JsonEntry = { url };
-  // Claude and VS Code use an explicit transport type for HTTP servers.
-  if (agentName === "claude-code" || agentName === "claude-desktop" || agentName === "copilot") {
+  if (server.transport === "sse") {
+    Object.assign(entry, sseMcpFields(agentName));
+  } else if (agentName === "claude-code" || agentName === "claude-desktop" || agentName === "copilot") {
+    // Claude and VS Code use an explicit transport type for HTTP servers.
     entry.type = "http";
   }
   if (server.headers && Object.keys(server.headers).length > 0) {
@@ -143,6 +146,7 @@ export class JsonAdapter implements McpFormatAdapter {
     if (JSON.stringify(existing.args) !== JSON.stringify(desired.args)) return false;
     if ((existing.url ?? undefined) !== (desired.url ?? undefined)) return false;
     if ("type" in desired && existing.type !== desired.type) return false;
+    if ("transport" in desired && existing.transport !== desired.transport) return false;
 
     // Compare only agentbrew-managed env/header keys; user-added keys don't trigger updates.
     return desiredKeysMatch(existing.env, desired.env) && desiredKeysMatch(existing.headers, desired.headers);
@@ -170,6 +174,10 @@ export class JsonAdapter implements McpFormatAdapter {
           ...entry,
           headers: { ...(existing.headers as Record<string, unknown>), ...(entry.headers as Record<string, unknown>) },
         };
+      }
+      // A new address without SSE must not keep the SSE mark of the old one.
+      if (existing.url !== entry.url) {
+        for (const key of ["type", "transport"]) if (existing[key] === "sse" && !(key in entry)) delete existing[key];
       }
     }
     applyEntryUpdate(entries, serverName, entry);

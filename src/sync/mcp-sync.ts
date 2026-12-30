@@ -10,7 +10,12 @@ import { createContext } from "../core/context.js";
 import { ConfigError, errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { createLogger, logSkipped } from "../core/logger.js";
-import { buildMcpmClientList, MCP_INTERSECTION_AGENTS, STDIO_ONLY_MCP_AGENTS } from "../core/mcp-agent-map.js";
+import {
+  buildMcpmClientList,
+  lacksSse,
+  MCP_INTERSECTION_AGENTS,
+  STDIO_ONLY_MCP_AGENTS,
+} from "../core/mcp-agent-map.js";
 import type { SecretFinding } from "../core/secret-detector.js";
 import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
@@ -176,6 +181,7 @@ function publicationTargetMatches(server: McpServer, agent: AgentConfig): boolea
   }
   const entries = adapter.readEntries(path, key);
   const deployed = entries[server.name] ?? entries[`${MCPM_PREFIX}${server.name}`];
+  if (lacksSse(server, agent.name)) return true;
   return !!deployed && adapter.entriesMatch(deployed, adapter.toEntry(server, agent.name));
 }
 
@@ -256,10 +262,12 @@ export function pruneManagedRemoteEntries(
  *
  * Loopback URLs are excluded: those are local bridges (the memory server, the
  * remote-MCP proxy) that speak plain HTTP and work fine through mcpm today.
+ * An SSE server is always native: mcpm cannot be told its form.
  */
 export function requiresNativeHttpTransport(server: McpServer): boolean {
   const url = typeof server.url === "string" ? server.url : "";
   if (!url) return false;
+  if (server.transport === "sse") return true;
   try {
     const { protocol, hostname } = new URL(url);
     if (protocol !== "https:") return false;
@@ -1256,12 +1264,32 @@ function releaseNamesWithoutServers(state: AgentBrewState, ctx: Partial<Context>
   persistManagedNames(manifest, managedNames, before);
 }
 
+const SSE_SKIP_REASON = "it does not accept SSE, so an entry that is already there stays";
+
+/** One line for each detected app that does not get an SSE server. */
+export function warnSseSkips(
+  agents: AgentConfig[],
+  servers: McpServer[],
+  warn: Logger["warn"],
+  orcaTargets: readonly unknown[] = [],
+): void {
+  const names = new Set(agents.filter((a) => a.detected).map((a) => a.name));
+  if (orcaTargets.length > 0) names.add("codex");
+  for (const agent of AGENT_DEFINITIONS) {
+    // A stdio-only app gets no URL server, and has its own line.
+    if (!agent.mcpConfig || !names.has(agent.name) || STDIO_ONLY_MCP_AGENTS.has(agent.name)) continue;
+    const held = servers.filter((server) => server.url && lacksSse(server, agent.name));
+    if (held.length > 0) warn(skippedMcpLine(agent.name, held, SSE_SKIP_REASON));
+  }
+}
+
 function nativeSkipReason(agent: AgentConfig, server: McpServer): string | undefined {
   if (agent.mcpFormat === "yaml") {
     if (mcpSetupRoute(server) === "direct") return VARIABLE_SKIP_REASON;
     return requiresNativeHttpTransport(server) ? "no native HTTP writer" : "mcpm is required";
   }
   if (server.url && STDIO_ONLY_MCP_AGENTS.has(agent.name)) return "only stdio is supported";
+  if (lacksSse(server, agent.name)) return SSE_SKIP_REASON;
   return undefined;
 }
 
@@ -1280,7 +1308,7 @@ function logPreSyncHeader(
     const groups = new Map<string, McpServer[]>();
     for (const server of native) {
       const reason = nativeSkipReason(agent, server);
-      if (!reason) continue;
+      if (!reason || lacksSse(server, agent.name)) continue;
       const group = groups.get(reason) ?? [];
       group.push(server);
       groups.set(reason, group);
@@ -1384,6 +1412,7 @@ function fanOutMcpWrites(
     // Stdio-only clients cannot load remote servers (see `STDIO_ONLY_MCP_AGENTS`).
     ...targetAgents.map((agent) => {
       const skip = refused.get(agent.name);
+      const noSse = new Set(servers.filter((server) => lacksSse(server, agent.name)).map((server) => server.name));
       return syncSingleAgent(
         agent,
         servers.filter((server) => !skip?.has(server.name) && !nativeSkipReason(agent, server)),
@@ -1394,7 +1423,7 @@ function fanOutMcpWrites(
           ownership,
           manifest,
           warn,
-          canPrune: (name) => !skip?.has(name),
+          canPrune: (name) => !skip?.has(name) && !noSse.has(name),
         },
       );
     }),
@@ -1435,18 +1464,23 @@ function fanOutMcpWrites(
       if (agent.name === "codex" && (memory || pruneCodexMemory)) {
         const wrapper = `${MCPM_PREFIX}${MEMORY_MANAGED_SERVER_NAME}`;
         return [
-          syncSingleAgent(agent, memory ? [...nativeOnly, memory] : nativeOnly, {
-            dryRun,
-            prune,
-            managedNames: new Set([MEMORY_MANAGED_SERVER_NAME, wrapper]),
-            ownership,
-            manifest,
-            warn,
-          }),
+          syncSingleAgent(
+            agent,
+            [...nativeOnly, ...(memory ? [memory] : [])].filter((s) => !lacksSse(s, agent.name)),
+            {
+              dryRun,
+              prune,
+              managedNames: new Set([MEMORY_MANAGED_SERVER_NAME, wrapper]),
+              ownership,
+              manifest,
+              warn,
+            },
+          ),
         ];
       }
-      return nativeOnly.length > 0
-        ? [syncSingleAgent(agent, nativeOnly, { dryRun, prune: false, managedNames, ownership, manifest, warn })]
+      const http = nativeOnly.filter((server) => !lacksSse(server, agent.name));
+      return http.length > 0
+        ? [syncSingleAgent(agent, http, { dryRun, prune: false, managedNames, ownership, manifest, warn })]
         : [];
     }),
   ];
@@ -1470,10 +1504,10 @@ function planOrcaMcpSync(
   }
   const writableNames = new Set(managedNames);
   const compatible = servers.filter((server) => {
-    if (canSetUpDirectly(server, "codex")) return true;
+    if (!lacksSse(server, "codex") && canSetUpDirectly(server, "codex")) return true;
     writableNames.delete(server.name);
     // A header that Codex cannot hold has its own line.
-    if (!quiet && !codexCannotHold(server)) blocked.push(server);
+    if (!quiet && !codexCannotHold(server) && !lacksSse(server, "codex")) blocked.push(server);
     return false;
   });
   const { eligible, skippedServers } = selectOrcaMcpServers(compatible, tools.urlNames);
@@ -1542,6 +1576,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   });
   const warnHeldBack = options?.reportHeldBack ? createLogger().warn : log.warn;
   warnCodexHeaderFaults(state.agents, servers, orca.targets, warnHeldBack);
+  warnSseSkips(state.agents, servers, warnHeldBack, orca.targets);
 
   // Remote HTTPS servers are withheld from mcpm and written natively to every
   // client instead — see `requiresNativeHttpTransport`.

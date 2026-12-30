@@ -214,6 +214,7 @@ export function buildExportBundle(): ExportBundle {
       env: server.env,
       source: server.source,
       url: server.url,
+      ...(server.transport && { transport: server.transport }),
       headers: server.headers,
     })),
     sources: getStateSources(state).map((source) => ({

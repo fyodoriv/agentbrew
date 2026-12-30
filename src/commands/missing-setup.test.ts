@@ -9,8 +9,10 @@ const url = "https://sse.example.com/sse";
 it.each([
   ["mcp", "add", "demosse", "--url", url, "--transport", "sse"],
   ["mcp", "add", "demo", "--command", "demo"],
+  ["mcp", "add", "demo", "--git", "./demo.git"],
   ["mcp", "setup"],
   ["install", "demosse", "--url", url, "--transport", "sse"],
+  ["install", "demo", "--git", "./demo.git"],
   ["install", "demo", "--", "demo"],
   ["install", "@example/demo"],
 ])("rejects %s %s before sync without a setup", (...args) => {
@@ -29,6 +31,7 @@ it.each([
     expect(output).toBe("agentbrew not initialized. Run `agentbrew init` first.");
     expect(output).not.toMatch(/Syncing|Synced/);
     const config = join(home, ".config", "agentbrew");
+    expect(existsSync(join(config, "mcp-repos"))).toBe(false);
     expect(existsSync(join(config, "state.yaml"))).toBe(false);
     expect(existsSync(join(config, "Agentfile.yaml"))).toBe(false);
   } finally {

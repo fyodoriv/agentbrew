@@ -44,7 +44,7 @@ function readStateContents(reportErrors: boolean): StateReadOutcome {
     return { kind: "loaded", value: yaml.load(content) };
   } catch {
     if (reportErrors) {
-      console.error(chalk.red("\n✗ state.yaml could not be read or parsed as YAML."));
+      console.error(chalk.red("\n✗ state.yaml is corrupted or unreadable."));
       console.error(chalk.dim(`  File: ${STATE_FILE}`));
       console.error(chalk.dim(`  Run ${chalk.white("agentbrew init --force")} to reset.\n`));
       process.exitCode = 1;

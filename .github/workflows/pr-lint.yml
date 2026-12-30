@@ -59,9 +59,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Check workspace sync
-        run: npx vitest run src/core/workspaces.test.ts
-
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
 

@@ -339,6 +339,8 @@ to the copies. Lookup checks the installed paths after discovery.
 configuration. `codex-skill-inventory.ts` writes the finder and config entries.
 The doctor measures the rendered prompt separately in `measure/codex-skills.ts`.
 
+Removing a Git source stops tracking it and leaves its cache and installed links in place. When you add the source again, agentbrew selects skills that agent folders already link by name into that cache. This keeps the links through the next sync. Links to other folders do not count.
+
 Skills are collected from installed source selections plus opt-in `skillSourceDirs` in `state.yaml`. A tracked source in `state.sources` is an index of available skills; only names listed in that source's `skillsInstalled` are symlinked during `agentbrew sync`. Legacy/manual `skillSourceDirs` outside tracked source paths remain explicit opt-in directories and deploy every skill they contain. A `skillSourceDirs` path inside the source cache (`~/.cache/agentbrew/sources/`) that no tracked source owns gets a `state.yaml` warning on load, because it would silently deploy every skill in that cache. The field keeps its name: renaming it would force a state migration for no behavior gain.
 
 Sync compares skill names without regard to case. The first-ranked source

@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import yaml from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,9 +39,13 @@ vi.mock("../sync/instructions-sync.js", async (importOriginal) => ({
 }));
 
 import { addSource } from "../add-source.js";
+import { getSourceCacheDir, resetSessionCache, sourceCacheRoot } from "../catalog/index-source.js";
 import { installSummary } from "../catalog/install.js";
 import { installSkill } from "../catalog/install-skill.js";
-import { saveState } from "../state.js";
+import { remove } from "../remove.js";
+import { requireState, saveState } from "../state.js";
+import { syncSkillsOrThrow } from "../sync/skills-sync.js";
+import { fixtureGit } from "../test-utils/plugin-fixture.js";
 import { registerInstallCommand } from "./cli-install.js";
 import { buildTestProgram } from "./test-program.js";
 
@@ -113,6 +118,41 @@ afterEach(() => {
 });
 
 describe("an install that names one source changes only that source", () => {
+  it("keeps installed links across removal and re-addition by git address", async () => {
+    fixtureGit(folder, "init", "-q", "-b", "main");
+    fixtureGit(folder, "add", "alpha");
+    fixtureGit(folder, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    const url = pathToFileURL(folder).href;
+    saveState({ ...requireState()!, skillInstallMode: "native" });
+    const other = makeSkill(join(sourceCacheRoot(), "other"), "neighbor");
+    const manual = makeSkill(project, "manual");
+    symlinkSync(other, linkPath("neighbor"));
+    symlinkSync(manual, linkPath("manual"));
+
+    expect(await addSource(url, { skill: "alpha" })).toBe(true);
+    const cache = getSourceCacheDir(requireState()!.sources![0]);
+    const check = (step: string) => {
+      expect(existsSync(join(cache, "alpha", "SKILL.md")), step).toBe(true);
+      expect(readlinkSync(linkPath("neighbor")), step).toBe(other);
+      expect(readlinkSync(linkPath("manual")), step).toBe(manual);
+      expect(existsSync(linkPath("alpha")), step).toBe(true);
+      expect(readlinkSync(linkPath("alpha")), step).toBe(join(cache, "alpha"));
+    };
+    await syncSkillsOrThrow();
+    check("add and sync");
+    expect(await remove(url, { yes: true })).toBe("source");
+    expect(sourceUrls()).toEqual([]);
+    check("remove");
+    await syncSkillsOrThrow();
+    check("sync after remove");
+    resetSessionCache();
+    expect(await addSource(url, {})).toBe(true);
+    check("add again");
+    await syncSkillsOrThrow();
+    check("sync after adding again");
+    expect(state().sources?.[0]?.skillsInstalled).toEqual(["alpha"]);
+  });
+
   it("does not apply the Agentfile of the project it runs in", async () => {
     await agentbrew("install", folder, "--yes");
 

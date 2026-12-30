@@ -1,4 +1,6 @@
 import {
+  accessSync,
+  constants,
   cpSync,
   type Dirent,
   existsSync,
@@ -799,6 +801,23 @@ function deploySymlinkEntry(
   }
 }
 
+/** Reconciliation protects both user entries and links we already deployed.
+ * Only count a receipt when the link still points to the planned copy. */
+function retainedLinks(
+  diff: SkillTargetDiff,
+  protectedPaths: ReadonlySet<string>,
+  receipts?: Record<string, string>,
+): number {
+  return diff.symlinks.filter(({ name, sourcePath }) => {
+    const dest = join(diff.skillsDir, name);
+    if (!protectedPaths.has(dest) || receipts?.[dest] !== resolve(sourcePath)) return false;
+    return (
+      lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink() &&
+      symlinkTargetPath(dest, diff.skillsDir) === resolve(sourcePath)
+    );
+  }).length;
+}
+
 /** Carve-out: shared (per-target deploy loop — runs once for each detected
  *  carve-out's SkillTargetDiff). */
 function deployDiffTarget(
@@ -811,6 +830,7 @@ function deployDiffTarget(
     log: Logger;
     protectedPaths: ReadonlySet<string>;
     preserveExisting: boolean;
+    previewSources?: ReadonlyMap<string, string>;
     linkReceipts?: Record<string, string>;
     failedDestinations: string[];
     onDeployed: (dest: string, source: string) => void;
@@ -827,18 +847,25 @@ function deployDiffTarget(
       return { label: diff.label, deployed: 0, failed: 1, skipped: 0 };
     }
   }
-  let deployed = 0;
+  let deployed = retainedLinks(diff, options.protectedPaths, options.linkReceipts);
   let failed = 0;
   const available = diff.symlinks.filter((link) => !options.protectedPaths.has(join(diff.skillsDir, link.name)));
-  let skipped = diff.symlinks.length - available.length;
+  let skipped = diff.symlinks.length - available.length - deployed;
   for (const symlink of available) {
     const dest = join(diff.skillsDir, symlink.name);
-    const result = deploySymlinkEntry(symlink, diff, knownSourcePaths, backups, {
-      verbose,
-      log,
-      dryRun,
-      recordedSource: options.linkReceipts?.[dest],
-    });
+    const preview = options.previewSources?.get(symlink.sourcePath);
+    const result = deploySymlinkEntry(
+      preview ? { ...symlink, sourcePath: preview } : symlink,
+      diff,
+      knownSourcePaths,
+      backups,
+      {
+        verbose,
+        log,
+        dryRun,
+        recordedSource: options.linkReceipts?.[dest],
+      },
+    );
     if (result === "deployed") {
       deployed++;
       if (!dryRun) options.onDeployed(dest, symlink.sourcePath);
@@ -1095,7 +1122,7 @@ function planRemoteCopies(sources: Source[], scanned: { root: string; skillPaths
       if (!remote.skillsInstalled.includes(name)) return [path];
       if (owners.get(name) !== remote.url) return [];
       const installed = join(installedRoot, name);
-      if (isSkillEntry(installed)) return [installed];
+      if (readableInstall(installed)) return [installed];
       if (!initial.has(installed)) initial.set(installed, path);
       return [path];
     });
@@ -1103,14 +1130,39 @@ function planRemoteCopies(sources: Source[], scanned: { root: string; skillPaths
   return initial;
 }
 
-/** Finish every first copy before unlinking any legacy deployment. */
-function seedRemoteCopies(initial: Map<string, string>, dryRun: boolean): void {
-  if (dryRun) return;
-  for (const [installed, path] of initial) {
-    if (lstatSync(installed, { throwIfNoEntry: false }))
-      throw new Error(`Cannot install over existing skill ${basename(path)}.`);
-    replaceCachedSkill(realpathSync(path), installed);
+/** Missing and damaged installs both need a per-skill check before deployment. */
+function readableInstall(installed: string): boolean {
+  try {
+    const file = join(installed, "SKILL.md");
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+    accessSync(file, constants.R_OK);
+    return true;
+  } catch {
+    return false;
   }
+}
+
+/** Preserve every target of a failed copy before receipt reconciliation and cleanup. */
+function seedRemoteCopies(plan: SkillsPlan, dryRun: boolean, log: Logger, preserve: Set<string>): string[] {
+  const failed: string[] = [];
+  for (const [installed, path] of plan.initialCopies) {
+    try {
+      if (lstatSync(installed, { throwIfNoEntry: false }))
+        throw new Error("Back up the existing entry and restore a readable SKILL.md");
+      if (!dryRun) replaceCachedSkill(realpathSync(path), installed);
+    } catch (error) {
+      const name = basename(path);
+      const reason =
+        (error as NodeJS.ErrnoException)?.code === "ENOSPC" ? "The disk is full. Free space" : errorMessage(error);
+      log.error(`Failed to install ${name} at ${installed}: ${reason}. Check access and retry sync.`);
+      failed.push(installed);
+      for (const diff of plan.diffs) {
+        preserve.add(join(diff.skillsDir, name));
+        diff.symlinks = diff.symlinks.filter((link) => link.sourcePath !== installed);
+      }
+    }
+  }
+  return failed;
 }
 
 /** Carve-out: shared (read and pure diff phases of {@link syncSkills};
@@ -1178,6 +1230,11 @@ function planSkillsSync(
     for (const skillPath of source.skillPaths) {
       knownSourcePaths.add(resolve(skillPath));
     }
+  }
+
+  // A crash can leave the links in place before their receipts reach disk.
+  for (const skill of allSkills.values()) {
+    if (isWithinPath(skill.sourcePath, INSTALLED_SKILLS_DIR)) knownSourcePaths.add(resolve(skill.sourcePath));
   }
 
   return {
@@ -1307,7 +1364,7 @@ function copiesInPlan(plan: SkillsPlan): SkillCopy[] {
     for (const { name, sourcePath } of diff.symlinks) {
       if (preservedSources.has(resolve(sourcePath))) continue;
       const path = join(diff.skillsDir, name);
-      if (isSkillCopy(path, sourcePath, plan.knownSourcePaths)) {
+      if (isSkillCopy(path, plan.initialCopies.get(sourcePath) ?? sourcePath, plan.knownSourcePaths)) {
         copies.push({ label: diff.label, name, path, sourcePath });
       }
     }
@@ -1432,7 +1489,6 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     };
   }
   const { detectedAgents, allSkills, bySource, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths } = plan;
-  seedRemoteCopies(plan.initialCopies, dryRun);
   const manifest = ctx?.manifest ?? loadManifest();
   const ownerPreservingDirs = new Set(
     deployTargets.filter((target) => target.preserveExisting).map((t) => t.skillsDir),
@@ -1461,17 +1517,19 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   ]);
   const activeDirectories = new Set(diffs.map((diff) => diff.skillsDir));
   const unavailable = unavailableSkillSourcePaths(_state, [...failedRoots]);
+  const preservePaths = preserveUnavailableSkillPaths(
+    _state,
+    manifest,
+    activeDirectories,
+    unavailable,
+    partial ? desiredLinks.keys() : undefined,
+  );
+  const failedDestinations = seedRemoteCopies(plan, dryRun, log, preservePaths);
   const protectedPaths = reconcileLocalSkillLinks(manifest, desiredLinks, declaredLinks, {
     dryRun,
     prune: !partial && options?.prune !== false,
     activeDirectories,
-    preservePaths: preserveUnavailableSkillPaths(
-      _state,
-      manifest,
-      activeDirectories,
-      unavailable,
-      partial ? desiredLinks.keys() : undefined,
-    ),
+    preservePaths,
     retireDanglingDeclaredLink: (dest) => retireDanglingDeclaredSkillLink(dest, declaredRoots, unavailable, dryRun),
   });
 
@@ -1482,7 +1540,6 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const backups: CopyBackups = { root: join(expandHome(BACKUPS_DIR), "skill-copies", stamp), replaced: [] };
-  const failedDestinations: string[] = [];
   const targetResults = diffs.map((diff) => {
     const base = deployDiffTarget(diff, knownSourcePaths, backups, {
       verbose,
@@ -1491,6 +1548,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
       protectedPaths,
       failedDestinations,
       preserveExisting: partial || ownerPreservingDirs.has(diff.skillsDir),
+      previewSources: dryRun ? plan.initialCopies : undefined,
       linkReceipts: manifest.localSkillLinks,
       onDeployed: (dest, source) => {
         manifest.localSkillLinks ??= {};

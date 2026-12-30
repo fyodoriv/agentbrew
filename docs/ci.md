@@ -34,6 +34,10 @@ drafts. It reports the file and byte limit for an oversized README. It also
 flags volatile counts in prose, source comments and test titles. Reproduce
 with `npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts`.
 
+When a draft update changes the skill copy tests, PR lint shows how the previous
+sync implementation handles those cases. Only the current implementation must
+pass the focused skill tests.
+
 PR lint runs ShellCheck SC2251 on shell tests in `hooks/`, `scripts/` and
 `skill-plugins/`. A standalone `! grep` can fail without stopping Bash under
 `set -e`. Check the exit status explicitly so a later command cannot hide it.

@@ -393,6 +393,11 @@ describe("autoSync", () => {
     expect(mockSyncSkills).toHaveBeenCalledWith({ quiet: true, warnOnSkillNameClashes: true }, undefined);
   });
 
+  it("lets the MCP sync report what it holds back, when the caller asks", async () => {
+    await autoSync({ reportHeldBack: true });
+    expect(mockSyncMcpServers).toHaveBeenCalledWith({ quiet: true, reportHeldBack: true }, undefined);
+  });
+
   it("applies the project Agentfile only when the caller asks", async () => {
     await autoSync();
     expect(mockApplyAgentfile).toHaveBeenCalledTimes(1);

@@ -207,10 +207,12 @@ export function registerCoreCommands(program: Command): void {
     .option("--dry-run", "Preview import without applying changes (with --bundle)")
     .action(async (options: { from?: string; bundle?: string; replace?: boolean; dryRun?: boolean }) => {
       const { autoSync } = await import("../sync-runner.js");
+      // An import adds servers that no other step reports, so this sync does.
+      const syncImported = () => autoSync({ reportHeldBack: true });
       if (options.bundle) {
         const { importConfig } = await import("../portable.js");
         await importConfig({ file: options.bundle, merge: !options.replace, dryRun: options.dryRun });
-        if (!options.dryRun) await autoSync();
+        if (!options.dryRun) await syncImported();
         return;
       }
       // `--dry-run` is only plumbed through the --bundle path. For the
@@ -230,9 +232,9 @@ export function registerCoreCommands(program: Command): void {
       const { importAll, importFromAgent } = await import("../import.js");
       if (options.from) {
         await importFromAgent(options.from);
-        if (!process.exitCode) await autoSync();
+        if (!process.exitCode) await syncImported();
       } else {
-        await importAll(autoSync);
+        await importAll(syncImported);
       }
     })
     .addHelpText(

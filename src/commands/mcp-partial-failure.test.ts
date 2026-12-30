@@ -13,9 +13,22 @@ import { requireState, saveState } from "../state.js";
 import { removeMcpServer, syncMcpServers } from "../sync/mcp-sync.js";
 import { AGENT_DEFINITIONS, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
+import { registerCoreCommands } from "./cli-core.js";
 import { registerInstallCommand } from "./cli-install.js";
 import { registerMcpCommands } from "./cli-mcp.js";
 import { buildTestProgram } from "./test-program.js";
+
+// `autoSync` runs for real for the MCP part. The other parts have no part here.
+vi.mock("../sync/agents-sync.js", async (load) => ({ ...(await load<object>()), syncAgentDefs: vi.fn() }));
+vi.mock("../sync/command-sync.js", async (load) => ({ ...(await load<object>()), syncCommands: vi.fn() }));
+vi.mock("../sync/delivery-engines.js", async (load) => ({
+  ...(await load<object>()),
+  syncHooks: vi.fn(),
+  syncRules: vi.fn(),
+  syncSkillsOrThrow: vi.fn(),
+}));
+vi.mock("../sync/instructions-sync.js", async (load) => ({ ...(await load<object>()), syncInstructions: vi.fn() }));
+vi.mock("../sync/model-sync.js", async (load) => ({ ...(await load<object>()), syncModels: vi.fn() }));
 
 const configDir = () => join(homedir(), ".config", "agentbrew");
 const agentfile = () => join(configDir(), "Agentfile.yaml");
@@ -50,6 +63,7 @@ async function agentbrew(...args: string[]): Promise<void> {
   const program = buildTestProgram((p) => {
     registerInstallCommand(p);
     registerMcpCommands(p, async () => true);
+    registerCoreCommands(p);
   });
   await program.parseAsync(process.argv);
 }
@@ -60,7 +74,7 @@ beforeEach(() => {
   savedArgv = process.argv;
   process.exitCode = undefined;
   process.env.AGENTBREW_MCPM_BIN = join(homedir(), "no-mcpm-here");
-  for (const dir of [".config/agentbrew", ".claude", ".cursor", ".codex"])
+  for (const dir of [".config/agentbrew", ".claude", ".kiro", ".codex"])
     rmSync(join(homedir(), dir), { recursive: true, force: true });
   rmSync(configOf("claude-code"), { force: true });
   write(agentfile(), "# Agentfile\n");
@@ -75,11 +89,14 @@ afterEach(() => {
 });
 
 const URL_B = "https://b.example.com/mcp";
+const URL_A = "https://a.example.com/mcp";
+const ODD_HEADER = "Token ${A_TOKEN}";
+const skipLines = () => printed().filter((line) => line.includes("Skipping") && line.includes("codex"));
 
 describe("a server is added while one app file is broken", () => {
   beforeEach(() => {
-    start(["claude-code", "cursor"]);
-    write(configOf("cursor"), "{ broken");
+    start(["claude-code", "kiro"]);
+    write(configOf("kiro"), "{ broken");
   });
 
   it.each([
@@ -95,7 +112,7 @@ describe("a server is added while one app file is broken", () => {
     );
 
     // The command fails, with one line that names the broken file.
-    expect(failure?.message).toContain(configOf("cursor"));
+    expect(failure?.message).toContain(configOf("kiro"));
     expect(failure?.message).not.toContain("\n");
     expect(stateNames()).toEqual([name]);
     expect(readFileSync(agentfile(), "utf8")).toContain(`name: ${name}`);
@@ -105,23 +122,23 @@ describe("a server is added while one app file is broken", () => {
   });
 
   it("stays through `sync --prune`, and `mcp remove` finds it", async () => {
-    await expect(agentbrew("mcp", "add", "b", "--url", URL_B)).rejects.toThrow(configOf("cursor"));
-    write(configOf("cursor"), "{}");
+    await expect(agentbrew("mcp", "add", "b", "--url", URL_B)).rejects.toThrow(configOf("kiro"));
+    write(configOf("kiro"), "{}");
 
     await syncMcpServers({ prune: true });
     expect(jsonServers("claude-code")).toEqual(["b"]);
-    expect(jsonServers("cursor")).toEqual(["b"]);
+    expect(jsonServers("kiro")).toEqual(["b"]);
 
     await removeMcpServer("b");
     expect(printed().join("\n")).not.toContain("not found");
     expect(jsonServers("claude-code")).toEqual([]);
-    expect(jsonServers("cursor")).toEqual([]);
+    expect(jsonServers("kiro")).toEqual([]);
   });
 
   it("records an update of a server too", async () => {
-    start(["claude-code", "cursor"], [{ name: "b", command: "old", args: [], env: {}, source: "user" }]);
+    start(["claude-code", "kiro"], [{ name: "b", command: "old", args: [], env: {}, source: "user" }]);
 
-    await expect(agentbrew("mcp", "add", "b", "--url", URL_B)).rejects.toThrow(configOf("cursor"));
+    await expect(agentbrew("mcp", "add", "b", "--url", URL_B)).rejects.toThrow(configOf("kiro"));
 
     expect(requireState()?.mcpServers?.[0].url).toBe(URL_B);
     expect(readFileSync(agentfile(), "utf8")).toContain(URL_B);
@@ -144,7 +161,6 @@ describe("a Codex header that mixes text with a variable", () => {
     ...odd(name, url),
     headers: { Authorization: "Bearer ${B_TOKEN}" },
   });
-  const skipLines = () => printed().filter((line) => line.includes("Skipping") && line.includes("codex"));
 
   function fakeMcpm(): string {
     const bin = join(homedir(), "fake-mcpm");
@@ -166,7 +182,7 @@ describe("a Codex header that mixes text with a variable", () => {
       start(["codex"], servers);
       vi.mocked(console.log).mockClear();
       vi.mocked(console.warn).mockClear();
-      await syncMcpServers({ prune, quiet: true });
+      await syncMcpServers({ prune });
       expect(process.exitCode).toBeUndefined();
       expect(codexServers().a).toEqual({ url: "https://old.example.com/mcp" });
       expect(skipLines()).toHaveLength(1);
@@ -193,5 +209,36 @@ describe("a Codex header that mixes text with a variable", () => {
     expect(Object.keys(codexServers()).sort()).toEqual(["b", "d"]);
     expect(skipLines()).toHaveLength(1);
     expect(skipLines()[0]).toContain("(a, c)");
+  });
+});
+
+describe("a person who adds a server that Codex cannot hold is told once", () => {
+  const KEPT: McpServer = { name: "b", command: "", args: [], env: {}, url: URL_B, source: "discovered" };
+
+  function importBundle(): Promise<void> {
+    const file = join(homedir(), "bundle.json");
+    const server = { name: "a", url: URL_A, headers: { Authorization: ODD_HEADER }, source: "user" };
+    write(file, JSON.stringify({ version: "1", mcpServers: [server], sources: [] }));
+    return agentbrew("import", "--bundle", file);
+  }
+
+  it.each([
+    ["mcp add", () => agentbrew("mcp", "add", "a", "--url", URL_A, "--headers", `Authorization=${ODD_HEADER}`)],
+    ["install --url", () => agentbrew("install", "a", "--url", URL_A, "--headers", `Authorization=${ODD_HEADER}`)],
+    [
+      "install from the catalog",
+      () =>
+        installMcpServer({ name: "a", description: "a", url: URL_A, headers: { Authorization: ODD_HEADER } } as never),
+    ],
+    ["import --bundle", importBundle],
+  ])("%s", async (_route, add) => {
+    start(["codex"], [KEPT]);
+
+    await add();
+
+    expect(skipLines()).toHaveLength(1);
+    expect(skipLines()[0]).toContain("(a)");
+    expect(stateNames().sort()).toEqual(["a", "b"]);
+    expect(Object.keys(codexServers())).toEqual(["b"]);
   });
 });

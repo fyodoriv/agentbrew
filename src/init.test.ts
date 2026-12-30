@@ -220,7 +220,11 @@ describe("init", () => {
     await init({ skipInstall: true });
 
     expect(mockFetchSources).not.toHaveBeenCalled();
-    expect(mockAutoSync).toHaveBeenCalledWith({ installAgentfileItems: false, projectAgentfile: true });
+    expect(mockAutoSync).toHaveBeenCalledWith({
+      installAgentfileItems: false,
+      projectAgentfile: true,
+      reportHeldBack: true,
+    });
     const printed = vi
       .mocked(console.log)
       .mock.calls.map((c) => String(c[0]))
@@ -239,7 +243,11 @@ describe("init", () => {
     await init();
 
     expect(mockFetchSources).toHaveBeenCalled();
-    expect(mockAutoSync).toHaveBeenCalledWith({ installAgentfileItems: true, projectAgentfile: true });
+    expect(mockAutoSync).toHaveBeenCalledWith({
+      installAgentfileItems: true,
+      projectAgentfile: true,
+      reportHeldBack: true,
+    });
   });
 
   it("honors --skip-sync by installing but not syncing", async () => {

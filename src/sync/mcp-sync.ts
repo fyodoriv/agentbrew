@@ -9,7 +9,7 @@ import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { ConfigError, errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
-import { logSkipped } from "../core/logger.js";
+import { createLogger, logSkipped } from "../core/logger.js";
 import { buildMcpmClientList, MCP_INTERSECTION_AGENTS, STDIO_ONLY_MCP_AGENTS } from "../core/mcp-agent-map.js";
 import type { SecretFinding } from "../core/secret-detector.js";
 import { detectSecretsInServers } from "../core/secret-detector.js";
@@ -1540,7 +1540,8 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     log,
     quiet,
   });
-  warnCodexHeaderFaults(state.agents, servers, orca.targets, log.warn);
+  const warnHeldBack = options?.reportHeldBack ? createLogger().warn : log.warn;
+  warnCodexHeaderFaults(state.agents, servers, orca.targets, warnHeldBack);
 
   // Remote HTTPS servers are withheld from mcpm and written natively to every
   // client instead — see `requiresNativeHttpTransport`.

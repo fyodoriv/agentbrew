@@ -218,6 +218,8 @@ export interface SyncOptions {
   /** Report skill-name clashes even during quiet post-mutation sync. */
   warnOnSkillNameClashes?: boolean;
   quiet?: boolean;
+  /** Print the servers an app cannot hold, also in a quiet sync. For routes that add servers without `addMcpServer`. */
+  reportHeldBack?: boolean;
   verbose?: boolean;
   dryRun?: boolean;
   prune?: boolean;

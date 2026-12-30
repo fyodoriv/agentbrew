@@ -467,6 +467,7 @@ export function buildSyncModules(
     dryRun?: boolean;
     prune?: boolean;
     quiet?: boolean;
+    reportHeldBack?: boolean;
     discover?: boolean;
     verbose?: boolean;
     compact?: boolean;
@@ -502,10 +503,14 @@ export function buildSyncModules(
 export async function autoSync(options?: {
   installAgentfileItems?: boolean;
   projectAgentfile?: boolean;
+  reportHeldBack?: boolean;
 }): Promise<boolean> {
   console.log(chalk.dim("\n  Syncing to all agents..."));
   const collector = await runSyncWithErrorCollection(
-    buildSyncModules({ quiet: true }, { warnOnSkillNameClashes: true }),
+    buildSyncModules(
+      { quiet: true, ...(options?.reportHeldBack && { reportHeldBack: true }) },
+      { warnOnSkillNameClashes: true },
+    ),
     {
       installAgentfileItems: options?.installAgentfileItems ?? true,
       skipAgentfileRulesCheck: true,

@@ -261,7 +261,8 @@ async function postInit(result: InitResult, options?: { skipInstall?: boolean; s
 
   const syncFailed =
     !options?.skipSync &&
-    (await autoSync({ installAgentfileItems: !options?.skipInstall, projectAgentfile: true })) === false;
+    (await autoSync({ installAgentfileItems: !options?.skipInstall, projectAgentfile: true, reportHeldBack: true })) ===
+      false;
 
   printInitSummary(result, { ...options, installFailed, syncFailed });
 }

@@ -8,6 +8,13 @@ Details behind [Drift detection](../README.md#drift-detection).
 It skips agents marked as undetected, including those listed in `excludeAgents`.
 Their folders stay unchanged.
 
+## Built-in commands
+
+Status checks for missing built-in commands even when the shared commands folder
+is empty or absent. A personal command with the same name takes precedence.
+Status checks each filename once and accepts local edits. Turning built-ins off
+removes the requirement for the bundled commands.
+
 ## Scheduled repair
 
 A heal counts only when the server passes the re-probe. Only failed servers with a heal attempt are re-probed, plus, after a sync heal, other failures that were not suppressed or deferred. A suppressed or deferred server starts once per tick.

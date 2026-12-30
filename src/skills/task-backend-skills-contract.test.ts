@@ -68,7 +68,8 @@ describe("every task-backend.md copy", () => {
     const guide = read("skill-plugins/dev/detect-task-backend/references/declaration-order.md");
     expect(guide).toContain("`Closes owner/queue#N`");
     expect(guide).not.toContain("`Closes #N`");
-    expect(copies.some((path) => guide.includes(`(https://github.com/fyodoriv/agentbrew/blob/main/${path})`))).toBe(true);
+    const base = "https://github.com/fyodoriv/agentbrew/blob/main/";
+    expect(copies.some((path) => guide.includes(`(${base}${path})`))).toBe(true);
   });
 
   // A second short form elsewhere in a copy would send the agent back to the bare number.

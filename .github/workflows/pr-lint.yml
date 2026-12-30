@@ -59,6 +59,10 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Reproduce known source ownership on the base
+        if: github.event.pull_request.draft
+        run: npx vitest run src/catalog/install-source-url.test.ts
+
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
 

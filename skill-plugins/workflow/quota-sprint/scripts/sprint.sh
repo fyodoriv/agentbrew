@@ -162,6 +162,38 @@ shopt -s nullglob
 pids=()
 names=()
 failed_sends=()
+uncertain=0
+# The sprint lock protects this reservation until the send finishes. A cut
+# reply or interrupted send leaves the temporary file for manual inspection.
+pause_worker() {
+  local tmp="$worker/paused.tmp" reply rc
+  : > "$tmp" || return 1
+  if reply=$(orca_call agent send "$id" "$pause_msg" --now); then
+    if jq -ser 'select(length == 1) | .[0] | select(.ok == true)
+      | (.result.requestId // .requestId // "unavailable")
+      | strings | select(test("\\A[A-Za-z0-9_:.@-]+\\z"))' <<< "$reply" > "$tmp" &&
+      mv "$tmp" "$worker/paused"; then
+      return 0
+    fi
+  else
+    rc=$?
+    # A refused command remains retryable. A timeout may follow delivery.
+    if (( rc < 124 )); then
+      rm -f "$tmp"
+      return 1
+    fi
+  fi
+  echo "Pause not confirmed for $worker" >&2
+  return 1
+}
+
+pause_receipt() {
+  [[ ! -e $worker/paused.tmp ]] || return 1
+  [[ -e $worker/paused ]] || return 0
+  [[ -f $worker/paused ]] &&
+    jq -eRs 'test("\\A[A-Za-z0-9_:.@-]+\\n?\\z")' "$worker/paused" >/dev/null
+}
+
 # Record each failed send and keep going. The caller reports them after the
 # loop, so one refused send never skips the workers after its batch.
 wait_sends() {
@@ -175,6 +207,11 @@ wait_sends() {
 for worker in workers/*; do
   [[ -s $worker/path && -s $worker/repo ]] || { echo "Inspect uncertain launch: $worker"; continue; }
   [[ ! -e $worker/reaped ]] || { echo "Reaped $worker"; continue; }
+  if [[ $action == pause || $action == resume ]] && ! pause_receipt; then
+    echo "Pause not confirmed for $worker" >&2
+    uncertain=1
+    continue
+  fi
   path=$(cat "$worker/path")
   if [[ $action == collect ]]; then
     [[ -d $path ]] || { echo "Missing worktree: $worker"; continue; }
@@ -207,10 +244,7 @@ for worker in workers/*; do
       [[ $status != 'done' && $last != STOPPED && $last != WRAPPED ]] || continue
       if [[ $action == pause ]]; then
         [[ ! -e $worker/paused && ! -e $worker/resume-attempt ]] || continue
-        (
-          receipt=$(orca_call agent send "$id" "$pause_msg" --now) || exit 1
-          jq -er 'select(.ok)|(.result.requestId // .requestId // "unavailable")' <<< "$receipt" > "$worker/paused"
-        ) &
+        pause_worker &
       else
         send "$id" "${1:?provide broadcast message}" &
       fi
@@ -246,3 +280,4 @@ if (( ${#failed_sends[@]} )); then
   echo "Send failed for ${#failed_sends[@]} worker(s): ${failed_sends[*]}" >&2
   exit 1
 fi
+exit "$uncertain"

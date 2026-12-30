@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { defineConfig } from "tsup";
+import { build, defineConfig } from "tsup";
 
 const pkg = JSON.parse(readFileSync("./package.json", "utf-8"));
 const deps = Object.keys(pkg.dependencies ?? {});
@@ -91,10 +91,18 @@ export default defineConfig({
     cpSync("templates", join(outDir, "templates"), { recursive: true });
     // Built-in agent commands (/agentbrew); `agentbrew sync` deploys them (src/sync/command-sync.ts).
     cpSync("commands", join(outDir, "commands"), { recursive: true });
-    // `agentbrew sync` installs the helper script (src/sync/helper-scripts.ts).
-    mkdirSync(join(outDir, "scripts"), { recursive: true });
-    // Keep the literal path for src/sync/helper-scripts.test.ts.
-    copyFileSync("scripts/stuck-watch-precheck.mjs", join(outDir, "scripts/stuck-watch-precheck.mjs"));
+    // The synced watch runs outside the package, so include its YAML parser.
+    const yamlLicense = readFileSync("node_modules/js-yaml/LICENSE", "utf-8");
+    await build({
+      config: false,
+      entry: ["scripts/stuck-watch-precheck.mjs"],
+      outDir: join(outDir, "scripts"),
+      outExtension: () => ({ js: ".mjs" }),
+      format: ["esm"],
+      target: "node20",
+      noExternal: ["js-yaml"],
+      banner: { js: `/*! js-yaml\n${yamlLicense}\n*/` },
+    });
     // `agentbrew status` compares this with the checkout HEAD to catch a
     // `git checkout` that was never followed by a rebuild.
     let commit: string | null = null;

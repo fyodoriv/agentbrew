@@ -22,7 +22,7 @@ import { resolveSchedulerNode } from "./scheduler-paths.js";
 /**
  * Deployed script name → source path relative to the agentbrew project root.
  * Scripts under `scripts/` keep their repo path, so links to them keep working;
- * tsup copies them to `dist/scripts/` for the built CLI.
+ * tsup packages them in `dist/scripts/` for the built CLI.
  */
 export const HELPER_SCRIPT_SOURCES: Readonly<Record<string, string>> = {
   "agent-browser-window.mjs": join("templates", "scripts", "agent-browser-window.mjs"),
@@ -104,7 +104,12 @@ export function syncHelperScripts(options: SyncHelperScriptsOptions): HelperScri
 
   return sources.flatMap(([name, relativeSource]): HelperScriptResult[] => {
     const parts = typeof relativeSource === "string" ? [relativeSource] : relativeSource;
-    const paths = parts.map((part) => join(projectRoot, part));
+    // Deploy the standalone watch bundle, even when templates come from the checkout.
+    const root =
+      name === "stuck-watch-precheck.mjs" && !options.sources && !existsSync(join(projectRoot, "build-info.json"))
+        ? join(projectRoot, "dist")
+        : projectRoot;
+    const paths = parts.map((part) => join(root, part));
     const missing = paths.find((path) => !existsSync(path));
     if (missing) {
       logSkipped(`helper-scripts/missing-source/${name}`, missing);

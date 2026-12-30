@@ -13,7 +13,9 @@ cheap question first: is there anything to look at?
 node ~/.config/agentbrew/scripts/stuck-watch-precheck.mjs --list
 ```
 
-`agentbrew sync` installs the script there, so the command needs no git clone.
+`agentbrew sync` installs the standalone script there, so the command needs no
+git clone. If you run agentbrew from a source checkout, rebuild with
+`npm run build` before syncing a change to this helper.
 It prints what is stuck now. It reads only, and writes nothing.
 
 | Stuck | Rule |
@@ -25,8 +27,11 @@ It prints what is stuck now. It reads only, and writes nothing.
 
 The watch and list use the same limits. Both working thresholds accept
 whole minutes from 5 to 720. The one-day search still covers a chat silent
-for 13 hours. For each missing or invalid limit, the CLI and watch print
-one warning and use the default. Setting an invalid limit saves the default.
+for 13 hours. An unset limit uses the default silently. The CLI and watch
+warn for each invalid saved limit and use its default. If the watch cannot
+read or parse the settings file, it warns once and uses the defaults. The
+warning omits saved values and file content. Running `config set`
+with a missing or invalid limit value warns and saves the default.
 Set the background limit with
 `agentbrew config set stuckBackgroundMinutes <minutes>`.
 Change other thresholds with `agentbrew config set stuckWorkingMinutes <minutes>` or

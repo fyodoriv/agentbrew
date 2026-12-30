@@ -25,10 +25,12 @@ vi.mock("../state.js", () => ({
   saveState: vi.fn(),
 }));
 
+import { getSourceCacheDir } from "../catalog/index-source.js";
 import { checkSkillsDrift, checkUserCreatedSkills } from "../drift-checks/skills.js";
+import type { Manifest } from "../manifest.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState } from "../types.js";
-import { syncSkills } from "./skills-sync.js";
+import { syncSkills, syncSkillsOrThrow } from "./skills-sync.js";
 
 const mockLoadState = vi.mocked(loadState);
 
@@ -213,5 +215,83 @@ describe("skill link upgrades (#1919)", () => {
     await syncSkills({ quiet: true });
 
     expect(readlinkSync(join(claudeSkillsDir(), "alpha"))).toBe(join(moved, "alpha"));
+  });
+});
+
+describe("first remote copy", () => {
+  const installed = (name: string) => join(homedir(), ".config", "agentbrew", "installed-skills", name);
+  const output = () => vi.mocked(console.log).mock.calls.flat().join(" ");
+  const errors = () => vi.mocked(console.error).mock.calls.flat().join(" ");
+
+  function remote(...names: string[]) {
+    const source = {
+      url: "example/remote",
+      type: "github" as const,
+      skillsInstalled: names,
+      availableItems: [],
+      addedAt: "",
+    };
+    const root = getSourceCacheDir(source);
+    for (const name of names) writeSkill(join(root, name), name);
+    useState([{ label: "remote", path: root }]);
+    mockLoadState.mockReturnValue({ ...loadState()!, sources: [source] });
+    vi.mocked(console.log).mockClear();
+    vi.mocked(console.error).mockClear();
+    return root;
+  }
+
+  it("counts retained links on the second sync without treating them as personal", async () => {
+    remote("repeat");
+    const links = [claudeSkillsDir(), vendorNeutralDir()].map((dir) => join(dir, "repeat"));
+    const manifest: Manifest = { hashes: {} };
+    for (let pass = 0; pass < 2; pass++) {
+      vi.mocked(console.log).mockClear();
+      await syncSkills({ verbose: true }, { manifest });
+      expect(output()).toContain("Deployed 2 skill links");
+      expect(output()).not.toContain("user-owned");
+      for (const link of links) {
+        expect(readlinkSync(link)).toBe(installed("repeat"));
+        expect(manifest.localSkillLinks?.[link]).toBe(installed("repeat"));
+      }
+    }
+  });
+
+  it("recognizes installed links after an interrupted manifest save", async () => {
+    remote("resume");
+    await syncSkills({ quiet: true }, { manifest: { hashes: {} } });
+    const manifest: Manifest = { hashes: {} };
+    await syncSkills({ verbose: true }, { manifest });
+    expect(output()).toContain("Deployed 2 skill links");
+    expect(manifest.localSkillLinks?.[join(claudeSkillsDir(), "resume")]).toBe(installed("resume"));
+  });
+
+  it("keeps a broken install's old link and deploys its neighbor", async () => {
+    const root = remote("broken", "healthy");
+    const old = join(root, "broken");
+    mkdirSync(claudeSkillsDir(), { recursive: true });
+    symlinkSync(old, join(claudeSkillsDir(), "broken"));
+    mkdirSync(installed("broken"), { recursive: true });
+    const manifest: Manifest = { hashes: {}, localSkillLinks: { [join(claudeSkillsDir(), "broken")]: old } };
+    const result = await syncSkills({}, { manifest });
+    expect(result.failed).toBe(1);
+    expect(result.failedDestinations).toContain(installed("broken"));
+    expect(errors()).toContain(installed("broken"));
+    expect(errors()).toMatch(/retry/i);
+    expect(readlinkSync(join(claudeSkillsDir(), "broken"))).toBe(old);
+    expect(readlinkSync(join(claudeSkillsDir(), "healthy"))).toBe(installed("healthy"));
+    await expect(syncSkillsOrThrow({ quiet: true }, { manifest })).rejects.toThrow("Failed operations (1)");
+  });
+
+  it("previews the same link count and backup as the first real sync", async () => {
+    remote("preview");
+    writeSkill(join(claudeSkillsDir(), "preview"), "personal copy");
+    await syncSkills({ dryRun: true, verbose: true });
+    expect(output()).toContain("Would deploy 2 skill links");
+    expect(errors()).toContain("preview is a copy");
+    expect(existsSync(installed("preview"))).toBe(false);
+    const result = await syncSkills();
+    expect(output()).toContain("Deployed 2 skill links");
+    expect(errors()).toContain("preview was a copy");
+    expect(result.replacedCopies.map((copy) => copy.name)).toEqual(["preview"]);
   });
 });

@@ -949,7 +949,10 @@ function entriesOrWarn(skillsDir: string): Dirent[] {
   try {
     return readdirSync(skillsDir, { withFileTypes: true });
   } catch (e) {
-    createLogger().warn(`  ! Skill links not checked, cannot read ${skillsDir}: ${errorMessage(e)}`);
+    createLogger().warn(
+      `  ! Skill links not checked, cannot read ${skillsDir}: ${errorMessage(e)}. ` +
+        "Links there were not recorded; repair the folder, then add the source again.",
+    );
     return [];
   }
 }

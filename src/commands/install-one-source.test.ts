@@ -77,7 +77,8 @@ beforeEach(() => {
   savedArgv = process.argv;
   process.exitCode = undefined;
   process.env.AGENTBREW_MCPM_BIN = join(homedir(), "no-mcpm-here");
-  for (const dir of [configDir(), join(homedir(), ".kiro")]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [configDir(), join(homedir(), ".kiro"), join(homedir(), ".agents")])
+    rmSync(dir, { recursive: true, force: true });
 
   folder = mkdtempSync(join(homedir(), "my-skills-"));
   makeSkill(folder, "alpha");
@@ -157,14 +158,11 @@ describe("an install that names one source changes only that source", () => {
     writeFileSync(join(shared, "skills"), "a plain file, not a folder\n");
     symlinkSync(join(folder, "alpha"), linkPath("alpha"));
 
-    try {
-      expect(await addSource(folder, {})).toBe(true);
-    } finally {
-      rmSync(shared, { recursive: true, force: true });
-    }
+    expect(await addSource(folder, {})).toBe(true);
 
     expect(state().sources?.[0]?.skillsInstalled).toEqual(["alpha"]);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(join(shared, "skills")));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("then add the source again"));
   });
 
   it("records no skill for a link with another name or from another folder", async () => {

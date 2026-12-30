@@ -350,7 +350,23 @@ print(json.dumps([project(str(pathlib.Path.home()/p), ["agentbrew","dotfiles","c
 });
 
 test("S29 explains a failed project read without changing the verdict", () => {
+  execFileSync("python3", [
+    "-I",
+    "-c",
+    `import pathlib, sqlite3, sys
+folder = pathlib.Path(sys.argv[1])/".agentsview"
+folder.mkdir()
+sqlite3.connect(folder/"sessions.db").executescript("""
+create table sessions(id,agent,deleted_at);
+create table messages(id,session_id,role,timestamp,context_tokens,claude_message_id);
+insert into sessions values (1,'codex',null);
+insert into messages values (1,1,'assistant','${date(1)}',75,null);
+create table usage_events(unreadable);
+""")`,
+    dir,
+  ]);
   expect(JSON.parse(report())[0]).toMatchObject({
+    meanInputPerTurn: { codex: 75 },
     tokensPerPR: 56,
     planTokensPerPR: null,
     planReason: "Project counts unavailable.",

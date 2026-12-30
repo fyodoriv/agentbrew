@@ -383,6 +383,13 @@ def update_first_seen(path, current, now):
     return sum(new.values()), ", ".join(f"{source} {count}" for source, count in sorted(new.items()))
 
 
+PLAN_REASONS = (
+    "Project counts unavailable.",
+    "Project not known for more than 10% of tokens.",
+    "Project counts disagree with the weekly total.",
+)
+
+
 def weekly_tokens():
     result = quiet(["node", str(Path(__file__).with_name("token-usage.mjs")), "--json"], timeout=130)
     if result.returncode:
@@ -390,6 +397,8 @@ def weekly_tokens():
     try:
         week = json.loads(result.stdout)[0]
         value = week["tokensPerPR"]
+        reason = week.get("planReason")
+        suffix = f" {reason}" if reason in PLAN_REASONS else ""
         if week["warnings"] == [] and type(value) in (int, float) and 0 <= value < 10**16:
             total = math.ceil(value)
             if "planTokensPerPR" not in week:
@@ -398,7 +407,9 @@ def weekly_tokens():
             plan = math.ceil(plan) if type(plan) in (int, float) and 0 <= plan <= total else "unknown"
             share = f"{share:.1%}" if type(share) in (int, float) and 0 <= share <= 1 else "unknown"
             missing = missing if type(missing) is int and 0 <= missing < 10**17 else "unknown"
-            return f"{total} (plan {plan}, other {share}, not known {missing})"
+            return f"{total} (plan {plan}, other {share}, not known {missing}){suffix}"
+        if suffix:
+            return f"unknown{suffix}"
     except (ValueError, KeyError, IndexError, TypeError):
         return None
     return None
@@ -449,6 +460,10 @@ def dashboard_fields(rows):
         value = r"yes|no" if key == "viewers_answer" else r"[0-9]{1,9}"
         if key == "tokens_per_merged_pr":
             value = r"[0-9]{1,17}"
+            for reason in PLAN_REASONS:
+                if row.endswith(" " + reason):
+                    row = row[:-(len(reason) + 1)]
+                    break
             detail = re.fullmatch(
                 r"(.+?: [0-9]{1,17}) \(plan ([0-9]{1,17}|unknown), "
                 r"other ([0-9]{1,2}\.[0-9]%|100\.0%|unknown), not known ([0-9]{1,17}|unknown)\)", row)

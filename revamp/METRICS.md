@@ -441,15 +441,26 @@ by the stats report's tool count. It is a ratio, not a per-request trace.
 S29 still compares all tokens per merged PR with 13 million. The daily
 report adds the following figures for context. They never change the verdict.
 
-- `planTokensPerPR` divides tokens from the selected repositories by the
-  same merge count. Use the launch folder, falling back to the recorded
-  working folder. Match checkout names and worker paths even after removal.
+- `planTokensPerPR` divides tokens attributed to the plan by the same
+  merge count. Use the recorded launch folder or, if empty, the recorded
+  working folder. No checkout needs to exist.
+- Under `apps` or `apps/tooling`, use the checkout name. Under
+  `orca/workspaces/<repo>/<name>`, use the repository for any workspace
+  name. In `wt` and `wt.noindex`, match a plan repository name or a
+  name followed by a hyphen and suffix. The prefixes `ab-`, `df-` and
+  `cb-` stand for agentbrew, dotfiles and careerbrew. Unrecognized
+  worktree names stay unknown.
+- We assume chats launched at the apps root or its tooling root are
+  coordinator work for the plan. This assumption covers those exact
+  directories only. Subfolders follow the rules above.
 - `otherShare` is the fraction of all tokens from other identified projects.
   The daily report shows it as a percentage.
 - `notKnownTokens` includes unmatched folders and any shortfall against
   the daily total. Above 10% for a week, the plan figure is unknown.
-  The command explains why. If the archive exceeds the daily total, the
-  breakdown is unavailable. Only counts and shares leave the reader.
+  An excess of up to 0.1% keeps the breakdown. Cap each reported share
+  at 100% and plan cost at overall cost. A larger excess or a failed
+  project read makes the breakdown unavailable. The story and daily
+  report explain why. The turn reader has a separate timeout.
 
 `meanInputPerTurn` reports the mean recorded input context per assistant
 turn for each agent in each week. It reads positive context counts from

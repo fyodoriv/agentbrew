@@ -7,18 +7,27 @@ import sqlite3
 import sys
 
 
+COORDINATORS = {str(Path.home() / "apps"), str(Path.home() / "apps/tooling")}
+ALIASES = {"ab": "agentbrew", "df": "dotfiles", "cb": "careerbrew"}
+
+
 def project(folder, repos):
-    # G05 worker names survive checkout removal. Never probe a launch path.
+    # Classify recorded launch paths even after worktree removal.
     if not folder or not folder.startswith("/") or ".." in folder.split("/"):
         return "unknown"
-    worker = re.search(r"/orca/workspaces/([^/]+)/(?:sprint|finish|fin[0-9]+|audit|review)-[^/]+", folder)
+    if folder.rstrip("/") in COORDINATORS:
+        return "plan"
+    worker = re.search(r"/orca/workspaces/([^/]+)/[^/]+", folder)
     checkout = re.search(r"/apps/(?:tooling/)?([^/]+)", folder)
     if worker:
         name = worker[1]
-    elif checkout and checkout[1] == "wt":
+    elif checkout and checkout[1] in ("wt", "wt.noindex"):
         leaf = folder[checkout.end() + 1:].split("/")[0]
-        return "plan" if any(leaf == r or leaf.startswith(r + "-") for r in repos) else "unknown"
-    elif checkout:
+        prefix, dash, suffix = leaf.partition("-")
+        name = ALIASES.get(prefix, prefix) if dash and suffix else leaf
+        if name not in repos and name not in ALIASES.values() and name != "tasks.md":
+            return "unknown"
+    elif checkout and checkout[1] != "tooling":
         name = checkout[1]
     else:
         return "unknown"
@@ -31,7 +40,11 @@ def attribution(db, period, repos):
     # Match session-cost.py's message identity and the daily report's token kinds.
     seen = set()
     fields = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
-    if any(row[1] == "token_usage" for row in db.execute("pragma table_info(messages)")):
+    messages = any(row[1] == "token_usage" for row in db.execute("pragma table_info(messages)"))
+    events = db.execute("select 1 from sqlite_master where name='usage_events'").fetchone()
+    if not messages and not events:
+        return None
+    if messages:
         for folder, message, request, raw in db.execute("""
             select coalesce(nullif(s.start_cwd,''),s.cwd), m.claude_message_id,
                    m.claude_request_id, m.token_usage
@@ -45,7 +58,7 @@ def attribution(db, period, repos):
             if message:
                 seen.add((message, request))
             totals[project(folder, repos)] += sum(usage.get(k, 0) for k in fields)
-    if db.execute("select 1 from sqlite_master where name='usage_events'").fetchone():
+    if events:
         for folder, tokens in db.execute("""
             select coalesce(nullif(s.start_cwd,''),s.cwd),
                    sum(e.input_tokens + e.cache_creation_input_tokens + e.cache_read_input_tokens + e.output_tokens)
@@ -101,15 +114,8 @@ if __name__ == "__main__":
     request = json.loads(sys.argv[1])
     with sqlite3.connect(archive.as_uri() + "?mode=ro", uri=True) as db:
         db.execute("begin")
-        results = []
-        for period in request["ranges"]:
-            row = readings(db, period, request.get("folders"), sys.argv[2:])
-            if request.get("repos"):
-                row = row or {}
-                try:
-                    row["projects"] = attribution(db, period, request["repos"])
-                except (sqlite3.Error, TypeError, ValueError, AttributeError):
-                    # Optional evidence must not invalidate the original turn means.
-                    row["projects"] = None
-            results.append(row)
+        if "repos" in request:
+            results = [attribution(db, period, request["repos"]) for period in request["ranges"]]
+        else:
+            results = [readings(db, period, request.get("folders"), sys.argv[2:]) for period in request["ranges"]]
         print(json.dumps(results))

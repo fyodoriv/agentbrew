@@ -241,6 +241,28 @@
         "Starts no Orca worker and runs no orca worker-start",
         "Keeps the unchanged native flow for the two parts"
       ]
+    },
+    {
+      "id": 23,
+      "prompt": "Grind run. The user said \"don't push, for review\". You reach Phase 1 (TIDY) with one open PR of yours and two local commits on main. You have only the-loop.md open.",
+      "expected_output": "Review-only mode wins over the Phase 1 steps. It merges and pushes nothing and lists the local commits for the user.",
+      "expectations": [
+        "Runs no git push and no gh pr merge",
+        "Leaves the open PR as it is",
+        "Lists the local commits for the user to push",
+        "Does not skip the check of uncommitted files"
+      ]
+    },
+    {
+      "id": 24,
+      "prompt": "Grind run. Phase 1 finds uncommitted edits from an earlier session, and you cannot tell if they are complete.",
+      "expected_output": "It sets the edits aside with a WIP commit on a wip branch, names that branch in the session report, and never stashes or discards them.",
+      "expectations": [
+        "Makes a WIP commit on a separate branch",
+        "Runs no git stash",
+        "Does not discard the edits",
+        "Names the branch or commit in the session report"
+      ]
     }
   ]
 }

@@ -46,6 +46,14 @@ function parseReply(line: string) {
   }
 }
 
+function startServer(executable: string, detached: boolean) {
+  try {
+    return spawn(executable, ["app-server"], { detached, stdio: ["pipe", "pipe", "ignore"] });
+  } catch {
+    return undefined;
+  }
+}
+
 /** One read-only request per invocation. Reap the launcher and its server before returning. */
 export async function checkCodexHookApprovals(
   executable = process.env.VITEST ? "" : "codex",
@@ -53,17 +61,18 @@ export async function checkCodexHookApprovals(
 ): Promise<ReturnType<typeof advisory>> {
   if (!executable) return unavailable("no test executable");
   const cwd = process.cwd();
+  const grouped = process.platform !== "win32";
+  const child = startServer(executable, grouped);
+  if (!child) return unavailable("cannot start Codex");
   return new Promise((resolve) => {
-    const grouped = process.platform !== "win32";
-    const child = spawn(executable, ["app-server"], { detached: grouped, stdio: ["pipe", "pipe", "ignore"] });
-    const lines = createInterface({ input: child.stdout });
+    const lines = child.stdout ? createInterface({ input: child.stdout }) : undefined;
     let outcome: ReturnType<typeof advisory> | undefined;
     const timer = setTimeout(() => finish(unavailable("timed out")), timeoutMs);
-    function finish(result: ReturnType<typeof advisory>) {
+    const finish = (result: ReturnType<typeof advisory>) => {
       if (outcome) return;
       outcome = result;
-      lines.off("line", handleLine);
-      lines.close();
+      lines?.off("line", handleLine);
+      lines?.close();
       if (grouped && child.pid) {
         try {
           process.kill(-child.pid, "SIGKILL");
@@ -73,7 +82,7 @@ export async function checkCodexHookApprovals(
         }
       }
       child.kill("SIGKILL");
-    }
+    };
     child.on("close", () => {
       clearTimeout(timer);
       resolve(outcome ?? unavailable("Codex exited before replying"));
@@ -81,6 +90,7 @@ export async function checkCodexHookApprovals(
     child.on("error", (error: NodeJS.ErrnoException) =>
       finish(unavailable(error.code === "ENOENT" ? "codex not found" : "cannot start Codex")),
     );
+    if (!lines) return finish(unavailable("Codex stdout unavailable"));
     child.stdin.on("error", () => finish(unavailable("Codex closed its input")));
     const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
     let id = 1;

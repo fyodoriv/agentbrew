@@ -3017,13 +3017,15 @@ is zero when none need review. A missing or incompatible Codex, an error or
 a timeout gives a null count and a "not checked" reason.
 
 Sync prints the warning only for a positive count. If the check fails, sync
-keeps the general reminder. A dry run skips the check. The whole request to
+keeps the general reminder. A dry run prints that reminder without asking Codex. The whole request to
 `codex app-server` has a three-second limit. Agentbrew never changes the trust store.
 
-Codex ties approvals to positions. Within a matcher group, sync keeps existing
-handlers in their slots and appends additions. When removing a handler, it
-fills the gap from the end where possible. JSON arrays cannot leave holes,
-so a handler past the new end must move. See [official Codex hooks documentation](https://learn.chatgpt.com/docs/hooks).
+Codex ties approvals to the file, event, group index and handler index.
+Within a group, sync fills holes from the end, regardless of who owns the
+hook. Only a surviving hook past the new end moves. An emptied group keeps
+its place while a later group has hooks. Sync removes trailing empty groups
+and puts a new group in the first empty slot before appending it.
+See [official Codex hooks documentation](https://learn.chatgpt.com/docs/hooks).
 
 Codex stores individual hook enable/disable preferences separately from the
 generated hook definitions. Sync must preserve these preferences and existing

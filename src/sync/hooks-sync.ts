@@ -276,20 +276,25 @@ function desiredTargets(existingGroups: ClaudeHookGroup[], owners: HookOwner[][]
 function placeCodexHooks(items: ClaudeHookItem[], owners: HookOwner[], desired: ClaudeHookItem[]): ClaudeHookItem[] {
   const remaining = [...desired];
   const length = owners.filter((owner) => owner !== "agentbrew").length + desired.length;
-  const slots = items.map((item, index) => {
-    if (owners[index] !== "agentbrew") return item;
-    if (index >= length) return undefined;
-    const match = remaining.findIndex(
-      (candidate) => candidate.command === item.command && candidate.prompt === item.prompt,
-    );
-    return match < 0 ? undefined : remaining.splice(match, 1)[0];
-  });
+  const slots = items.map((item, index) => (owners[index] === "agentbrew" ? undefined : item));
+  // Reserve every exact match before a changed definition can claim it.
+  function reserve(matches: (candidate: ClaudeHookItem, item: ClaudeHookItem) => boolean) {
+    items.forEach((item, index) => {
+      if (slots[index]) return;
+      const match = remaining.findIndex((candidate) => matches(candidate, item));
+      if (match >= 0) slots[index] = remaining.splice(match, 1)[0];
+    });
+  }
+  reserve((candidate, item) => JSON.stringify(candidate) === JSON.stringify(item));
+  reserve((candidate, item) => candidate.command === item.command && candidate.prompt === item.prompt);
+  const tail = slots.splice(length).filter((item): item is ClaudeHookItem => item !== undefined);
+  const replacements = tail.concat(remaining);
   const result: ClaudeHookItem[] = [];
   for (const slot of slots) {
-    const item = slot ?? remaining.shift();
+    const item = slot ?? replacements.shift();
     if (item) result.push(item);
   }
-  return result.concat(remaining);
+  return result.concat(replacements);
 }
 
 /**
@@ -314,10 +319,8 @@ function placeDesiredHooks(items: ClaudeHookItem[], owners: HookOwner[], desired
 }
 
 /**
- * Plan one event. Every hook that is not agentbrew's keeps its group and its
- * place in that group. Each desired group replaces agentbrew's hooks in place:
- * in a group of only agentbrew hooks, or at the first agentbrew hook of a
- * shared group. A desired group with no slot goes at the end.
+ * Plan one event. Codex can keep an empty matcher group to preserve later
+ * approval keys. Other agents compact groups and append new ones.
  */
 function planEvent(
   event: string,
@@ -340,23 +343,22 @@ function planEvent(
   existingGroups.forEach((group, i) => {
     const target = targets.get(i);
     if (!target && owners[i].includes("agentbrew")) strayKeys.add(hookKey(event, group.matcher));
-    const hooks = target
-      ? place(group.hooks, owners[i], target.desired.hooks)
-      : group.hooks.filter((_, j) => owners[i][j] !== "agentbrew");
-    const placed = target !== undefined;
-    const next = { ...group, hooks };
+    const hooks = place(group.hooks, owners[i], target?.desired.hooks ?? []);
     if (target) {
       placements.push({
         key: hookKey(event, target.desired.matcher),
         targeted: true,
-        changed: JSON.stringify(next.hooks) !== JSON.stringify(group.hooks),
+        changed: JSON.stringify(hooks) !== JSON.stringify(group.hooks),
       });
     }
-    if (hooks.length > 0) groups.push(hooks.length === group.hooks.length && !placed ? group : next);
+    if (options.codex || hooks.length > 0) groups.push({ ...group, hooks });
   });
+  while (groups.at(-1)?.hooks.length === 0) groups.pop();
   for (const desired of desiredGroups) {
     if ([...targets.values()].some((target) => target.desired === desired)) continue;
-    groups.push(desired);
+    const empty = groups.findIndex((group) => group.hooks.length === 0);
+    if (empty < 0) groups.push(desired);
+    else groups[empty] = desired;
     placements.push({ key: hookKey(event, desired.matcher), targeted: false, changed: true });
   }
   return { groups, placements, strayKeys };
@@ -745,9 +747,9 @@ function logTargetResult(diff: HooksDiffAction[], agentName: string, ctx: SyncHo
 }
 
 async function logCodexApprovals(sctx: SyncHooksContext): Promise<void> {
-  if (sctx.dryRun || sctx.quiet) return;
-  const check = await checkCodexHookApprovals();
-  if (check.count === null) {
+  if (sctx.quiet) return;
+  const check = sctx.dryRun ? undefined : await checkCodexHookApprovals();
+  if (!check || check.count === null) {
     sctx.log.log(
       "  Codex hooks are configured; new or changed definitions need review and trust in /hooks before they run.",
     );

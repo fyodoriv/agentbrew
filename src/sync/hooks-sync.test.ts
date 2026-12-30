@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const approvals = vi.hoisted(() =>
@@ -5,8 +6,10 @@ const approvals = vi.hoisted(() =>
 );
 vi.mock("./codex-hook-approvals.js", () => ({ checkCodexHookApprovals: approvals }));
 
+const spawn = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
+  spawn,
   spawnSync: vi.fn(() => ({ status: 0, stdout: "agentbrew-hook run-dotfiles <id>" })),
 }));
 
@@ -295,17 +298,80 @@ describe("Codex approval positions", () => {
   it.each([
     ["abcd", "acd", "adc"],
     ["acd", "abcd", "acdb"],
+    ["abcX", "ac", "aXc"],
+    ["abcXY", "c", "XYc"],
+    ["21", "12", "21"],
   ])("keeps surviving slots when %s becomes %s", (before, after, expected) => {
     const config = (ids: string) => ({
-      Stop: [{ matcher: "*", hooks: [...ids].map((command) => ({ type: "command" as const, command })) }],
+      Stop: [
+        {
+          matcher: "*",
+          hooks: [...ids].map((command) => ({
+            type: "command" as const,
+            ...(Number(command) ? { command: "same", timeout: Number(command) } : { command }),
+          })),
+        },
+      ],
     });
     const current = config(before);
     const keys = new Set(["Stop:*"]);
-    const options = { previousManagedIds: new Set(managedHookIdsForConfig(current)), codex: true };
+    const owned = config(before.replace(/[XY]/g, ""));
+    const options = { previousManagedIds: new Set(managedHookIdsForConfig(owned)), codex: true };
     const { merged } = mergeHooksConfig(current, config(after), keys, options);
     expect(merged).toEqual(config(expected));
     expect(computeHooksDiff(merged, config(after), keys, options)).toEqual([]);
   });
+
+  it.each([
+    [true, "AbC", "ADC"],
+    [false, "AC", "ACD"],
+  ] as const)("reuses only internal Codex group slots (codex: %s)", (codex, removed, added) => {
+    const groups = (ids: string) => ({
+      PreToolUse: [...ids].map((id) => ({
+        matcher: id.toUpperCase(),
+        hooks: id === "b" ? [] : [{ type: "command" as const, command: id }],
+      })),
+    });
+    let current = groups("ABC");
+    let keys = new Set(["PreToolUse:A", "PreToolUse:B", "PreToolUse:C"]);
+    function sync(ids: string, expected: string) {
+      const desired = groups(ids);
+      const options = { codex, previousManagedIds: new Set(managedHookIdsForConfig(current)) };
+      expect(computeHooksDiff(current, desired, keys, options)).not.toEqual([]);
+      const { merged, managedKeys } = mergeHooksConfig(current, desired, keys, options);
+      expect(merged).toEqual(groups(expected));
+      keys = new Set(managedKeys);
+      expect(
+        computeHooksDiff(merged, desired, keys, {
+          codex,
+          previousManagedIds: new Set(managedHookIdsForConfig(desired)),
+        }),
+      ).toEqual([]);
+      current = groups(expected);
+    }
+    sync("AC", removed);
+    sync("A", "A");
+    sync("ABC", "ABC");
+    sync("AC", removed);
+    sync("ACD", added);
+    sync("AD", "AD");
+    sync("A", "A");
+  });
+});
+
+it.each(["throw", "no stdout"])("reports Codex startup failure as advice: %s", async (mode) => {
+  const { checkCodexHookApprovals } =
+    await vi.importActual<typeof import("./codex-hook-approvals.js")>("./codex-hook-approvals.js");
+  const child = new EventEmitter();
+  const kill = vi.fn(() => child.emit("close"));
+  spawn.mockImplementationOnce(() => {
+    if (mode === "throw") throw new Error("startup failed");
+    return Object.assign(child, { stdout: null, kill });
+  });
+  const result = await checkCodexHookApprovals("fixture-codex");
+  expect(result).toMatchObject({ count: null, ok: false, detail: expect.stringContaining("not checked") });
+  expect(result.detail).toContain(mode === "throw" ? "cannot start" : "stdout");
+  if (mode === "no stdout") expect(kill).toHaveBeenCalled();
 });
 
 describe("mergeHooksConfig", () => {
@@ -677,11 +743,39 @@ describe("syncHooks", () => {
     try {
       await syncHooks({ dryRun });
       expect(approvals).toHaveBeenCalledTimes(dryRun ? 0 : 1);
-      if (count && !dryRun) expect(console.log).toHaveBeenCalledWith(expect.stringContaining("review: 14"));
+      if (dryRun) expect(console.log).toHaveBeenCalledWith(expect.stringContaining("review and trust in /hooks"));
+      else if (count) expect(console.log).toHaveBeenCalledWith(expect.stringContaining("review: 14"));
       else expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("review"));
     } finally {
       approvals.mockResolvedValue({ count: null, detail: "not checked" });
     }
+  });
+
+  it("writes stable Codex handler positions when sync removes a middle hook", async () => {
+    const hooks = [..."abcd"].map((command) => ({
+      event: "Stop",
+      matcher: "*",
+      type: "command" as const,
+      command,
+      source: "agentfile" as const,
+    }));
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "codex", detected: true }],
+      hooks: hooks.filter((hook) => hook.command !== "b"),
+    } as never);
+    const current = toClaudeHooksConfig(hooks);
+    mockLoadManifest.mockReturnValue({
+      hashes: {},
+      managedHookKeysByAgent: { codex: ["Stop:*"] },
+      managedHookIdsByAgent: { codex: managedHookIdsForConfig(current) },
+    } as never);
+    mockExistsSync.mockImplementation((path) => String(path).endsWith(".codex/hooks.json"));
+    mockReadFileSync.mockReturnValue(JSON.stringify({ hooks: current }));
+    await syncHooks();
+    const write = mockWriteFileSync.mock.calls.find(([file]) => String(file).endsWith(".codex/hooks.json"));
+    expect(JSON.parse(String(write?.[1])).hooks.Stop[0].hooks.map((hook: { command: string }) => hook.command)).toEqual(
+      ["a", "d", "c"],
+    );
   });
 
   it("merges Codex hooks without dropping the existing endpoint hook or metadata", async () => {

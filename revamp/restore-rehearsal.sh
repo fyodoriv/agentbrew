@@ -70,7 +70,7 @@ clone_target() { # target dest-root log
 # Use the same winner per target as S23, including targets deferred today.
 # Only unlink known rehearsal files in direct, dated children of BACKUP_DIR.
 prune_config() {
-  local rows latest dir day target ar name used before removed=0
+  local rows latest dir day target ar name stem suffix used before removed=0
   rows="$(cat "$RESTORE_RECEIPT")" || die "cannot read the receipt"
   awk -F'\t' 'NF != 5 || !$1 || !$4 || !$5 || ($2 != "yes" && $2 != "no") { exit 1 }' \
     <<<"$rows" || die "malformed receipt"
@@ -99,8 +99,14 @@ prune_config() {
       [ "${ar%/*}" -ef "$dir" ] && [ -f "$ar" ] || continue
       name="${target#.}"
       name="${name//\//-}"
-      [ "${ar##*/}" = "$name.tar.gz" ] || continue
-      rm -f "$dir/$name.tar.gz" "$dir/$name.diff" || die "cannot prune archive"
+      stem="${ar##*/}"
+      [[ "$stem" == *.tar.gz ]] || continue
+      stem="${stem%.tar.gz}"
+      if [ "$stem" != "$name" ]; then
+        suffix="${stem#"$name"_}"
+        [[ "$stem" = "$name"_* && "$suffix" =~ ^[0-9]{6}$ && "$suffix" != 000000 ]] || continue
+      fi
+      rm -f "$dir/$stem.tar.gz" "$dir/$stem.diff" || die "cannot prune archive"
       removed=$((removed + 1))
     done <<<"$rows"
     # Leave any unrelated files alone, even inside a rehearsal folder.
@@ -113,7 +119,7 @@ prune_config() {
 }
 
 rehearse_config() {
-  local day dest t name ar frozen restored sum identical rc=0 n=0 bad=0 log
+  local day dest t base name seq ar frozen restored sum identical rc=0 n=0 bad=0 log
   day="$TODAY"
   is_day "$day" || die "invalid rehearsal date"
   dest="$BACKUP_DIR/agent-config-$day"
@@ -126,12 +132,21 @@ rehearse_config() {
   for t in "${RESTORE_TARGETS[@]}"; do
     [ -e "$HOME_DIR/$t" ] || { echo "$t: not on this Mac, deferred"; continue; }
     n=$((n + 1))
-    name="$(printf '%s' "${t#.}" | tr '/' '-')"
+    base="$(printf '%s' "${t#.}" | tr '/' '-')"
+    name="$base"
+    seq=0
+    while [ -e "$dest/$name.tar.gz" ] || [ -L "$dest/$name.tar.gz" ] \
+      || [ -e "$dest/$name.diff" ] || [ -L "$dest/$name.diff" ]; do
+      seq=$((seq + 1))
+      [ "$seq" -le 999999 ] || die "$t: no free archive name"
+      printf -v name '%s_%06d' "$base" "$seq"
+    done
     ar="$dest/$name.tar.gz"
     frozen="$(scratch)" || die "no scratch folder"
     restored="$(scratch)" || die "no scratch folder"
     clone_target "$t" "$frozen" "$log" || { rm -rf "$frozen" "$restored"; die "$t: cannot clone it (see $(tilde "$log"))"; }
-    tar --options gzip:compression-level=1 -czf "$ar" -C "$frozen" "$t" 2>>"$log" \
+    # Open the output once with noclobber. A concurrent writer may have won the name.
+    ( umask 077; set -C; tar --options gzip:compression-level=1 -czf - -C "$frozen" "$t" >"$ar" ) 2>>"$log" \
       || { rm -rf "$frozen" "$restored"; die "$t: cannot archive it (see $(tilde "$log"))"; }
     chmod 600 "$ar"
     sum="$(shasum -a 256 "$ar" | cut -d' ' -f1)"
@@ -140,7 +155,7 @@ rehearse_config() {
     tree_manifest "$frozen" "$t" >"$frozen.manifest" 2>>"$log" \
       && tree_manifest "$restored" "$t" >"$restored.manifest" 2>>"$log" \
       || { rm -rf "$frozen" "$restored" "$frozen.manifest" "$restored.manifest"; die "$t: cannot read a tree to compare"; }
-    if diff "$frozen.manifest" "$restored.manifest" >"$dest/$name.diff" 2>>"$log"; then
+    if ( umask 077; set -C; diff "$frozen.manifest" "$restored.manifest" >"$dest/$name.diff" ) 2>>"$log"; then
       identical=yes
       rm -f "$dest/$name.diff"
     else

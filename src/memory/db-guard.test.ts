@@ -26,6 +26,8 @@ import {
   clearMemoryUpgrade,
   memoryDbBlockReason,
   memoryPlistPath,
+  memoryUpgradeRecorded,
+  memoryUpgradeStartAuthorized,
   recordMemoryUpgrade,
 } from "./db-guard.js";
 import { invokeMemory, invokeMemoryMaintenance } from "./invoke.js";
@@ -55,6 +57,24 @@ afterEach(() => {
 });
 
 describe("database guard (#2494)", () => {
+  it.each(["recorded", "pending"])("accepts a %s receipt after the device number changes", (kind) => {
+    const db = defaultMemoryDbPath();
+    const pending = kind === "pending";
+    const path = `${db}.agentbrew-upgrade.json${pending ? ".pending" : ""}`;
+    mkdirSync(dirname(db), { recursive: true });
+    try {
+      writeFileSync(db, "synthetic store");
+      if (pending) holdLock(process.pid);
+      const { dev, ino, birthtimeNs } = lstatSync(db, { bigint: true });
+      const store = `${dev + 1n}:${ino}:${birthtimeNs}`;
+      writeFileSync(path, JSON.stringify({ store, pin: MEMORY_PINNED_SPEC, pid: pending ? process.pid : undefined }));
+      expect(pending ? memoryUpgradeStartAuthorized(homedir()) : memoryUpgradeRecorded()).toBe(true);
+    } finally {
+      rmSync(path, { force: true });
+      rmSync(db, { force: true });
+    }
+  });
+
   it("runs a command without a job or with the expected pin", () => {
     expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
     installJobWithPin(MEMORY_PINNED_SPEC);

@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { homedir, loadavg } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { load } from "js-yaml";
 
 const SKIP = 10;
 const LOAD_LIMIT = 40;
@@ -38,7 +39,7 @@ const WORKER_PAGES = 20;
 
 const env = process.env;
 const home = homedir();
-const settingsText = readSettings();
+const settings = readSettings();
 const WORKING_MS = watchMinutes("stuckWorkingMinutes", 15) * 60_000;
 const BACKGROUND_MS = watchMinutes("stuckBackgroundMinutes", 180) * 60_000;
 const statePath = join(home, ".config", "agentbrew", "stuck-watch.json");
@@ -230,21 +231,30 @@ async function decide() {
 }
 
 function readSettings() {
+  let text;
   try {
-    return readFileSync(join(home, ".config", "agentbrew", "state.yaml"), "utf8");
+    text = readFileSync(join(home, ".config", "agentbrew", "state.yaml"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") console.error("Cannot read state.yaml. Using the default stuck watch limits.");
-    return "";
+    return {};
   }
+  try {
+    const value = load(text);
+    if (value === undefined || value === null) return {};
+    if (value && Object.getPrototypeOf(value) === Object.prototype) return value;
+  } catch {
+    // Parser errors can include saved content.
+  }
+  console.error("Cannot parse state.yaml as a YAML mapping. Using the default stuck watch limits.");
+  return {};
 }
 
-// Read the top-level scalar written by config set without loading the CLI.
 // Undefined means unset. Null means the key is present but its value is invalid.
 function readMinutes(key) {
-  const entry = settingsText.match(new RegExp(`^${key}:(.*)$`, "m"));
-  if (!entry) return undefined;
-  const value = /^[ \t]*(["']?)([1-9][0-9]{0,3})\1[ \t]*$/.exec(entry[1]);
-  return value ? Number(value[2]) : null;
+  if (!Object.hasOwn(settings, key)) return undefined;
+  const value = settings[key];
+  const numeric = typeof value === "string" || typeof value === "number";
+  return numeric && /^[1-9][0-9]{0,3}$/.test(String(value)) ? Number(value) : null;
 }
 
 function watchMinutes(key, fallback) {

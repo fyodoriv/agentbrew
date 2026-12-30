@@ -99,7 +99,11 @@ describe("stuck watch precheck", () => {
     expect(precheck().status).toBe(expected);
   });
 
-  it.each([undefined, "stuckQueuedMinutes: '60'\n"])("uses quiet defaults with state %j", (state) => {
+  it.each([
+    undefined,
+    "# No saved settings\n",
+    "stuckQueuedMinutes: '60'\n",
+  ])("uses quiet defaults with state %j", (state) => {
     if (state !== undefined) {
       mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
       writeFileSync(join(dir, ".config", "agentbrew", "state.yaml"), state);
@@ -129,7 +133,7 @@ describe("stuck watch precheck", () => {
     mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
     writeFileSync(
       join(dir, ".config", "agentbrew", "state.yaml"),
-      "stuckWorkingMinutes: '5'\nstuckBackgroundMinutes: 720\n",
+      "'stuckWorkingMinutes': '5' # ordinary work\nstuckBackgroundMinutes: 720\n",
     );
     seed([agent("working", 6), { ...agent("working", 200, "s2"), children: [{ state: "working" }] }], []);
     const result = spawnSync(process.execPath, [script, "--dry-run"], { env: checkEnv(1, {}), encoding: "utf8" });

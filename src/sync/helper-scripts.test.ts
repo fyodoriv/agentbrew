@@ -108,6 +108,23 @@ describe("syncHelperScripts", () => {
     expect(run()[0].action).toBe("unchanged");
   });
 
+  it.each([false, true])("deploys the watch bundle (packaged root: %s)", (packaged) => {
+    const name = "stuck-watch-precheck.mjs";
+    const root = packaged ? join(projectRoot, "dist") : projectRoot;
+    const bundleDir = join(projectRoot, "dist", "scripts");
+    mkdirSync(bundleDir, { recursive: true });
+    if (packaged) {
+      writeFileSync(join(root, "build-info.json"), "{}\n");
+    } else {
+      mkdirSync(join(root, "scripts"), { recursive: true });
+      writeFileSync(join(root, "scripts", name), 'import { load } from "js-yaml";\n');
+    }
+    writeFileSync(join(bundleDir, name), "export {};\n");
+    const results = syncHelperScripts({ projectRoot: root, targetDir, manifest, dryRun: false });
+    expect(results).toEqual([{ name, target: join(targetDir, name), action: "installed" }]);
+    expect(readFileSync(join(targetDir, name), "utf-8")).toBe("export {};\n");
+  });
+
   it("does not adopt an identical file that agentbrew did not write", () => {
     writeSource("load-project-context.sh", "echo same\n");
     const target = join(targetDir, "load-project-context.sh");
@@ -195,13 +212,16 @@ describe("shipped helper scripts", () => {
     expect(missing).toEqual([]);
   });
 
-  it("copies every source outside templates/ into dist/ at build time", () => {
-    // tsup copies templates/ whole; any other source needs its own copy line.
+  it("packages every source outside templates/ at build time", () => {
+    // tsup copies templates/ whole. Each other source needs a copy or build entry.
     const tsupConfig = readFileSync(join(REPO_ROOT, "tsup.config.ts"), "utf-8");
     const outside = Object.values(HELPER_SCRIPT_SOURCES).filter((source) => !source.startsWith("templates/"));
 
     for (const source of outside) {
-      expect(tsupConfig).toContain(`copyFileSync("${source}", join(outDir, "${source}"))`);
+      expect(
+        tsupConfig.includes(`copyFileSync("${source}", join(outDir, "${source}"))`) ||
+          tsupConfig.includes(`entry: ["${source}"]`),
+      ).toBe(true);
     }
   });
 });

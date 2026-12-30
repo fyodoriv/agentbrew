@@ -7,6 +7,7 @@ import { addSource } from "../add-source.js";
 import * as index from "../catalog/index-source.js";
 import { copySkillFromCache } from "../catalog/install-skill.js";
 import * as state from "../state.js";
+import { collectStatusData } from "../status.js";
 import { AGENT_DEFINITIONS, type AgentBrewState } from "../types.js";
 import { refreshInstalledSkills } from "../update.js";
 import { syncSkills } from "./skills-sync.js";
@@ -64,6 +65,47 @@ it("keeps native URL installs readable through a full disk and retry", async () 
     for (const link of links) expect(readlinkSync(link)).toBe(installed);
   } finally {
     AGENT_DEFINITIONS.splice(0, agents.length, ...original);
+    vi.restoreAllMocks();
+  }
+});
+
+it("reports the source whose bytes the agent reads until the replacement succeeds", async () => {
+  const name = "disputed";
+  const sources = ["first", "later"].map((url) => ({
+    url,
+    type: "url" as const,
+    skillsInstalled: [name],
+    availableItems: [],
+    addedAt: "",
+  }));
+  const dirs = sources.map((source) => ({ label: source.url, path: index.getSourceCacheDir(source) }));
+  for (const dir of dirs) {
+    mkdirSync(join(dir.path, name), { recursive: true });
+    writeFileSync(join(dir.path, name, "SKILL.md"), dir.label);
+  }
+  const agent = AGENT_DEFINITIONS.find((entry) => entry.name === "claude-code");
+  if (!agent) throw new Error("Missing test agent");
+  const data: AgentBrewState = {
+    agents: [{ ...agent, detected: true }],
+    sources,
+    skillSourceDirs: dirs,
+    mcpServers: [],
+    catalogVersion: "0.1.0",
+  };
+  vi.spyOn(state, "requireState").mockReturnValue(data);
+  vi.spyOn(state, "loadState").mockReturnValue(data);
+  try {
+    const installed = copySkillFromCache(dirs[0].path, name);
+    await syncSkills({ quiet: true });
+    const link = join(homedir(), ".agents", "skills", name);
+    expect(readlinkSync(link)).toBe(installed);
+    for (const dir of dirs) {
+      copySkillFromCache(dir.path, name);
+      const owner = collectStatusData()?.skillNameClashes.find((clash) => clash.skill === name)?.owner;
+      expect(owner).toBe(dir.label);
+      expect(readFileSync(join(link, "SKILL.md"), "utf8")).toBe(owner);
+    }
+  } finally {
     vi.restoreAllMocks();
   }
 });

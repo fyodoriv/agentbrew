@@ -10,15 +10,13 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 // The vendor-neutral skills dir must be a real absolute path in tmpdir so the
 // sync code's `symlinkSync(..., expandHome(VENDOR_NEUTRAL_SKILLS_DIR))` calls
-// land in a safe location. Using the literal string `~/.agents/skills` (combined
-// with the identity `expandHome` mock below) makes the OS resolve the relative
-// path against cwd and pollute the repo with a `./~/.agents/skills/` directory.
+// land in a safe location outside the repository.
 // `vi.hoisted` ensures the constant is defined before `vi.mock` runs.
 const MOCKED_VENDOR_NEUTRAL_SKILLS_DIR = vi.hoisted(() => {
   const os = require("node:os") as typeof import("node:os");
@@ -26,7 +24,7 @@ const MOCKED_VENDOR_NEUTRAL_SKILLS_DIR = vi.hoisted(() => {
   return path.join(os.tmpdir(), "agentbrew-unit-test-vendor-neutral");
 });
 
-// Mock types and expandHome before importing module
+// Mock agent definitions before importing the sync module.
 vi.mock("../types.js", () => ({
   AGENT_DEFINITIONS: [
     { name: "claude-code", skillsDir: "PLACEHOLDER_CLAUDE" },
@@ -34,11 +32,6 @@ vi.mock("../types.js", () => ({
   ],
   VENDOR_NEUTRAL_SKILLS_DIR: MOCKED_VENDOR_NEUTRAL_SKILLS_DIR,
   DEFAULT_SUPPORTED_SKILL_FEATURES: ["allowed-tools"] as const,
-}));
-
-vi.mock("../utils.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../utils.js")>()),
-  expandHome: (path: string) => path,
 }));
 
 vi.mock("../state.js", () => ({
@@ -432,7 +425,7 @@ describe("syncSkills", () => {
     expect(existsSync(join(claudeSkillsDir, "legacy-skill"))).toBe(true);
   });
 
-  it("deploys selected skills from both folders of a tracked remote source", async () => {
+  it("repairs legacy remote links from both folders and preserves personal links", async () => {
     const cache = join(testDir, "remote");
     const standard = join(cache, "skills");
     const alternate = join(cache, ".agents", "skills");
@@ -459,11 +452,23 @@ describe("syncSkills", () => {
       ],
     });
 
+    const installed = join(homedir(), ".config", "agentbrew", "installed-skills");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(join(standard, "first"), join(claudeSkillsDir, "first"));
+    createSkill(testDir, "personal");
+    symlinkSync(join(testDir, "personal"), join(claudeSkillsDir, "second"));
+    await syncSkills({ quiet: true, dryRun: true });
+    expect(existsSync(installed)).toBe(false);
+    expect(readlinkSync(join(claudeSkillsDir, "first"))).toBe(join(standard, "first"));
     const result = await syncSkills({ quiet: true });
 
     expect(result.bySource).toMatchObject({ "mixed-skills": 1, "mixed-.agents-skills": 1 });
-    expect(readlinkSync(join(claudeSkillsDir, "first"))).toBe(join(standard, "first"));
-    expect(readlinkSync(join(claudeSkillsDir, "second"))).toBe(join(alternate, "second"));
+    expect(readlinkSync(join(claudeSkillsDir, "first"))).toBe(join(installed, "first"));
+    expect(readFileSync(join(claudeSkillsDir, "first", "SKILL.md"), "utf8")).toBe(
+      readFileSync(join(standard, "first", "SKILL.md"), "utf8"),
+    );
+    expect(readlinkSync(join(ampSkillsDir, "second"))).toBe(join(installed, "second"));
+    expect(readlinkSync(join(claudeSkillsDir, "second"))).toBe(join(testDir, "personal"));
     expect(existsSync(join(claudeSkillsDir, "unselected"))).toBe(false);
   });
 

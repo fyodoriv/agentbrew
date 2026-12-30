@@ -21,6 +21,7 @@ import { undetectedAgentNames } from "../agents.js";
 import { getSourceCacheDir } from "../catalog/index-source.js";
 import { ORCA_SKILL_SOURCE, orcaSkillPath, refreshOrcaSkills } from "../catalog/orca-skills.js";
 import { conversionPluginFor, recordedSkillConversion } from "../catalog/skill-conversions.js";
+import { installedSkillOwners } from "../catalog/skill-owners.js";
 import { sourceCheckoutKey } from "../catalog/source-checkout-lease.js";
 import { loadCatalog } from "../catalog/types.js";
 import { filterReadsFromAgents } from "../core/agents.js";
@@ -35,6 +36,7 @@ import { UnreadableFileError } from "../core/unreadable-file.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
 import { pluginSkillDirs } from "../plugins/contributions.js";
+import { replaceCachedSkill } from "../skills/copy-skill-directory.js";
 import { matchOffNames, offSkillKeys } from "../skills-off.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, SkillFeature, SkillSourceDir, Source, SyncOptions } from "../types.js";
@@ -1055,6 +1057,49 @@ interface SkillsPlan {
   diffs: SkillTargetDiff[];
   /** Every scanned skill source path, so sync can tell its own symlinks apart. */
   knownSourcePaths: Set<string>;
+  initialCopies: Map<string, string>;
+}
+
+/** Keep discovery and old link recognition on the checkout. Only the installed
+ * tree is safe to deploy: a pull changes the checkout before refresh commits. */
+function planRemoteCopies(sources: Source[], scanned: { root: string; skillPaths: string[] }[]): Map<string, string> {
+  const initial = new Map<string, string>();
+  const remotes = sources.filter((source) => source.type !== "local");
+  if (!remotes.length) return initial;
+  const roots = remotes.map((source) => ({ root: getSourceCacheDir(source), source }));
+  const folders = scanned
+    .map((folder) => ({
+      folder,
+      remote: roots.find((entry) => isWithinPath(folder.root, entry.root))?.source,
+    }))
+    .filter((entry) => entry.remote);
+  const owners = installedSkillOwners(remotes, (source, name) =>
+    folders.some(
+      ({ folder, remote }) => remote === source && folder.skillPaths.some((path) => basename(path) === name),
+    ),
+  );
+  for (const { folder, remote } of folders) {
+    folder.skillPaths = folder.skillPaths.flatMap((path) => {
+      const name = basename(path);
+      if (!remote?.skillsInstalled.includes(name)) return [path];
+      if (owners.get(name) !== remote.url) return [];
+      const installed = join(expandHome(INSTALLED_SKILLS_DIR), name);
+      if (isSkillEntry(installed)) return [installed];
+      if (!initial.has(installed)) initial.set(installed, path);
+      return [path];
+    });
+  }
+  return initial;
+}
+
+/** Finish every first copy before unlinking any legacy deployment. */
+function seedRemoteCopies(initial: Map<string, string>, dryRun: boolean): void {
+  if (dryRun) return;
+  for (const [installed, path] of initial) {
+    if (lstatSync(installed, { throwIfNoEntry: false }))
+      throw new Error(`Cannot install over existing skill ${basename(path)}.`);
+    replaceCachedSkill(realpathSync(path), installed);
+  }
 }
 
 /** Carve-out: shared (read and pure diff phases of {@link syncSkills};
@@ -1070,6 +1115,7 @@ function planSkillsSync(
   if (detectedAgents.length === 0) return null;
 
   const rawScannedSources = sources.map((source) => ({
+    root: source.path,
     label: source.label,
     skillPaths: source.scanner(
       source.path,
@@ -1083,6 +1129,7 @@ function planSkillsSync(
   // still recognizes and removes the links it made for them.
   const off = offSkillKeys(state);
   const scannedSources = rawScannedSources.map((source) => ({
+    root: source.root,
     label: source.label,
     skillPaths: selectedSkillPaths(source.skillPaths, source.installedSkillNames).filter(
       (skillPath) => !off.has(basename(skillPath).toLowerCase()),
@@ -1092,9 +1139,19 @@ function planSkillsSync(
   // Read SKILL.md feature declarations (allowed-tools / context-fork / hooks)
   // so computeSkillsDiff can route incompatible skills to the `skipped` list
   // per the vercel-labs/skills compatibility matrix.
+  const missing = planRemoteCopies(state?.sources ?? [], scannedSources);
   const featuresByPath = buildFeatureMap(scannedSources);
 
   const { skills: allSkills, bySource, clashes } = collectSkills(scannedSources, featuresByPath);
+
+  // Read features from cache only for first installs. Seed only winning skills.
+  const initialCopies = new Map<string, string>();
+  for (const [installed, path] of missing) {
+    const skill = allSkills.get(basename(path));
+    if (skill?.sourcePath !== path) continue;
+    initialCopies.set(installed, path);
+    skill.sourcePath = installed;
+  }
 
   const filteredAgentNames = new Set(detectedAgents.map((a) => a.name));
   const filteredAgents = filterReadsFromAgents(detectedAgents, filteredAgentNames);
@@ -1112,7 +1169,17 @@ function planSkillsSync(
     }
   }
 
-  return { detectedAgents, allSkills, bySource, clashes, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths };
+  return {
+    detectedAgents,
+    allSkills,
+    bySource,
+    clashes,
+    deployTargets,
+    vendorNeutralEnabled,
+    diffs,
+    knownSourcePaths,
+    initialCopies,
+  };
 }
 
 /**
@@ -1354,6 +1421,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     };
   }
   const { detectedAgents, allSkills, bySource, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths } = plan;
+  seedRemoteCopies(plan.initialCopies, dryRun);
   const manifest = ctx?.manifest ?? loadManifest();
   const ownerPreservingDirs = new Set(
     deployTargets.filter((target) => target.preserveExisting).map((t) => t.skillsDir),

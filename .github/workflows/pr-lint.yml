@@ -60,7 +60,9 @@ jobs:
         run: npm ci
 
       - name: Exercise remote skill refresh
-        run: npx vitest run src/sync/remote-refresh.test.ts
+        run: |
+          git grep -El 'from "(.*/)?status.js"|\b(syncSkills|replaceCachedSkill|findSkillCopies|findRuleSkillsNotDeployed|findRequestedSkillsNotDeployed|copySkillFromCache|syncSkillsOrThrow|collectStatusData)\b' -- 'src/*.test.ts' > "$RUNNER_TEMP/refresh-tests"
+          npx vitest run $(cat "$RUNNER_TEMP/refresh-tests") src/catalog/skill-owners.test.ts src/catalog/catalog.test.ts
 
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts

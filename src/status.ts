@@ -3,8 +3,9 @@ import { basename, join } from "node:path";
 import chalk from "chalk";
 import { AGENTFILE_NAMES, getConfigServers, getStateServers, getStateSources } from "./agentfile.js";
 import { checkRetiredModsDrift } from "./catalog/claude-plugin.js";
-import { parseFrontmatter, resolveDefinitionFile } from "./catalog/index-source.js";
+import { getSourceCacheDir, parseFrontmatter, resolveDefinitionFile } from "./catalog/index-source.js";
 import { catalogRuleDrift } from "./catalog/install-other.js";
+import { isInstalledSkillCurrent } from "./catalog/install-skill.js";
 import { type InstalledSkillClash, installedSkillClashes } from "./catalog/skill-owners.js";
 import { SOURCE_LEASE_RECOVERY_URL } from "./catalog/source-checkout-lease.js";
 import { loadCatalog } from "./catalog/types.js";
@@ -917,7 +918,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     ...(missingHooks.length ? { missingHooks } : {}),
     ...(deployOnlyHooks.length ? { deployOnlyHooks } : {}),
     mcpHealth: snapshot ? { failing: unhealthy.length, generatedAt: snapshot.generatedAt } : undefined,
-    skillNameClashes: installedSkillClashes(getStateSources(state)),
+    skillNameClashes: currentSkillClashes(getStateSources(state)),
     commandNameClashes: commandClashes,
     agentNameClashes: agentNameClashes(state),
     statePath: getStatePath(),
@@ -954,11 +955,30 @@ function printUnmanagedOutdatedPins(state: AgentbrewState, indent: string): void
   }
 }
 
+/** A newly added source can claim a name before its first successful refresh.
+ * Check only disputed names, without fetching or updating any checkout. */
+function currentSkillClashes(sources: Source[]): InstalledSkillClash[] {
+  return installedSkillClashes(sources).map((clash) => {
+    const candidates = [clash.owner, ...clash.skipped];
+    try {
+      const owner = candidates.find((url) => {
+        const source = sources.find((entry) => entry.url === url);
+        return source && isInstalledSkillCurrent(getSourceCacheDir(source), clash.skill);
+      });
+      if (owner && owner !== clash.owner)
+        return { skill: clash.skill, owner, skipped: candidates.filter((url) => url !== owner) };
+    } catch (error) {
+      logSkipped("status/currentSkillClashes", error);
+    }
+    return clash;
+  });
+}
+
 /** Print one line per skill, command, or agent name that two or more sources ship. */
 function printSkillNameClashes(state: AgentbrewState, indent: string): void {
-  for (const clash of installedSkillClashes(getStateSources(state))) {
+  for (const clash of currentSkillClashes(getStateSources(state))) {
     console.log(
-      `${indent}Name clash:   ${chalk.yellow(clash.skill)} ${chalk.dim(`installed from ${clash.owner}; skipped from ${clash.skipped.join(", ")} (the source listed later wins)`)}`,
+      `${indent}Name clash:   ${chalk.yellow(clash.skill)} ${chalk.dim(`installed from ${clash.owner}; skipped from ${clash.skipped.join(", ")}`)}`,
     );
   }
   for (const clash of agentNameClashes(state))

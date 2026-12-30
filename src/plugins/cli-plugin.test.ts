@@ -6,7 +6,18 @@
  * Repos, keys, and HOME are scratch. Git reads an empty global config file.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join, relative } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,7 +96,7 @@ function staging(): string[] {
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
-  for (const d of [".config", ".local"]) rmSync(join(home, d), { recursive: true, force: true });
+  for (const d of [".config", ".local", ".claude", "personal"]) rmSync(join(home, d), { recursive: true, force: true });
   Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
   f = pluginFixture(MANIFEST, KEY);
   f.release("v1.0.0", { "README.md": "shown\n" });
@@ -221,6 +232,85 @@ describe("plugin commands re-emit the Claude Code plugin copy (#447)", () => {
     } finally {
       rmSync(owner, { force: true });
     }
+  });
+
+  const settings = join(home, ".claude", "settings.json");
+  const personal = join(home, "personal", "settings.json");
+  const published = join(marketplaceDir(), "plugins", "demo", "hooks", "hooks.json");
+
+  async function installDemo() {
+    const demo = pluginFixture(
+      {
+        ...MANIFEST,
+        name: "demo",
+        capabilities: { ...MANIFEST.capabilities, hooks: ["SessionStart"] },
+        contributes: { hooks: "hooks/hooks.json" },
+      },
+      KEY,
+    );
+    demo.release("v1.0.0", { "hooks/hooks.json": hook });
+    await run("add", `${demo.dir}@v1.0.0`, "--signer", KEY.pub, "--yes");
+    expect(process.exitCode).toBeUndefined();
+    expect(readFileSync(published, "utf8")).toContain("acme-v2-hook");
+    expect(JSON.parse(readFileSync(settings, "utf8")).enabledPlugins["demo@agentbrew-plugins"]).toBe(true);
+  }
+
+  async function removeDemo() {
+    await run("remove", "demo");
+    expect(process.exitCode).toBeUndefined();
+    expect(existsSync(pluginDir("demo"))).toBe(false);
+    expect(readLock().plugins ?? []).toEqual([]);
+    expect(existsSync(published)).toBe(false);
+    expect(readFileSync(settings, "utf8")).not.toContain("demo@agentbrew-plugins");
+  }
+
+  it.each(["symbolic", "hard"])("keeps demo retryable when settings use a %s link", async (kind) => {
+    await installDemo();
+    mkdirSync(join(home, "personal"));
+    renameSync(settings, personal);
+    if (kind === "symbolic") symlinkSync(personal, settings);
+    else linkSync(personal, settings);
+    const checkout = join(pluginDir("demo"), "hooks", "hooks.json");
+    const before = readLock().plugins;
+    const copyBefore = readFileSync(published, "utf8");
+    const original = readFileSync(personal, "utf8");
+    const inode = lstatSync(settings).ino;
+
+    await run("remove", "demo");
+
+    expect(process.exitCode).toBe(1);
+    expect
+      .soft(console.error)
+      .toHaveBeenCalledWith(expect.stringContaining("Removal stopped before changing demo. Check the settings file."));
+    expect.soft(readLock().plugins).toEqual(before);
+    expect.soft(existsSync(checkout) && readFileSync(checkout, "utf8")).toBe(hook);
+    expect(readFileSync(published, "utf8")).toBe(copyBefore);
+    expect(lstatSync(settings).ino).toBe(inode);
+    expect(readFileSync(settings, "utf8")).toBe(original);
+    rmSync(settings);
+    renameSync(personal, settings);
+    process.exitCode = undefined;
+    await removeDemo();
+  });
+
+  it("removes demo with regular settings", async () => {
+    await installDemo();
+    await removeDemo();
+  });
+
+  it("removes a plugin without contributed hooks without writing through a settings link", async () => {
+    await add("--yes");
+    mkdirSync(join(home, "personal"));
+    renameSync(settings, personal);
+    const original = readFileSync(personal, "utf8");
+    symlinkSync(personal, settings);
+    await run("remove", "acme");
+    expect(process.exitCode).toBeUndefined();
+    expect(existsSync(pluginDir("acme"))).toBe(false);
+    expect(readLock().plugins ?? []).toEqual([]);
+    expect(existsSync(copy())).toBe(false);
+    expect(lstatSync(settings).isSymbolicLink()).toBe(true);
+    expect(readFileSync(personal, "utf8")).toBe(original);
   });
 
   it("add, update, rollback, and remove keep the marketplace copy current", async () => {

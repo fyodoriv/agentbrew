@@ -8,7 +8,7 @@ import { redactUrlCredentials } from "../core/redact-url.js";
 import { detectSourceType } from "../git-source-url.js";
 import { lockSource, readLock } from "../lock.js";
 import { INSTALLED_SKILLS_DIR, INSTALLED_SKILLS_LABEL } from "../paths.js";
-import { copySkillDirectory, projectSkillRelativePath } from "../skills/copy-skill-directory.js";
+import { copySkillDirectory, projectSkillRelativePath, replaceCachedSkill } from "../skills/copy-skill-directory.js";
 import { sameSkillTree } from "../skills/same-skill-tree.js";
 import { recordSourceSha } from "../skills/skill-versions.js";
 import { loadState, saveState } from "../state.js";
@@ -54,13 +54,13 @@ export function copySkillFromCache(cachePath: string, skillName: string): string
 
   const destination = join(installedSkillsPath, skillName);
 
-  copySkillDirectory(skillDir, destination);
+  replaceCachedSkill(skillDir, destination);
   return destination;
 }
 
 /**
  * True when the installed copy of a skill already matches its source cache,
- * so a refresh can skip the delete-and-copy.
+ * so a refresh can skip the staged copy.
  */
 export function isInstalledSkillCurrent(cachePath: string, skillName: string): boolean {
   const skillDir = findSkillDirInCache(cachePath, skillName);

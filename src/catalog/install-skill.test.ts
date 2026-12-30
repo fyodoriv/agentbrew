@@ -20,6 +20,7 @@ import { lockSource } from "../lock.js";
 import { INSTALLED_SKILLS_DIR } from "../paths.js";
 import { recordSourceSha } from "../skills/skill-versions.js";
 import { loadState, saveState } from "../state.js";
+import { scanSkillDirs } from "../sync/skills-sync.js";
 import { expandHome } from "../utils.js";
 import { findSkillDirInCache, getSourceCachePath } from "./index-source.js";
 import {
@@ -108,6 +109,7 @@ describe("copySkillFromCache", () => {
         if (point === "after SKILL.md") {
           mkdirSync(String(dest), { recursive: true });
           writeFileSync(join(String(dest), "SKILL.md"), "new");
+          expect.soft(scanSkillDirs(root)).toEqual([live]);
         }
         fail();
       });
@@ -130,10 +132,11 @@ describe("copySkillFromCache", () => {
     mkdirSync(expandHome(INSTALLED_SKILLS_DIR), { recursive: true });
     mkdirSync(join(testDir, "scout"));
     writeFileSync(join(testDir, "scout", "SKILL.md"), "new");
-    symlinkSync(join(testDir, "missing"), live);
+    mkdirSync(join(testDir, "linked"));
+    symlinkSync(join(testDir, "linked"), live);
     try {
       expect(() => copySkillFromCache(testDir, "scout")).toThrow();
-      expect(readlinkSync(live)).toBe(join(testDir, "missing"));
+      expect(readlinkSync(live)).toBe(join(testDir, "linked"));
     } finally {
       rmSync(live, { force: true, recursive: true });
     }

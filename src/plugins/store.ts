@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
 import { redactUrlCredentials } from "../core/redact-url.js";
+import { swapDirectory } from "../core/swap-directory.js";
 import { type LockFile, type PluginLockEntry, readLock, withLockFile, writeLock } from "../lock.js";
 import { cacheGitEnv } from "../mcp/git-ref.js";
 import { assertCapabilities, checkCapabilities } from "./capabilities.js";
@@ -435,16 +436,12 @@ export function swapPluginDir(name: string, stagedDir: string, save: () => void)
   // A new name each time: a folder left by a killed run may be the only copy.
   const installed = existsSync(live);
   const aside = join(pluginsRoot(), `.${installed ? "replaced" : "installing"}-${name}-${process.pid}-${Date.now()}`);
-  if (installed) renameSync(live, aside);
-  else mkdirSync(aside);
+  if (!installed) mkdirSync(aside);
   try {
-    renameSync(stagedDir, live);
-    save();
-  } catch (e) {
-    rmSync(live, { recursive: true, force: true });
-    if (installed) renameSync(aside, live);
-    else rmdirSync(aside);
-    throw e;
+    swapDirectory(stagedDir, live, installed ? aside : undefined, save);
+  } catch (error) {
+    if (!installed) rmdirSync(aside);
+    throw error;
   }
   rmSync(aside, { recursive: true, force: true });
 }

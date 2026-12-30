@@ -26,7 +26,7 @@ it.each([
     expect(result.error).toBeUndefined();
     const output = (result.stdout + result.stderr).trim();
     expect(result.status, output).toBe(1);
-    expect(output).toMatch(/^[^\r\n]*agentbrew init[^\r\n]*$/);
+    expect(output).toBe("agentbrew not initialized. Run `agentbrew init` first.");
     expect(output).not.toMatch(/Syncing|Synced/);
     const config = join(home, ".config", "agentbrew");
     expect(existsSync(join(config, "state.yaml"))).toBe(false);

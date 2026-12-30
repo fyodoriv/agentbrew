@@ -62,6 +62,14 @@ jobs:
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
 
+      - name: Check Codex hook approvals on changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA" HEAD -- src/sync/hooks-sync*.ts src/sync/codex-hook-approvals*.ts src/commands/cli-ops*.ts; then
+            npx vitest run src/sync/hooks-sync.test.ts src/commands/cli-ops.test.ts
+          fi
+
       - name: Check the prediction workflow on changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

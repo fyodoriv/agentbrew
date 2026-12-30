@@ -112,6 +112,7 @@ import {
   computeHooksDiff,
   filterHooksForTarget,
   hookKey,
+  managedHookIdsForConfig,
   mergeHooksConfig,
   syncHooks,
   toClaudeHooksConfig,
@@ -282,6 +283,23 @@ describe("filterHooksForTarget", () => {
       },
     ];
     expect(filterHooksForTarget(hooks, "codex").map((hook) => hook.command)).toEqual(["codex"]);
+  });
+});
+
+describe("Codex approval positions", () => {
+  it.each([
+    ["abcd", "acd", "adc"],
+    ["acd", "abcd", "acdb"],
+  ])("keeps surviving slots when %s becomes %s", (before, after, expected) => {
+    const config = (ids: string) => ({
+      Stop: [{ matcher: "*", hooks: [...ids].map((command) => ({ type: "command" as const, command })) }],
+    });
+    const current = config(before);
+    const keys = new Set(["Stop:*"]);
+    const options = { previousManagedIds: new Set(managedHookIdsForConfig(current)), codex: true };
+    const { merged } = mergeHooksConfig(current, config(after), keys, options);
+    expect(merged).toEqual(config(expected));
+    expect(computeHooksDiff(merged, config(after), keys, options)).toEqual([]);
   });
 });
 

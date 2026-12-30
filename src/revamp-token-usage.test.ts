@@ -41,7 +41,11 @@ const mode = ${JSON.stringify(mode)};
 if (!args.includes("--hostname github.com")) process.exit(1);
 fs.appendFileSync(process.env.HOME + "/calls", "x");
 if (args.includes("rate_limit")) {
-  console.log(JSON.stringify({ resources: { search: { remaining: mode === "deadline" ? 0 : 30, reset: 60 } } }));
+  const log = process.env.HOME + "/minute-" + process.env.MINUTE;
+  const used = fs.existsSync(log) ? fs.statSync(log).size : 0;
+  const remaining = mode === "deadline" ? 0 : 30 - used;
+  const reset = (Number(process.env.MINUTE ?? 0) + 1) * 60;
+  console.log(JSON.stringify({ resources: { search: { remaining, reset } } }));
 } else if (args.includes("search/issues")) {
   fs.appendFileSync(process.env.HOME + "/log", "search\\n");
   const [, from, through] = args.match(/merged:([\\d-]+)\\.\\.([\\d-]+)/);
@@ -56,9 +60,11 @@ if (args.includes("rate_limit")) {
     total_count = 751;
     items = Array.from({ length: page === 8 ? 51 : 100 }, (_, i) => ({ number: (page - 1) * 100 + i + 1 }));
   }
-  if (mode === "half") {
-    if (through !== "${date(1)}") process.exit(1);
-    total_count = from === "${date(7)}" ? 1001 : 0;
+  if (mode.startsWith("split")) {
+    const left = through !== "${date(1)}";
+    const right = from !== "${date(7)}";
+    if ((mode === "split-left" && left) || (mode === "split-right" && right)) process.exit(1);
+    total_count = left || right ? 0 : 1001;
   }
   if (mode === "changed") total_count = args.includes("-f page=2") ? 102 : 101;
   console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items }));
@@ -203,7 +209,7 @@ test.each([
   ["a second parent for one commit", "", { 1: "b", 2: "c" }],
   ["a short search page", "short", { 1: "b", 2: "b" }],
   ["a partial search answer", "partial", { 1: "b", 2: "b" }],
-])("keeps a joint merge unreadable with %s", (_, mode, joint) => {
+])("rejects a joint merge with %s", (_, mode, joint) => {
   const output = usageIn(mode, { merged: [1, 2], joint }, "--delivered", `${date(7)}..${date(1)}`);
   expect(output).toMatchObject({ complete: false, reason: mode ? "page failed" : "unreadable", changes: [] });
 });
@@ -240,8 +246,21 @@ test("shares a search minute across repositories and waits before search 31", ()
   expect(readFileSync(join(dir, "minute-1"), "utf8")).toHaveLength(2);
 });
 
+test("refuses a search wait that would reach the five-minute export deadline", () => {
+  const result = timedExport("deadline");
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    complete: false,
+    reason: "search limit exceeds export deadline",
+    changes: [],
+  });
+  expect(result.stderr.trim().split("\n")).toHaveLength(4);
+  expect(existsSync(join(dir, "log"))).toBe(false);
+});
+
 test.each([
-  ["half", "page failed"],
+  ["split-left", "page failed"],
+  ["split-right", "page failed"],
+  ["split-count", "count changed"],
   ["changed", "count changed"],
 ])("reports a failed split or changed page (%s)", (mode, reason) => {
   const output = usageIn(mode, { merged: Array(100).fill(1) }, "--delivered", `${date(7)}..${date(1)}`);

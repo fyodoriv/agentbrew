@@ -429,9 +429,16 @@ measure each entry, because that counts a shared diff more than once. The
 careerbrew reader draft refused a repeated commit before it knew the field, and
 printed `no data`.
 
-If GitHub omits evidence or gives two first parents for one commit, the receipt
-has `complete: false`, `reason: "unreadable"` and an empty `changes` array.
-Treat this as no data even when the total is known.
+Each export runs GitHub searches one at a time across all repositories.
+When the search quota runs out, the command prints the wait in seconds to
+standard error and resumes at reset. The whole export has five minutes.
+The careerbrew reader stops after 90 seconds. For a long range, run the
+command above by hand first. Weekly counts skip the quota check.
+
+When `complete` is false, `changes` is empty. Treat this as no data even
+when `merged` is known. Check `reason` for a search limit, a failed page,
+a changed count or an export deadline. Missing merge evidence or conflicting
+first parents still give `unreadable`.
 
 AgentsView supplies daily new input, cache writes, cache reads and output.
 Add each once. The agent and model totals are separate views of that sum.

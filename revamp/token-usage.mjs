@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
@@ -17,9 +18,11 @@ const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const sum = (values) => values.reduce((a, b) => a + b, 0);
 
 // gh exits 1 when GraphQL lacks one entry, and still prints the rest. keepFailed reads that answer.
-async function read(program, args, parse = JSON.parse, keepFailed = false) {
+async function read(program, args, parse = JSON.parse, keepFailed = false, deadline = Infinity) {
+  const timeout = Math.min(120000, deadline - Date.now());
+  if (timeout <= 0) return null;
   try {
-    const { stdout, stderr } = await run(program, args, { timeout: 120000, maxBuffer: 32 * 1024 * 1024 });
+    const { stdout, stderr } = await run(program, args, { timeout, maxBuffer: 32 * 1024 * 1024 });
     if (/stale/i.test(stderr)) return { stale: true };
     return parse(stdout);
   } catch (error) {
@@ -39,8 +42,69 @@ function archive(report, days, end, ...extra) {
 const publicHost = "github.com";
 const github = (...args) => ["api", ...args, "--hostname", publicHost];
 
+// One queue per export. Commit and GraphQL reads can overlap the search wait.
+function exportBudget() {
+  const deadline = Date.now() + 300000;
+  let queue = Promise.resolve();
+  let quota;
+  let reason;
+  const fail = (message) => {
+    reason ??= message;
+    return null;
+  };
+  const gh = (args, parse, keepFailed) => read("gh", args, parse, keepFailed, deadline);
+  const limit = async () => (await gh(github("rate_limit")))?.resources?.search;
+
+  async function waitForReset(reset) {
+    const wait = Math.max(1000, reset * 1000 - Date.now());
+    if (Date.now() + wait >= deadline) return fail("search limit exceeds export deadline");
+    const seconds = Math.ceil(wait / 1000);
+    console.error(`GitHub search limit. Waiting ${seconds} ${seconds === 1 ? "second" : "seconds"}.`);
+    await sleep(wait);
+  }
+
+  async function reserve() {
+    while (!reason && Date.now() < deadline) {
+      quota ??= await limit();
+      if (!count(quota?.remaining) || !count(quota.reset)) return fail("search limit unknown");
+      if (quota.remaining > 0) {
+        quota.remaining--;
+        return true;
+      }
+      await waitForReset(quota.reset);
+      quota = undefined;
+    }
+    return false;
+  }
+
+  async function page(args) {
+    while (await reserve()) {
+      // A fresh window starts on the first search. Recheck its reset at exhaustion.
+      if (!quota.remaining) quota = undefined;
+      const result = await gh(args);
+      if (result) return result;
+      // Other clients may have used the last request since we checked.
+      quota = await limit();
+      if (quota?.remaining !== 0) return fail("page failed");
+    }
+    return null;
+  }
+
+  return {
+    gh,
+    fail,
+    search(args) {
+      queue = queue.then(() => page(args));
+      return queue;
+    },
+    get reason() {
+      return Date.now() >= deadline ? "export deadline" : reason;
+    },
+  };
+}
+
 // Weekly reports need only total_count. Receipts also need every search row.
-async function mergedCount(repo, { from, through }, numbers) {
+async function mergedCount(repo, { from, through }, numbers, budget) {
   const query = `q=repo:${repo} is:pr is:merged merged:${from}..${through}`;
   const args = [
     ...github("search/issues"),
@@ -51,31 +115,43 @@ async function mergedCount(repo, { from, through }, numbers) {
     "-f",
     query,
   ];
-  const found = await read("gh", args);
-  if (found?.incomplete_results !== false || !count(found.total_count)) return null;
+  const found = budget ? await budget.search(args) : await read("gh", args);
+  if (found?.incomplete_results !== false || !count(found.total_count)) {
+    budget?.fail("page failed");
+    return null;
+  }
   const total = found.total_count;
   if (!numbers) return total;
   // GitHub caps search at 1,000 results. Split large windows on UTC days.
   if (total > 1000) {
-    if (from === through) return total;
+    if (from === through) {
+      budget.fail("search limit");
+      return total;
+    }
     const middle = Math.floor((Date.parse(from) + Date.parse(through)) / (2 * day)) * day;
     const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
-    await mergedCount(repo, { from, through: iso(middle) }, numbers);
-    await mergedCount(repo, { from: iso(middle + day), through }, numbers);
+    const left = await mergedCount(repo, { from, through: iso(middle) }, numbers, budget);
+    if (left === null || budget.reason) return total;
+    const right = await mergedCount(repo, { from: iso(middle + day), through }, numbers, budget);
+    if (right !== null && left + right !== total) budget.fail("count changed");
     return total;
   }
-  await collectNumbers(args, found, numbers);
+  await collectNumbers(args, found, numbers, budget);
   return total;
 }
 
-async function collectNumbers(args, found, numbers) {
+const validPr = (n) => count(n) && n > 0;
+
+async function collectNumbers(args, found, numbers, budget) {
   const total = found.total_count;
   for (let page = 1; page <= Math.ceil(total / 100); page++) {
-    const result = page === 1 ? found : await read("gh", [...args, "-f", `page=${page}`]);
-    if (result?.incomplete_results !== false || result.total_count !== total || !Array.isArray(result.items)) break;
-    if (result.items.length !== Math.min(100, total - (page - 1) * 100)) break;
+    const result = page === 1 ? found : await budget.search([...args, "-f", `page=${page}`]);
+    if (result?.incomplete_results !== false || !Array.isArray(result.items)) return budget.fail("page failed");
+    if (result.total_count !== total) return budget.fail("count changed");
+    if (result.items.length !== Math.min(100, total - (page - 1) * 100)) return budget.fail("page failed");
     for (const item of result.items) {
-      if (count(item?.number) && item.number > 0) numbers.push(item.number);
+      if (!validPr(item?.number)) return budget.fail("page failed");
+      numbers.push(item.number);
     }
   }
 }
@@ -83,14 +159,14 @@ async function collectNumbers(args, found, numbers) {
 // A merge train takes a pull request as one commit and closes it. Its message says "Takes #N".
 const takes = /\bTakes\s+#\d+(?:(?:\s*,)?(?:\s+and)?\s*#\d+)*/g;
 
-async function namedByTrains(repo, { from, through }) {
+async function namedByTrains(repo, { from, through }, gh) {
   const args = [...github(`repos/${repo}/commits`), "--method", "GET", "--paginate", "-f", "per_page=100"];
   args.push("-f", `since=${from}T00:00:00Z`, "-f", `until=${through}T23:59:59Z`);
   args.push(
     "--jq",
     '.[] | select(.commit.message | test("Takes")) | [.commit.committer.date[:10], .commit.message, .sha, .parents[0].sha] | @json',
   );
-  const commits = await read("gh", args, (text) => text.split("\n").filter(Boolean).map(JSON.parse));
+  const commits = await gh(args, (text) => text.split("\n").filter(Boolean).map(JSON.parse));
   if (!Array.isArray(commits)) return null;
   const first = new Map();
   for (const [day, message, commit, parent] of commits) {
@@ -105,7 +181,7 @@ async function namedByTrains(repo, { from, through }) {
 
 // The merge search already counts a merged one. Keep only the closed pull requests.
 // A number without a pull request state makes the answer unknown: return the reason as text.
-async function closedOnly(repo, named) {
+async function closedOnly(repo, named, gh) {
   const [owner, name] = repo.split("/");
   const numbers = [...named.keys()];
   const closed = [];
@@ -113,7 +189,7 @@ async function closedOnly(repo, named) {
     const batch = numbers.slice(at, at + 100);
     const asks = batch.map((n) => `p${n}: issueOrPullRequest(number: ${n}) { ... on PullRequest { state } }`);
     const query = `query=query { repository(owner: "${owner}", name: "${name}") { ${asks.join(" ")} } }`;
-    const answer = await read("gh", [...github("graphql"), "-f", query], JSON.parse, true);
+    const answer = await gh([...github("graphql"), "-f", query], JSON.parse, true);
     const found = answer?.data?.repository;
     if (!found) return "GitHub did not return the pull requests that train commits take.";
     const bad = batch.filter((n) => !found[`p${n}`]?.state).map((n) => `#${n}`);
@@ -124,16 +200,20 @@ async function closedOnly(repo, named) {
 }
 
 /** Delivered pull requests of one repository in each range. Null or a reason when unknown. */
-async function fetchDelivered(repo, ranges, changes, trainRanges = ranges) {
+async function fetchDelivered(repo, ranges, changes, trainRanges = ranges, budget) {
+  const gh = budget?.gh ?? ((...args) => read("gh", ...args));
   const numbers = changes && [];
   const froms = trainRanges.map((r) => r.from).sort();
   const throughs = trainRanges.map((r) => r.through).sort();
   const [merged, named] = await Promise.all([
-    Promise.all(ranges.map((range) => mergedCount(repo, range, numbers))),
-    namedByTrains(repo, { from: froms[0], through: throughs.at(-1) }),
+    Promise.all(ranges.map((range) => mergedCount(repo, range, numbers, budget))),
+    namedByTrains(repo, { from: froms[0], through: throughs.at(-1) }, gh),
   ]);
-  const taken = named && merged.every(count) ? await closedOnly(repo, named) : null;
-  if (!Array.isArray(taken)) return taken;
+  const taken = named && merged.every(count) ? await closedOnly(repo, named, gh) : null;
+  if (!Array.isArray(taken)) {
+    budget?.fail(named ? "pull request lookup failed" : "commit page failed");
+    return taken;
+  }
   const counts = ranges.map(({ from, through }, i) => {
     const inside = taken.filter(({ day }) => day >= from && day <= through);
     if (changes) {
@@ -141,12 +221,14 @@ async function fetchDelivered(repo, ranges, changes, trainRanges = ranges) {
     }
     return merged[i] + inside.length;
   });
-  if (changes && numbers.length === merged[0] && new Set(numbers).size === numbers.length)
-    await integrations(repo, numbers, changes);
+  if (changes && !budget.reason) {
+    if (numbers.length !== merged[0] || new Set(numbers).size !== numbers.length) budget.fail("count changed");
+    else await integrations(repo, numbers, changes, budget);
+  }
   return counts;
 }
 
-async function integrations(repo, numbers, changes) {
+async function integrations(repo, numbers, changes, budget) {
   const [owner, name] = repo.split("/");
   for (let at = 0; at < numbers.length; at += 100) {
     const batch = numbers.slice(at, at + 100);
@@ -154,8 +236,8 @@ async function integrations(repo, numbers, changes) {
       (n) => `p${n}: pullRequest(number: ${n}) { mergeCommit { oid parents(first: 1) { nodes { oid } } } }`,
     );
     const query = `query=query { repository(owner: "${owner}", name: "${name}") { ${asks.join(" ")} } }`;
-    const answer = await read("gh", [...github("graphql"), "-f", query]);
-    if (answer?.errors?.length) return;
+    const answer = await budget.gh([...github("graphql"), "-f", query]);
+    if (!answer?.data?.repository || answer.errors?.length) return budget.fail("integration page failed");
     for (const pr of batch) {
       const merge = answer?.data?.repository?.[`p${pr}`]?.mergeCommit;
       changes.push({ repo, pr, commit: merge?.oid, parent: merge?.parents?.nodes?.[0]?.oid });
@@ -310,17 +392,21 @@ async function receipt(range) {
     Date.parse(range.through) - start === 6 * day
       ? [{ from: new Date(start - 7 * day).toISOString().slice(0, 10), through: range.through }]
       : [range];
-  const counts = await Promise.all(selected.map((repo, i) => fetchDelivered(repo, [range], rows[i], trainRanges)));
+  const budget = exportBudget();
+  const counts = await Promise.all(
+    selected.map((repo, i) => fetchDelivered(repo, [range], rows[i], trainRanges, budget)),
+  );
   const merged = countMerges(counts, 0);
   const changes = rows.flat();
   const sha = (value) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
   const complete =
+    !budget.reason &&
     merged === changes.length &&
-    changes.every(({ pr, commit, parent }) => count(pr) && pr > 0 && sha(commit) && sha(parent) && commit !== parent) &&
+    changes.every(({ pr, commit, parent }) => validPr(pr) && sha(commit) && sha(parent) && commit !== parent) &&
     new Set(changes.map(({ repo, pr }) => `${repo}:${pr}`)).size === merged &&
     markShared(changes);
   const result = { counter: "s29", ...range, repos: selected, merged, complete };
-  return complete ? { ...result, changes } : { ...result, reason: "unreadable", changes: [] };
+  return complete ? { ...result, changes } : { ...result, reason: budget.reason ?? "unreadable", changes: [] };
 }
 
 function readTurns(ranges, folders) {

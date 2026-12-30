@@ -34,6 +34,12 @@ Before you add, claim, or close a task, detect each repo's backend
    `branch` open work, even after the default branch changed the same lines,
    unless the default branch reverted it; nor is a branch whose tip is a merged PR's head (needs `gh`).
    The same holds for a `worktree` of such a branch with no uncommitted files.
+   A linked checkout also checks the main checkout. A `worktree` line marked
+   `[detached]` can hold the only copy of a commit. Save it before cleanup.
+   Clean reviews already on the base, a remote branch or a known merged PR
+   need no action. Treat `unknown` as an incomplete check and verify by hand.
+   Only success, neutral and skipped checks are green. An unrecognized
+   result is red.
    A `branch` line that ends "likely landed (N% of its added lines are on
    main): look, then delete it" reached the default branch through other PRs
    (`OPEN_WORK_LANDED_PCT`, default 90). Check `git log main..<branch>`, then

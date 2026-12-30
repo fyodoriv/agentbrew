@@ -98,13 +98,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-      - name: Temporary proof for 3240, remove before review
-        run: |
-          f=skill-plugins/workflow/grind/references/task-backend.md
-          t=src/skills/task-backend-skills-contract.test.ts
-          echo "== new text: must pass"
-          npx vitest run "$t"
-          echo "== text of b53b7bb9c890: must fail"
-          git show b53b7bb9c89068f20dfc899c45842be3876fb396:"$f" > "$f"
-          if npx vitest run "$t"; then echo "expected a red test"; exit 1; fi

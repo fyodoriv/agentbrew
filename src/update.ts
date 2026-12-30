@@ -124,9 +124,12 @@ function refreshPlan(
     const cachePath = refreshCachePath(source, dryRun);
     if (cachePath) cachePaths.set(source, cachePath);
   }
+  // An omitted remote has no cache evidence that it dropped an installed skill.
+  const selected = new Set(sources.map((source) => source.url));
   const owners = installedSkillOwners(ownershipSources, (source, name) => {
     const cachePath = cachePaths.get(source);
     return (
+      !selected.has(source.url) ||
       unavailableSources.has(source.url) ||
       recordedSkillConversion(source, name) !== undefined ||
       (cachePath !== undefined && findSkillDirInCache(cachePath, name) !== undefined)
@@ -165,6 +168,7 @@ export function refreshInstalledSkills(
   const results: RefreshResult[] = [];
   const unavailableSources = unreadableSources(ownershipSources, outcomes);
   const { cachePaths, owners } = refreshPlan(sources, options?.dryRun ?? false, ownershipSources, unavailableSources);
+  const reported = new Set<string>();
   const checkouts = new Map(outcomes.map((outcome) => [outcome.source, outcome]));
   const remoteInstalled = new Set(
     ownershipSources.filter((source) => source.type !== "local").flatMap((source) => source.skillsInstalled),
@@ -178,6 +182,11 @@ export function refreshInstalledSkills(
     for (const skillName of skillsToRefresh) {
       // Another source owns this name; copying here would overwrite its copy.
       if (yieldsInstalledName(source, skillName, owners, remoteInstalled)) {
+        const owner = owners.get(skillName);
+        if (source.type !== "local" && owner && !reported.has(skillName) && !sources.some((s) => s.url === owner)) {
+          console.log(`${skillName} kept from the later source.`);
+          reported.add(skillName);
+        }
         results.push({ source: source.url, skill: skillName, status: "skipped" });
         continue;
       }

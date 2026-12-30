@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // A fault in one app, or in one server, leaves the others alone (#3234).
 // The commands and the MCP writes run for real, in the scratch HOME.
 
+import { applyAgentfile } from "../agentfile.js";
 import { installMcpServer } from "../catalog/install-other.js";
 import { loadManifest } from "../manifest.js";
 import { requireState, saveState } from "../state.js";
@@ -121,16 +122,18 @@ describe("a server is added while one app file is broken", () => {
     expect(Object.keys(loadManifest().mcpEntryOwners ?? {})).toEqual([`claude-code/${name}`]);
   });
 
-  it("stays through `sync --prune`, and `mcp remove` finds it", async () => {
+  it("stays through the Agentfile and `sync --prune`, and `mcp remove` finds it", async () => {
     await expect(agentbrew("mcp", "add", "b", "--url", URL_B)).rejects.toThrow(configOf("kiro"));
     write(configOf("kiro"), "{}");
 
+    // The next `sync` reads the Agentfile first, and drops what it does not list.
+    applyAgentfile(agentfile(), { authoritative: true, quiet: true });
     await syncMcpServers({ prune: true });
     expect(jsonServers("claude-code")).toEqual(["b"]);
     expect(jsonServers("kiro")).toEqual(["b"]);
 
     await removeMcpServer("b");
-    expect(printed().join("\n")).not.toContain("not found");
+    expect(printed().join("\n")).toContain("'b' removed from registry");
     expect(jsonServers("claude-code")).toEqual([]);
     expect(jsonServers("kiro")).toEqual([]);
   });
@@ -182,6 +185,7 @@ describe("a Codex header that mixes text with a variable", () => {
       start(["codex"], servers);
       vi.mocked(console.log).mockClear();
       vi.mocked(console.warn).mockClear();
+      vi.mocked(console.error).mockClear();
       await syncMcpServers({ prune });
       expect(process.exitCode).toBeUndefined();
       expect(codexServers().a).toEqual({ url: "https://old.example.com/mcp" });
@@ -236,9 +240,10 @@ describe("a person who adds a server that Codex cannot hold is told once", () =>
 
     await add();
 
+    // The write of the good server went through.
+    expect(Object.keys(codexServers())).toEqual(["b"]);
+    expect(stateNames().sort()).toEqual(["a", "b"]);
     expect(skipLines()).toHaveLength(1);
     expect(skipLines()[0]).toContain("(a)");
-    expect(stateNames().sort()).toEqual(["a", "b"]);
-    expect(Object.keys(codexServers())).toEqual(["b"]);
   });
 });

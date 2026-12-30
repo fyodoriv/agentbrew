@@ -394,7 +394,8 @@ describe("autoSync", () => {
   });
 
   it("lets the MCP sync report what it holds back, when the caller asks", async () => {
-    await autoSync({ reportHeldBack: true });
+    const asked = { installAgentfileItems: true, reportHeldBack: true };
+    await autoSync(asked);
     expect(mockSyncMcpServers).toHaveBeenCalledWith({ quiet: true, reportHeldBack: true }, undefined);
   });
 

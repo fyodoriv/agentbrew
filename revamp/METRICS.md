@@ -323,7 +323,7 @@ These rule checks go in the daily report, not to PostHog.
 
 ### Actions minutes
 
-`node revamp/actions-minutes.mjs` reads the job times of every repo you own through `gh api`.
+`node revamp/actions-minutes.mjs` reads job times through `gh api` for repos you own. Archived private repos still count toward the monthly bill. The report skips archived public repos.
 
 - **Private repos:** billed minutes this month and the forecast for the month end. Each job rounds up to a full minute. Windows counts twice, macOS ten times, self-hosted is free. The forecast uses the faster of the month's pace and the last three days' pace.
 - **Public repos:** job minutes per day. They share 20 job slots.

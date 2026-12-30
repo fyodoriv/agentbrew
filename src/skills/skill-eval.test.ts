@@ -318,6 +318,9 @@ describe("cases and summary", () => {
   });
 });
 
+/** The real promptfoo starts here, so the case outlasts the default limit on a busy runner. */
+const PROMPTFOO_RUN_LIMIT_MS = 180_000;
+
 describe("reference files of a case", () => {
   const references = ["references/a.md"];
   const dir = skillFolder("refs", [
@@ -387,38 +390,44 @@ describe("reference files of a case", () => {
     expect(() => loadCases(resolveSkill(bad))).toThrow(/bad-list#7: refused: references must be a list/);
   });
 
-  it("names the references of each case in the result file, through the real promptfoo", () => {
-    const grader = join(scratch, "yes-grader.mjs");
-    writeFileSync(
-      grader,
-      `export default class {
+  it(
+    "names the references of each case in the result file, through the real promptfoo",
+    () => {
+      const grader = join(scratch, "yes-grader.mjs");
+      writeFileSync(
+        grader,
+        `export default class {
   id() { return "yes-grader"; }
   async callApi() { return { output: JSON.stringify({ reason: "ok", pass: true, score: 1 }) }; }
 }
 `,
-    );
-    const fake = fakeClaude("ref-run");
-    const out = join(scratch, "ref-run.json");
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    vi.stubEnv("SKILL_EVAL_CLAUDE", fake.bin);
-    try {
-      expect(main(["--skill-dir", dir, "--grader", `file://${grader}`, "--out", out])).toBe(0);
-    } finally {
-      vi.unstubAllEnvs();
-      log.mockRestore();
-    }
-    const saved = JSON.parse(readFileSync(out, "utf-8"));
-    const named = saved.answers.map((a: { id: number; references?: string[] }) => [a.id, a.references]);
-    expect(named).toEqual(
-      expect.arrayContaining([
-        [1, references],
-        [2, undefined],
-      ]),
-    );
-    expect(named).toHaveLength(4);
-    const sent = fake.calls().flatMap((call) => call.argv.filter((arg: string) => arg.includes("## references/a.md")));
-    expect(sent).toHaveLength(1);
-  }, 180_000);
+      );
+      const fake = fakeClaude("ref-run");
+      const out = join(scratch, "ref-run.json");
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      vi.stubEnv("SKILL_EVAL_CLAUDE", fake.bin);
+      try {
+        expect(main(["--skill-dir", dir, "--grader", `file://${grader}`, "--out", out])).toBe(0);
+      } finally {
+        vi.unstubAllEnvs();
+        log.mockRestore();
+      }
+      const saved = JSON.parse(readFileSync(out, "utf-8"));
+      const named = saved.answers.map((a: { id: number; references?: string[] }) => [a.id, a.references]);
+      expect(named).toEqual(
+        expect.arrayContaining([
+          [1, references],
+          [2, undefined],
+        ]),
+      );
+      expect(named).toHaveLength(4);
+      const sent = fake
+        .calls()
+        .flatMap((call) => call.argv.filter((arg: string) => arg.includes("## references/a.md")));
+      expect(sent).toHaveLength(1);
+    },
+    PROMPTFOO_RUN_LIMIT_MS,
+  );
 
   it("never compares results of a case that used other references", () => {
     const verdicts = (paths?: string[]) =>
@@ -453,9 +462,6 @@ describe("reference files of a case", () => {
     }
   });
 });
-
-/** The real promptfoo starts here, so the case outlasts the default limit on a busy runner. */
-const PROMPTFOO_RUN_LIMIT_MS = 180_000;
 
 describe("the command", () => {
   const dir = skillFolder("command", [

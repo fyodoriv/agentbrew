@@ -91,8 +91,12 @@ export function readRun(file) {
   return { record, answers, index };
 }
 
-export function checkCase(a, prompt, expectations) {
+/** A record saved before `references` existed has no field, which is the same as an empty list. */
+export function checkCase(a, prompt, expectations, references = []) {
   if (a.prompt !== prompt) throw new Error(`${label(a)}: prompt changed`);
+  if (JSON.stringify(a.references ?? []) !== JSON.stringify(references)) {
+    throw new Error(`${label(a)}: references changed`);
+  }
   const i = a.grades.findIndex((g, n) => g.expectation !== expectations[n]);
   if (i >= 0 || a.grades.length !== expectations.length) {
     throw new Error(`${label(a)}: check ${(i < 0 ? a.grades.length : i) + 1} changed`);
@@ -165,6 +169,7 @@ export function compareRuns(before, after, summarize) {
       a,
       b.prompt,
       b.grades.map((g) => g.expectation),
+      b.references,
     );
     const counts = flips.get(a.skill) ?? { lost: 0, gained: 0, ungraded: 0 };
     flips.set(a.skill, counts);

@@ -9,6 +9,9 @@
  * score is the share of cases passed: a try passes only when every expectation
  * passes, tries are averaged per case first, and then the cases.
  *
+ * The model cannot read files. A case names the reference files that its agent
+ * has open in `references`, and only the run with the skill gets them.
+ *
  * Usage: node scripts/skill-eval.mjs [--skill <name>]... [--skill-dir <path>]...
  *        [--case <id>] [--repeat <n>] [--model <id>] [--grader <provider>]
  *        [--out <file>] [--list]
@@ -18,9 +21,18 @@
  * scripts/skill-eval-check.mjs compares the grader of a saved run with a person.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkCase, compareRuns, diagnosticTail, localContext, readRun } from "./skill-eval-regrade.mjs";
 
@@ -94,12 +106,25 @@ export function loadCases(skill, { only } = {}) {
     if (item.files?.length) skipped.push({ skill: skill.name, id: item.id, reason: "needs input files" });
     else if (!expectations.length) skipped.push({ skill: skill.name, id: item.id, reason: "no expectations" });
     else {
-      const texts = [String(item.prompt), ...expectations.map(String)];
-      refuseInputs(`${skill.name}#${item.id}`, texts);
-      cases.push({ skill, id: item.id, prompt: item.prompt, expectations: texts.slice(1) });
+      cases.push(toCase(skill, item, expectations));
     }
   }
   return { cases, skipped };
+}
+
+/** A case that can run. Its inputs and reference files are checked here. */
+function toCase(skill, item, expectations) {
+  const label = `${skill.name}#${item.id}`;
+  const texts = [String(item.prompt), ...expectations.map(String)];
+  refuseInputs(label, texts);
+  const references = checkReferences(skill.dir, item.references ?? [], label);
+  return {
+    skill,
+    id: item.id,
+    prompt: item.prompt,
+    expectations: texts.slice(1),
+    ...(references.length ? { references } : {}),
+  };
 }
 
 /** Refused before any model call, so a bad case never costs a finished run. */
@@ -112,9 +137,42 @@ function refuseInputs(label, texts) {
   }
 }
 
-export function systemPrompt(arm, skillDir) {
+/**
+ * The text of one reference file of a case. The text goes to the model only, never
+ * through promptfoo, so nothing in it can run: only an email address is refused.
+ */
+function readReference(skillDir, path, label) {
+  const refuse = (why) => {
+    throw new Error(`${label}: refused: reference ${JSON.stringify(path)} ${why}`);
+  };
+  if (typeof path !== "string" || !path) refuse("is not a path");
+  if (isAbsolute(path) || path.split(/[\\/]/).includes("..")) refuse("must be a relative path without ..");
+  const file = join(skillDir, path);
+  if (!existsSync(file)) refuse("does not exist");
+  const real = realpathSync(file);
+  if (!real.startsWith(realpathSync(skillDir) + sep)) refuse("leaves the skill folder");
+  if (!statSync(real).isFile()) refuse("is not a file");
+  const bytes = readFileSync(real);
+  const text = bytes.toString("utf-8");
+  // A null byte or bytes that do not survive UTF-8 mean a binary file.
+  if (bytes.includes(0) || !Buffer.from(text, "utf-8").equals(bytes)) refuse("is not a text file");
+  if (foreignEmails(text).length) refuse("holds an email address outside the example domains");
+  return text;
+}
+
+/** Checked before any model call. The paths do go through promptfoo, as one variable. */
+function checkReferences(skillDir, references, label) {
+  if (!Array.isArray(references)) throw new Error(`${label}: refused: references must be a list of paths`);
+  for (const path of references) readReference(skillDir, path, label);
+  refuseInputs(label, references);
+  return references;
+}
+
+export function systemPrompt(arm, skillDir, references = []) {
   if (arm === "without") return FRAME;
-  return `${FRAME}\n\nFollow this skill:\n\n${readFileSync(join(skillDir, "SKILL.md"), "utf-8")}`;
+  const skill = `${FRAME}\n\nFollow this skill:\n\n${readFileSync(join(skillDir, "SKILL.md"), "utf-8")}`;
+  const files = references.map((path) => `## ${path}\n\n${readReference(skillDir, path, basename(skillDir))}`);
+  return [skill, ...files].join("\n\n");
 }
 
 /** `--safe-mode` turns off CLAUDE.md, skills, plugins, hooks, MCP servers and memory. */
@@ -227,8 +285,8 @@ export function preflight({ model, bin, evaluated = [] }) {
 }
 
 /** One provider call: an isolated answer, refused when it must not be saved. */
-export function answer({ arm, skillDir, prompt, model, allowedSkills, bin }) {
-  const run = runClaude({ prompt, model, system: systemPrompt(arm, skillDir), bin });
+export function answer({ arm, skillDir, references, prompt, model, allowedSkills, bin }) {
+  const run = runClaude({ prompt, model, system: systemPrompt(arm, skillDir, references), bin });
   const violations = isolationViolations(run.init, allowedSkills);
   if (violations.length) return { error: `not isolated: ${violations.join("; ")}` };
   if (foreignEmails(run.text).length) return { error: "refused: the answer holds an email address" };
@@ -262,7 +320,15 @@ export function promptfooConfig(cases, { model, grader, allowedSkills, repeat = 
     defaultTest: { options: { provider: graderContext(grader) ? { id: grader, config } : grader } },
     tests: cases.map((item) => ({
       description: `${item.skill.name}#${item.id}`,
-      vars: { task: item.prompt, skill: item.skill.name, skill_dir: item.skill.dir, case_id: item.id, total },
+      vars: {
+        task: item.prompt,
+        skill: item.skill.name,
+        skill_dir: item.skill.dir,
+        case_id: item.id,
+        total,
+        // One string: promptfoo turns a list variable into one test per entry.
+        ...(item.references ? { references: JSON.stringify(item.references) } : {}),
+      },
       // Without a threshold promptfoo counts {"score":0} with no `pass` as met.
       assert: item.expectations.map((value) => ({ type: "llm-rubric", value, threshold: 0.5 })),
     })),
@@ -279,7 +345,7 @@ export function toAnswers(rows) {
   const seen = new Map();
   return rows.map((row) => {
     const arm = row.provider?.label;
-    const { skill, case_id: id } = row.vars ?? {};
+    const { skill, case_id: id, references } = row.vars ?? {};
     const key = `${arm}/${skill}/${id}`;
     seen.set(key, (seen.get(key) ?? 0) + 1);
     const raw = row.response?.error;
@@ -292,7 +358,8 @@ export function toAnswers(rows) {
           reason: foreignEmails(grade.reason).length ? "(removed: held an email address)" : grade.reason,
         }));
     const answer = error ? null : row.response?.output;
-    return { arm, skill, id, repeat: seen.get(key), prompt: row.vars?.task, answer, error, grades };
+    const used = references ? { references: JSON.parse(references) } : {};
+    return { arm, skill, id, repeat: seen.get(key), prompt: row.vars?.task, ...used, answer, error, grades };
   });
 }
 
@@ -613,7 +680,7 @@ function regrade(argv, promptfoo) {
       cases.set(key, loaded.cases[0]);
     }
     const item = cases.get(key);
-    checkCase(a, item.prompt, item.expectations);
+    checkCase(a, item.prompt, item.expectations, item.references);
     return item;
   });
 
@@ -639,6 +706,7 @@ function regrade(argv, promptfoo) {
         a,
         row.vars.task,
         grades.map((g) => g.expectation),
+        a.references,
       );
       return { ...a, grades };
     });

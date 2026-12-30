@@ -207,6 +207,7 @@ shared-rules.md                  →  rules-sync.ts                →  Managed 
 ~/.config/agentbrew/commands/    →  command-sync.ts              →  Source text written by agentbrew, through each
                                                                       detected agent's transform
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — skip excluded and readsFrom agents)
+plain skill sync                →  update.ts                   → keep later remote owners without fetching skipped sources
 source cache refresh            →  skills/copy-skill-directory.ts → hidden staging and rename with rollback
 install <name> --refresh        →  skills/targeted-refresh.ts  →  verified staged directory exchange (no sync)
                                  →  repair.ts                    →  Failed skill destinations in the repair summary

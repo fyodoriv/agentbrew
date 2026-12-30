@@ -59,9 +59,13 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Reproduce known source ownership on the base
+      - name: Check known source ownership and install callers
         if: github.event.pull_request.draft
-        run: npx vitest run src/catalog/install-source-url.test.ts
+        run: |
+          npx vitest run src/catalog/{catalog,deprecation,install*,skill-owners}.test.ts \
+            src/commands/{added-server-stays,cli-install,install-one-source}.test.ts \
+            src/{cli-sync-agentfile,cli-sync-pull,init,integration,sync-runner,sync-selection-observation.prep,update}.test.ts \
+            src/sync/{missing-skills,skill-creator-catalog,soft-update-team-skills}.test.ts
 
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts

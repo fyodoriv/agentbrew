@@ -14,6 +14,64 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+function runnerFixture() {
+  const t = setup({ due: 1 });
+  const revamp = join(t.root, "revamp");
+  const runner = join(revamp, "run.sh");
+  const out = join(revamp, "last-run.tsv");
+  const receipt = `${out}.receipt`;
+  copyFileSync(join(REVAMP, "run.sh"), runner);
+  const ids = Array.from({ length: 29 }, (_, i) => `S${String(i + 1).padStart(2, "0")}`);
+  writeFileSync(join(revamp, "STORIES.md"), ids.map((id) => `| ${id} | check |`).join("\n"));
+  const old = `story\tstatus\treason\n${ids.map((id) => `${id}\tgreen\t\n`).join("")}`;
+  writeFileSync(out, old);
+  writeFileSync(receipt, "previous receipt\n");
+  const tap = ids.map((id, i) => `${i === 28 ? "not " : ""}ok ${i + 1} ${id} check`);
+  writeFileSync(join(t.root, "bin", "bats"), `#!/bin/sh\necho '1..29\n${tap.join("\n")}'\nexit 1\n`, { mode: 0o755 });
+  const direct = () => spawnSync("bash", [runner], { env: t.env, encoding: "utf8" });
+  return { ...t, direct, out, old, receipt };
+}
+
+describe("revamp runner saves", () => {
+  it.each(["direct", "overdue"])("retains the previous run on failed replacement (%s)", (mode) => {
+    const t = runnerFixture();
+    writeFileSync(
+      join(t.root, "bin", "mv"),
+      '#!/bin/sh\ncase "$2" in */last-run.tsv) exit 1;; esac\nexec /bin/mv "$@"\n',
+      { mode: 0o755 },
+    );
+    if (mode === "direct") {
+      const result = t.direct();
+      expect(result.status).toBeGreaterThan(0);
+      expect(result.stderr).toContain("Cannot save results. Previous run retained.");
+      expect(result.stdout).not.toContain("green 29");
+    } else {
+      const result = t.run("read-report.py", ["--dashboards"]);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain("the numbers were not sent: run.sh exit");
+      expect(existsSync(t.calls)).toBe(false);
+    }
+    expect(readFileSync(t.out, "utf8")).toBe(t.old);
+    expect(readFileSync(t.receipt, "utf8")).toBe("previous receipt\n");
+  });
+
+  it("does not announce a saved run when the receipt cannot be written", () => {
+    const t = runnerFixture();
+    rmSync(t.receipt);
+    mkdirSync(t.receipt);
+    const result = t.direct();
+    expect(result.status).toBeGreaterThan(0);
+    expect(result.stdout).not.toContain("receipt");
+  });
+
+  it("accepts complete saved results with a red check", () => {
+    const t = runnerFixture();
+    const result = t.direct();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("green 28 of 29 (red 1, incomplete 0)");
+    expect(readFileSync(t.receipt, "utf8")).toContain("red=1");
+  });
+});
 // Issue #2694: the daily report's Dashboards block and its receipt copy.
 const REVAMP = join(import.meta.dirname, "..", "..", "revamp");
 const URL = "https://claude.ai/artifact/AbCdEf123";

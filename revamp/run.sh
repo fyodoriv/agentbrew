@@ -6,7 +6,8 @@
 #
 # Exit codes: 0 complete run (stories may be red), 2 bats missing,
 # 3 truncated or empty TAP, 4 story ids differ from STORIES.md.
-# On a non-zero exit the previous output and receipt are left untouched.
+# 5 results replacement failed (previous run retained), 6 receipt failed
+# (new results without a matching receipt).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 # The upkeep report (S03, S04, S21) ships in bin/. Appended, so a copy earlier
@@ -56,23 +57,30 @@ if [ "$expected" != "$got" ]; then
   exit 4
 fi
 
-mv "$tmp" "$out"
+if [ -d "$out" ] || ! mv "$tmp" "$out"; then
+  echo "Cannot save results. Previous run retained." >&2
+  exit 5
+fi
 green="$(grep -c $'\tgreen\t' "$out")"
 red="$(grep -c $'\tred\t' "$out")"
 inc="$(grep -c $'\tincomplete\t' "$out")"
-{
-  echo "command=bash revamp/run.sh $out"
-  echo "suite=$suite"
-  echo "revision=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "$here" diff --quiet HEAD -- . 2>/dev/null || echo '+uncommitted')"
-  echo "started=$started"
-  echo "finished=$finished"
-  echo "bats_exit=$bats_rc"
-  echo "tap_plan=1..$plan"
-  echo "results=$results"
-  echo "green=$green"
-  echo "red=$red"
-  echo "incomplete=$inc"
-  echo "tsv_sha256=$(shasum -a 256 "$out" | cut -d' ' -f1)"
-} >"$out.receipt"
+if ! cat >"$out.receipt" <<EOF
+command=bash revamp/run.sh $out
+suite=$suite
+revision=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "$here" diff --quiet HEAD -- . 2>/dev/null || echo '+uncommitted')
+started=$started
+finished=$finished
+bats_exit=$bats_rc
+tap_plan=1..$plan
+results=$results
+green=$green
+red=$red
+incomplete=$inc
+tsv_sha256=$(shasum -a 256 "$out" | cut -d' ' -f1)
+EOF
+then
+  echo "Cannot save receipt." >&2
+  exit 6
+fi
 column -t -s $'\t' "$out"
 echo "green $green of $results (red $red, incomplete $inc); receipt $out.receipt"

@@ -13,7 +13,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const date = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
 const emptyDayWith = (total: number, totals = {}) => JSON.stringify({ daily: [], sessionCounts: { total }, totals });
 const searches = () => readFileSync(join(dir, "log"), "utf8").trim().split("\n").length;
-type Commit = [ago: number, message: string];
+type Commit = [when: number | string, message: string, sha?: string];
 interface Github {
   squash?: boolean;
   /** One answer for each asked pull request, all on one merge commit: its first parent. */
@@ -28,7 +28,9 @@ interface Github {
 // Answers the three GitHub reads: a merge search, the commit list and the pull request states.
 function fakeGh(mode: string, { merged = [1, 8, 14], commits = [], states = {}, squash = false, joint }: Github = {}) {
   const rows = commits
-    .map(([ago, message]) => JSON.stringify([date(ago), message, "d".repeat(40), "e".repeat(40)]))
+    .map(([when, message, sha = "d".repeat(40)]) =>
+      JSON.stringify([typeof when === "string" ? when : date(when), message, sha, "e".repeat(40)]),
+    )
     .join("\n");
   writeFileSync(
     join(dir, "gh"),
@@ -221,6 +223,34 @@ test("exports only closed train PRs and marks the ones that share a train commit
     complete: true,
     changes: [],
   });
+});
+
+test.each(["2026-12-09", "2026-12-28"])("keeps repeat train deliveries out of the week on %s", (later) => {
+  fakeGh("", {
+    merged: [],
+    commits: [
+      ["2026-12-06", "Takes #7", "b".repeat(40)],
+      ["2026-11-29", "Takes #7", "a".repeat(40)],
+    ],
+    states: { 7: "CLOSED" },
+  });
+  for (const today of ["2026-12-08", later]) {
+    const clock = join(dir, "clock.mjs");
+    writeFileSync(
+      clock,
+      `import { mock } from "node:test";
+mock.timers.enable({ apis: ["Date"], now: Date.parse("${today}") });`,
+    );
+    const output = execFileSync(
+      process.execPath,
+      ["--import", clock, "revamp/token-usage.mjs", "--delivered", "2026-12-01..2026-12-07", "--json"],
+      {
+        encoding: "utf8",
+        env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, REVAMP_TOKEN_REPOS: repo },
+      },
+    );
+    expect(JSON.parse(output), today).toMatchObject({ merged: 0, complete: true, changes: [] });
+  }
 });
 
 test("marks missing integration evidence unreadable even with an exact search count", () => {

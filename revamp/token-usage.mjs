@@ -304,9 +304,12 @@ function mergeCounts(ranges) {
 async function receipt(range) {
   const selected = allowed ? repos : [];
   const rows = selected.map(() => []);
-  // Weekly S29 assigns repeat train mentions to the earliest day across both weeks.
-  const weeks = weeklyRanges();
-  const trainRanges = weeks.some((w) => w.from === range.from && w.through === range.through) ? weeks : [range];
+  // A weekly receipt checks the preceding UTC week even when read later.
+  const start = Date.parse(range.from);
+  const trainRanges =
+    Date.parse(range.through) - start === 6 * day
+      ? [{ from: new Date(start - 7 * day).toISOString().slice(0, 10), through: range.through }]
+      : [range];
   const counts = await Promise.all(selected.map((repo, i) => fetchDelivered(repo, [range], rows[i], trainRanges)));
   const merged = countMerges(counts, 0);
   const changes = rows.flat();

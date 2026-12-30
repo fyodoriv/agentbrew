@@ -10,14 +10,17 @@ one scheduled `claude -p` session.
    first; skip any task that needs secrets you should not touch. Never print a
    secret into a log.
 2. **Git state**: no rebase, merge, or detached `HEAD` in progress. Count
-   uncommitted files; commit or set them aside with a WIP commit, never a bare
-   stash.
+   uncommitted files; commit them, or set them aside with a WIP commit on a
+   `wip/<date>` branch so that no later push takes them. Never stash or discard
+   them. Name the branch in the report.
 3. **Sleep**: on macOS, keep the Mac awake for the run: `caffeinate -i -w $PPID &`.
 4. **Publish mode**: decide it once, from the user's words or standing rules.
    - Default: follow the repo's delivery rules.
    - **Review-only** ("don't push", "for review"): commit locally only. No
      `git push`, no `gh pr create`, no `gh pr merge`. Report the commits for
      the user to push.
+   - The mode wins over every push, PR, and merge step in `SKILL.md` and
+     `the-loop.md`.
 5. **Repo setup**: if the repo has a committed grind prompt (see
    `references/repo-setup.md`), read it and follow its skip rules.
 
@@ -52,8 +55,8 @@ one scheduled `claude -p` session.
     <last error>` and move on. Keep the cap at 3; raising it hides failures.
     A replacement task with a new ID starts at 0.
 13. **Decompose before you give up**: after 3 passes in a row that ship
-    nothing, first merge or close your open PRs and remove blocks for work
-    already done. Then split the next unblocked task into 2-4 sub-tasks and
+    nothing, first merge your open PRs (close one only as `the-loop.md`
+    Phase 1 allows) and remove blocks for work already done. Then split the next unblocked task into 2-4 sub-tasks and
     ship the first one.
 14. **Stall stop**: 6 passes in a row that ship nothing end the run. Report
     `stalled` with the task IDs you tried.

@@ -69,14 +69,23 @@ describe("agentfile-init skill contract", () => {
       "Any project | `context7` | Live docs for any library",
       "TASKS.md present | `tasks-mcp` | Programmatic task management",
       "GitHub repo | `github` | PR/issue management",
-      "Postgres in deps/env | `postgres` | Database queries",
       "Sentry in deps/env | `sentry` | Error tracking",
       "Splunk references | `splunk` | Log queries",
       "Jenkins CI | `jenkins` | Build management",
-      "Notion references | `notion` | Doc access",
       "Need web search | `brave-search` | Research",
       "Browser testing needed | `playwright` | UI automation",
     ]);
+  });
+
+  it("proposes only servers that the catalog has", () => {
+    const catalog = readFileSync(join(process.cwd(), "src", "catalog.yaml"), "utf-8");
+    const table = [...skillText.matchAll(/^\|[^|]+\| `([\w-]+)` \|/gm)].map((m) => m[1]);
+    const examples = [...skillText.split("## Common Patterns")[1].matchAll(/^ {2}- ([\w-]+)$/gm)].map((m) => m[1]);
+    expect(table).toContain("context7");
+    expect(examples).toContain("context7");
+    for (const name of [...table, ...examples]) {
+      expect(catalog, name).toContain(`\n  - name: ${name}\n`);
+    }
   });
 
   it("pins Agentfile structure, shorthand rules, and example patterns", () => {
@@ -103,7 +112,7 @@ describe("agentfile-init skill contract", () => {
       "Install all recommended items",
       "Minimal (any project):",
       "Node.js web app:",
-      "Python data service with Postgres:",
+      "Python data service:",
       "Enterprise project with full tooling:",
     ]);
   });
@@ -132,7 +141,7 @@ describe("agentfile-init skill contract", () => {
 
   it("keeps eval metadata spec-valid and scenario-rich", () => {
     expect(evals.skill_name).toBe("agentfile-init");
-    expect(evals.evals).toHaveLength(5);
+    expect(evals.evals).toHaveLength(6);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {

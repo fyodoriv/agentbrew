@@ -61,7 +61,7 @@ queue needs splitting or unblocking before more passes.
 |---------|--------|--------|
 | No task commits over several passes | Agent stalled on hard tasks | Decompose the tasks still in the queue NOW in Phase 4 |
 | Tasks marked `attempted 3 times` | Stuck-task cap hit | Decompose them or record the real blocker |
-| Open PRs or a feature branch checked out | Last pass did not hand off | Merge or close them, return to the default branch |
+| Open PRs or a feature branch checked out | Last pass did not hand off | Hand them off as Phase 1 says, return to the default branch |
 | Queue grew, nothing shipped | Sweep-generated busywork | Skip sweep, go to Phase 4 |
 | Many passes, few tasks shipped | Poor efficiency | Focus on small, shippable tasks — decompose aggressively |
 
@@ -129,6 +129,12 @@ Task backend: `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd
 Before finding new work, aggressively close out ALL loose ends. The goal is:
 every open PR merged into main, local and remote fully in sync, zero dangling state.
 
+First apply **Publish mode** and **Public writes** from
+[run-guards.md](run-guards.md). In review-only mode, or without approval to
+merge and push, merge and push nothing: do only Step 2, then list the local
+commits (`git log --oneline --source --branches --not --remotes`; those on a
+`wip/` branch are set aside, not for pushing) and go to Phase 2.
+
 #### Step 1: Merge every open PR
 
 Run `gh pr list --author @me --state open --json number,title,headRefName,mergeable,statusCheckRollup`.
@@ -174,10 +180,8 @@ Fight for each one before moving on.
 
 #### Step 2: Clean up uncommitted local state
 
-Run `git status`. If there are staged/unstaged changes from a prior crashed session:
-- Review the diff — commit if the changes look complete
-- Stash if unclear (the next session can evaluate)
-- Only discard if clearly broken/partial with no salvageable work
+Run `git status`. Handle changes from a crashed session as the **Git state**
+guard in [run-guards.md](run-guards.md) says.
 
 Also delete any leftover local branches that were already merged:
 ```bash
@@ -405,6 +409,9 @@ filling a form, clicking buttons, or verifying a web UI — do it.
 
 #### 4g. Ship
 
+Run the push and PR lines below, and step 4h, only when the **Publish mode**
+and **Public writes** guards in [run-guards.md](run-guards.md) allow it.
+
 Remove the task block from TASKS.md (the entire block, not `[x]`). Include in the same commit:
 ```bash
 git add <specific-files> TASKS.md
@@ -415,6 +422,8 @@ gh pr create --title "<same as commit>" --body "<what and why>"
 Follow the repo's commit convention. Check AGENTS.md or recent git log.
 
 #### 4h. Merge and sync
+
+Skip the merge in review-only mode or without merge approval.
 
 Merge immediately — don't accumulate open PRs. In repo families where the user's
 rules give a standing admin-merge approval, admin/bypass merge own PRs once

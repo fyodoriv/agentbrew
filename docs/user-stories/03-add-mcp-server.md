@@ -66,8 +66,8 @@ tool directly:
 
 ```bash
 mcpm search "database"           # search the registry
-mcpm info postgres               # detailed info — transport, env vars
-mcpm install postgres            # register globally with mcpm
+mcpm info context7               # detailed info — transport, env vars
+mcpm install context7            # register globally with mcpm
 mcpm ls                          # list installed servers (richer than `agentbrew mcp list` — cli-removed-commands-allowlist: comparison to deleted wrapper, PR #852)
 agentbrew status                 # readiness (ready / missing env vars) for agentbrew-managed servers
 mcpm doctor                      # probe a running server
@@ -77,8 +77,17 @@ For a guided agentbrew-curated install (auto-syncs to all detected agents +
 brings the org overlay along), use the catalog instead:
 
 ```bash
-agentbrew install postgres       # catalog install — bridges to mcpm for MCP_INTERSECTION_AGENTS
+agentbrew install context7       # catalog install — bridges to mcpm for MCP_INTERSECTION_AGENTS
 ```
+
+The catalog has no Postgres server. It dropped `postgres`, which ran an
+archived package without a database URL, so it could not start. After an
+update:
+
+- Your saved `postgres` server stays in your agents.
+- A sync of an Agentfile that lists `- postgres` says that the name is not in
+  the catalog.
+- An entry with your own command or URL does not change.
 
 ## Rotating credentials and updating config
 

@@ -18,6 +18,13 @@ On macOS and Linux, trust and revoke hold the same short signer registry lock
 as Dotfiles. If the registry is busy, the command exits with code 75 and
 leaves it untouched. Run the command again after the other writer finishes.
 
+On macOS and Linux, `agentbrew plugin remove` checks Claude Code settings
+before deleting a plugin that contributes hooks. If the check fails, the
+checkout, registration, published hook and settings stay in place. Restore
+`settings.json` as a regular file you own with no other hard links, then
+retry removal. A plugin without contributed hooks can still be removed
+with linked settings. The link and its target stay unchanged.
+
 `agentbrew plugin update` without a name or tag lists installed names and
 installed refs, then makes a bounded, non-interactive lookup for each highest
 stable semantic version. This skips prereleases and unrelated tags.

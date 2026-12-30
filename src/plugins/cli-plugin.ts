@@ -100,7 +100,7 @@ export function registerPluginCommands(program: Command): void {
             throw e;
           }
         }
-        const entry = publishPluginChange(() => applyAdd(plan, { yes }), plan.discard);
+        const entry = publishPluginChange(() => applyAdd(plan, { yes }), { discard: plan.discard });
         console.log(
           `${ICON_SUCCESS} Plugin ${entry.name} pinned at ${entry.commit.slice(0, 8)} (tree ${entry.tree.slice(0, 8)})`,
         );
@@ -202,7 +202,9 @@ export function registerPluginCommands(program: Command): void {
         if (yes && plan.capabilitiesChanged && tty) {
           capabilityApproved = await confirm({ message: "The capabilities changed. Approve them?", default: false });
         }
-        const entry = publishPluginChange(() => applyUpdate(plan, { yes, capabilityApproved }), plan.discard);
+        const entry = publishPluginChange(() => applyUpdate(plan, { yes, capabilityApproved }), {
+          discard: plan.discard,
+        });
         console.log(`${ICON_SUCCESS} Plugin ${name} updated to ${entry.ref} (${entry.commit.slice(0, 8)})`);
         refreshClaudeCopy(name);
         try {
@@ -314,7 +316,7 @@ export function registerPluginCommands(program: Command): void {
     .description("Delete a plugin and everything it emitted")
     .action((name: string) => {
       try {
-        publishPluginChange(() => removePlugin(name));
+        publishPluginChange(() => removePlugin(name), { removing: name });
         console.log(`${ICON_SUCCESS} Plugin ${name} removed`);
       } catch (e) {
         fail(e);

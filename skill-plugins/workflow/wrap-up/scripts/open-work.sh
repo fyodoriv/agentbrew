@@ -229,18 +229,22 @@ check_repo() {
   done <<<"$branches"
 
   # Git lists the main checkout first, even when called from a linked one.
-  local wt line wb dirty trees merged_refs=""
+  local wt line wb dirty trees oid base_oid="" merged_refs=""
   trees="$(git -C "$top" worktree list --porcelain)" || say unknown "git worktree list failed"
+  if [[ "$trees" == *$'\ndetached'* ]]; then
+    base_oid="$(git -C "$top" rev-parse --verify "$base_ref")" || say unknown "could not resolve $base"
+  fi
   # A squash can leave a review on an earlier commit of the merged PR.
   # Only local commit objects can be used as exclusions by rev-list.
-  if [ -n "$merged_heads" ] && [[ "$trees" == *$'\ndetached'* ]]; then
+  if [ -n "$merged_heads" ] && [ -n "$base_oid" ]; then
     merged_refs="$(git -C "$top" cat-file --batch-check <<<"$merged_heads" |
       awk '$2 == "commit" {print "^" $1}')" || say unknown "could not inspect merged commits"
   fi
   while IFS= read -r line; do
     case "$line" in
-      "worktree "*) wt="${line#worktree }"; wb="" ;;
+      "worktree "*) wt="${line#worktree }"; wb=""; oid="" ;;
       bare) wt="" ;;
+      "HEAD "*) oid="${line#HEAD }" ;;
       "branch "*) wb="${line#branch refs/heads/}" ;;
       "")
         [ -n "${wt:-}" ] || continue
@@ -250,6 +254,8 @@ check_repo() {
           { say unknown "git status failed in $wt"; continue; }
         if [ -n "$wb" ]; then
           ahead="$(git -C "$wt" rev-list --count "$base_ref..HEAD")"
+        elif [ -n "$oid" ] && [ "$oid" = "$base_oid" ]; then
+          ahead=0
         else
           # A detached review may still be reachable from another remote.
           ahead="$(git -C "$wt" rev-list --count HEAD --not "$base_ref" --remotes --stdin <<<"$merged_refs")"

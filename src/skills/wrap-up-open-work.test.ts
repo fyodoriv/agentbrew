@@ -88,6 +88,10 @@ describe("wrap-up open-work.sh", () => {
     const wt = join(scratch, "review");
     git(work, "worktree", "add", "-q", "--detach", wt);
     expect(run(wt).status).toBe(0);
+    writeFileSync(join(wt, "a.txt"), "unsaved");
+    expect(run(work).out).toContain("[detached]: 0 commit(s) not on main, 1 uncommitted file(s)");
+    expect(run(wt).out).toMatch(/dirty\s+1 uncommitted or untracked file\(s\) on detached HEAD/);
+    git(wt, "restore", "a.txt");
     git(wt, "commit", "-q", "--allow-empty", "-m", "local");
     for (const args of [[work], [wt], [work, wt]]) {
       const result = run(...args);

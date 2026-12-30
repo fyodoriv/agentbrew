@@ -12,7 +12,8 @@ import { copySkillDirectory, projectSkillRelativePath } from "../skills/copy-ski
 import { sameSkillTree } from "../skills/same-skill-tree.js";
 import { recordSourceSha } from "../skills/skill-versions.js";
 import { loadState, saveState } from "../state.js";
-import type { AgentBrewState, Source } from "../types.js";
+import { linkedSkillNames } from "../sync/skills-sync.js";
+import type { AgentBrewState, AgentConfig, Source } from "../types.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import {
@@ -132,6 +133,12 @@ export async function installFromSource(
   console.log(`\n${ICON_SUCCESS} Skill '${skillName}' installed from ${redactUrlCredentials(source.url)}.`);
 }
 
+/** A new local entry also selects what is linked, or the sync unlinks it. */
+function firstSelection(source: Source, name: string, agents: AgentConfig[]): string[] {
+  const linked = source.type === "local" ? linkedSkillNames(expandHome(source.url), agents) : [];
+  return [...new Set([name, ...linked])];
+}
+
 /** Register a copied catalog skill and report persistence failure for protected copies. */
 function registerInstalledSkill(source: Source, skill: CatalogSkill): Source {
   const current = loadState();
@@ -156,7 +163,7 @@ function registerInstalledSkill(source: Source, skill: CatalogSkill): Source {
     }
     recordSourceSha(tracked);
   } else {
-    source.skillsInstalled = [skill.name];
+    source.skillsInstalled = firstSelection(source, skill.name, state.agents ?? []);
     recordSourceSha(source);
     if (!state.sources) state.sources = [];
     state.sources.push(source);

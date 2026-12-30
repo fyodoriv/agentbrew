@@ -1,5 +1,6 @@
 import {
   cpSync,
+  type Dirent,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -941,6 +942,39 @@ interface DeployTarget {
   skillsDir: string;
   supportedSkillFeatures?: SkillFeature[];
   preserveExisting?: boolean;
+}
+
+/** An agent folder that cannot be read must not stop the save of a source. */
+function entriesOrWarn(skillsDir: string): Dirent[] {
+  try {
+    return readdirSync(skillsDir, { withFileTypes: true });
+  } catch (e) {
+    createLogger().warn(
+      `  ! Skill links not checked, cannot read ${skillsDir}: ${errorMessage(e)}. ` +
+        "Links there were not recorded; repair the folder, then add the source again.",
+    );
+    return [];
+  }
+}
+
+/**
+ * Names of the skills under `root` that an agent folder already links by name.
+ * A new source entry records them: a sync unlinks every skill of a source that
+ * the entry does not list.
+ */
+export function linkedSkillNames(root: string, stateAgents: AgentConfig[]): string[] {
+  const vendorNeutralEnabled = process.env.AGENTBREW_VENDOR_NEUTRAL !== "0";
+  const names = new Set<string>();
+  for (const { skillsDir } of buildDeployTargets(resolveDetectedAgents(stateAgents), vendorNeutralEnabled)) {
+    if (!existsSync(skillsDir)) continue;
+    for (const entry of entriesOrWarn(skillsDir)) {
+      if (!entry.isSymbolicLink()) continue;
+      const target = symlinkTargetPath(join(skillsDir, entry.name), skillsDir);
+      if (basename(target) !== entry.name || !isWithinPath(target, root)) continue;
+      if (existsSync(join(target, "SKILL.md"))) names.add(entry.name);
+    }
+  }
+  return [...names].sort();
 }
 
 /** Carve-out: shared (filters AGENT_DEFINITIONS to detected carve-outs +

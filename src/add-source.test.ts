@@ -31,6 +31,11 @@ vi.mock("./sync/rules-sync.js", () => ({
   saveSharedRules: vi.fn(),
 }));
 
+vi.mock("./sync/skills-sync.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sync/skills-sync.js")>()),
+  linkedSkillNames: vi.fn(() => []),
+}));
+
 vi.mock("./utils.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./utils.js")>()),
   expandHome: vi.fn((path: string) => path.replace(/^~/, "/tmp/test-home")),

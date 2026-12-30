@@ -327,6 +327,53 @@ insert into messages values
   expect(JSON.parse(report("earlier-gap"))[0].meanInputPerTurn).toBeNull();
 });
 
+test("S29 separates plan worktrees, other projects and unknown folders without printing names", () => {
+  execFileSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      `
+import sqlite3, pathlib
+folder = pathlib.Path.home()/".agentsview"
+folder.mkdir()
+db = sqlite3.connect(folder/"sessions.db")
+db.executescript("""
+create table sessions(id,agent,deleted_at,start_cwd,cwd);
+create table messages(id,session_id,role,timestamp,context_tokens,claude_message_id);
+create table usage_events(session_id,occurred_at,input_tokens,cache_creation_input_tokens,cache_read_input_tokens,output_tokens);
+insert into sessions values
+ (1,'codex',null,'/fixture/apps/tooling/agentbrew/src','/fixture/changed'),
+ (2,'codex',null,'','/fixture/orca/workspaces/dotfiles/sprint-dotfiles-gone/sub'),
+ (3,'codex',null,'/fixture/apps/agentbrew-extra',null),
+ (4,'codex',null,'/fixture/vanished',null),
+ (5,'codex','deleted','/fixture/apps/agentbrew',null);
+insert into usage_events values
+ (1,'${date(7)}',20,10,10,10),(2,'${date(1)}',6,4,12,8),
+ (3,'${date(1)}',2,0,12,8),(4,'${date(1)}',0,0,8,2),
+ (5,'${date(1)}',99,0,0,0),(1,'${date(0)}',99,0,0,0),
+ (4,'${date(8)}',77,14,42,28);
+""")
+`,
+    ],
+    { env: { HOME: dir, PATH: "/usr/bin:/bin" } },
+  );
+  const json = report();
+  const [week, prior] = JSON.parse(json);
+  expect(week).toMatchObject({
+    tokensPerPR: 56,
+    planTokensPerPR: 40,
+    otherShare: 22 / 112,
+    notKnownTokens: 10,
+    warnings: [],
+  });
+  expect(prior).toMatchObject({ tokensPerPR: 40.25, planTokensPerPR: null, notKnownTokens: 161, warnings: [] });
+  const plain = report("", false);
+  expect(plain).toContain("planTokensPerPR unknown");
+  expect(plain).toContain("more than 10%");
+  expect(json + plain).not.toMatch(/fixture|agentbrew|dotfiles|changed|gone|vanished|hidden|sub\b/);
+});
+
 test("GH_HOST cannot redirect the public search or change its cache key", () => {
   const repo = "fyodoriv/agentbrew";
   expect(JSON.parse(report("", true, repo, "github.example.com"))[0].merged).toBe(1);

@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { remove } from "../remove.js";
+import { defaultState, saveState } from "../state.js";
 import {
   checkClaudePluginDrift,
   claudePluginDir,
@@ -168,6 +169,7 @@ describe("claude-plugin catalog items", () => {
   });
 
   it("keeps the checkout and record on marketplace failure and finishes on retry", async () => {
+    saveState(defaultState());
     installClaudePlugin({ ...entry, name: "demo", plugin: "demo" });
     const records = readClaudePluginRecords();
     const dir = claudePluginDir("demo");
@@ -178,6 +180,10 @@ describe("claude-plugin catalog items", () => {
       process.exitCode = undefined;
       vi.stubEnv("FAIL_MARKET_REMOVE", "1");
       await remove("demo", { yes: true });
+      expect(calls().slice(-2)).toEqual([
+        "plugin uninstall demo@demo-market --scope user",
+        "plugin marketplace remove demo-market",
+      ]);
       expect(process.exitCode).toBe(1);
       expect(error).toHaveBeenCalledWith(
         expect.stringContaining("Could not remove demo-market. Registration kept for retry."),

@@ -64,6 +64,13 @@ describe("every task-backend.md copy", () => {
     expect(new Set(copies.map(rule)).size).toBe(1);
   });
 
+  it("points detect-task-backend at the closing rule for another queue repo", () => {
+    const guide = read("skill-plugins/dev/detect-task-backend/references/declaration-order.md");
+    expect(guide).toContain("`Closes owner/queue#N`");
+    expect(guide).not.toContain("`Closes #N`");
+    expect(copies.some((path) => guide.includes(`(https://github.com/fyodoriv/agentbrew/blob/main/${path})`))).toBe(true);
+  });
+
   // A second short form elsewhere in a copy would send the agent back to the bare number.
   it("names `Closes #N` once, on the closing line that the rule follows", () => {
     for (const path of copies) expect(read(path).match(/Closes #N/g), path).toHaveLength(1);

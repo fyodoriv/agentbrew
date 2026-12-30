@@ -17,6 +17,8 @@ With `--retro`, the id comes from the retro file name and the outcome from
 its `Goal result:` line. A retro with no final result (missing, or
 `in progress`) writes nothing and exits 1. The line for the same goal id is
 replaced, so a resumed goal keeps one line. Other lines keep their bytes.
+Writers take turns through a lock on `<log>.lock`; the system drops it when a
+process ends, so the file stays.
 
 Usage:
   record-goal.py --retro <state dir>/<session id>.retro.md --skill-edits N
@@ -25,12 +27,15 @@ Options: --finished YYYY-MM-DD (default today), --log FILE.
 """
 
 import argparse
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 RESULT = re.compile(
@@ -40,6 +45,7 @@ RESULT = re.compile(
 OUTCOME = {"met": "success", "partly met": "partial", "blocked": "blocked"}
 GOAL_ID = re.compile(r"^[A-Za-z0-9_-]{4,16}$")
 ID_LEN = 8
+LOCK_WAIT_S = 10
 
 
 class RecordError(Exception):
@@ -87,28 +93,49 @@ def line_goal(line: str):
     return row.get("goal") if isinstance(row, dict) else None
 
 
-def write(log: Path, row: dict) -> None:
-    """Replace the line for row's goal, or append one. Write atomically."""
-    kept = []
-    if log.exists():
-        try:
-            old = log.read_text(encoding="utf-8")
-        except OSError as e:
-            raise RecordError(f"cannot read goal record {log}: {e.strerror}") from e
-        kept = [line for line in old.splitlines() if line.strip() and line_goal(line) != row["goal"]]
-    kept.append(json.dumps(row, separators=(",", ":")))
+@contextlib.contextmanager
+def locked(log: Path):
+    """Hold the writers' lock for one read, change and replace of the record."""
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".goal-retros.", dir=str(log.parent))
+        handle = open(f"{log}.lock", "a", encoding="utf-8")
     except OSError as e:
         raise RecordError(f"cannot write goal record {log}: {e.strerror}") from e
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write("\n".join(kept) + "\n")
-        os.replace(tmp, log)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with handle:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as e:
+                if not isinstance(e, BlockingIOError) or time.monotonic() >= deadline:
+                    raise RecordError(f"cannot lock goal record {log} within {LOCK_WAIT_S} s: {e.strerror}") from e
+                time.sleep(0.05)
+        yield
+
+
+def write(log: Path, row: dict) -> None:
+    """Replace the line for row's goal, or append one. Lock, then write atomically."""
+    with locked(log):
+        kept = []
+        if log.exists():
+            try:
+                old = log.read_text(encoding="utf-8")
+            except OSError as e:
+                raise RecordError(f"cannot read goal record {log}: {e.strerror}") from e
+            kept = [line for line in old.splitlines() if line.strip() and line_goal(line) != row["goal"]]
+        kept.append(json.dumps(row, separators=(",", ":")))
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=".goal-retros.", dir=str(log.parent))
+        except OSError as e:
+            raise RecordError(f"cannot write goal record {log}: {e.strerror}") from e
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("\n".join(kept) + "\n")
+            os.replace(tmp, log)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
 
 
 def main() -> int:

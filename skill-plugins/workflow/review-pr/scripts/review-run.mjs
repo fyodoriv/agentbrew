@@ -174,10 +174,13 @@ function checkFinding(entry, where) {
 }
 
 function normalizeTitle(title) {
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+  return (
+    title
+      .toLowerCase()
+      // Marks (\p{M}) stay too: in many scripts they are the vowels.
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+      .trim()
+  );
 }
 
 function bySeverityThenPlace(a, b) {

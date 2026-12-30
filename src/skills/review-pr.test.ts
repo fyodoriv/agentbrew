@@ -168,6 +168,37 @@ describe("review-run.mjs merge", () => {
     for (const f of findings) expect(f.id).toMatch(/^F-[0-9a-f]{8}$/);
   });
 
+  // Issue 3240: titles without Latin letters became empty, so two findings on one line merged.
+  it("keeps two findings on one line apart when their titles are not in Latin letters", () => {
+    const dir = newRun();
+    writeFindings(dir, "correctness", [
+      finding({ severity: "important", title: "Пустой список ломает отчёт" }),
+      finding({ severity: "important", title: "Пароль попадает в журнал" }),
+      finding({ severity: "important", line: 7, title: "की" }),
+      finding({ severity: "important", line: 7, title: "का" }),
+    ]);
+    writeFindings(dir, "security", []);
+    expect(run(["merge"], { REVIEW_DIR: dir }).code).toBe(0);
+    expect(json(join(dir, "merged.json")).findings).toHaveLength(4);
+  });
+
+  it("gives an English title the id that it had before", () => {
+    const dir = newRun();
+    writeFindings(dir, "correctness", [
+      finding({ title: "Off by one" }),
+      finding({ file: "src/z.ts", line: 0, title: "Falsy default: `||` drops 0!" }),
+      finding({ file: "src/b.ts", line: 12, title: "  HTTP 500 — retry_loop never ends  " }),
+    ]);
+    writeFindings(dir, "security", []);
+    expect(run(["merge"], { REVIEW_DIR: dir }).code).toBe(0);
+    const ids = json(join(dir, "merged.json")).findings.map((f: { file: string; id: string }) => [f.file, f.id]);
+    expect(ids).toEqual([
+      ["src/a.ts", "F-3ecde81b"],
+      ["src/b.ts", "F-0d0d00da"],
+      ["src/z.ts", "F-987b10b6"],
+    ]);
+  });
+
   it("keeps each finding's id when merge runs again with a new finding", () => {
     const dir = newRun();
     writeFindings(dir, "correctness", [finding({ file: "src/b.ts", title: "Important bug", severity: "important" })]);

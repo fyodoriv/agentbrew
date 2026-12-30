@@ -7,6 +7,7 @@ The numbers go to PostHog, so we can compare them with the theory as the work go
 ## How it works
 
 1. Run the stories: `heavy-run bash revamp/run.sh`. It is a full test suite, so it waits in the Mac-wide `heavy-run` queue; start it in the background and expect a wait. It writes `revamp/last-run.tsv` and a receipt.
+   A complete run can include red checks and still exit 0. If replacement fails, the runner keeps the previous results and receipt and exits 5. If the receipt write fails after replacement, it exits 6. In either case the daily report skips the send.
 2. Send the numbers: `bash revamp/metrics.sh`. Use `--dry-run` to see the events without sending.
    A clean checkout has no `revamp/last-run.tsv` (git ignores it). Then `metrics.sh` sends nothing, prints `no results file … (a clean checkout has none); run heavy-run bash revamp/run.sh first` and exits 2. Do step 1 first.
 3. Read the PostHog dashboard **Tooling revamp** in the owner's EU project (link in the plan page; the dashboard is private).

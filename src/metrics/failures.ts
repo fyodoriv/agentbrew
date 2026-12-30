@@ -91,7 +91,11 @@ const RULES: Rule[] = [
     label: "wrong tool name or input",
     head: /^(<tool_use_error>(Error: No such tool|InputValidationError)|Input validation error)/,
   },
-  { cause: "pending-checks", label: "", head: /^Exit code 8\n[\s\S]*?\bpending\b/ },
+  {
+    cause: "pending-checks",
+    label: "",
+    head: /^Exit code 8\n(?:[\s\S]*\n)?[^\t\r\n]+\tpending(?=\t|\r?\n|$)/,
+  },
   {
     cause: "github-rate-limit",
     label: "GitHub refused the call: rate limit",

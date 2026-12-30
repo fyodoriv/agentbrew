@@ -59,20 +59,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Check revamp regressions before and after the fixes
-        if: github.event.pull_request.draft
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          files=(src/revamp/daily-dashboards.test.ts src/revamp-token-usage.test.ts)
-          git restore --source="$BASE_SHA" revamp/run.sh revamp/token-usage.mjs
-          if npx vitest run "${files[@]}" -t 'revamp runner saves|keeps repeat train deliveries' --reporter=verbose; then
-            echo "Expected regressions on the base"
-            exit 1
-          fi
-          git restore --source=HEAD revamp/run.sh revamp/token-usage.mjs
-          npx vitest run "${files[@]}" --reporter=verbose
-
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
 

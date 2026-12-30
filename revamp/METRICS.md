@@ -432,8 +432,19 @@ printed `no data`.
 Each export runs GitHub searches one at a time across all repositories.
 When the search quota runs out, the command prints the wait in seconds to
 standard error and resumes at reset. The whole export has five minutes.
-The careerbrew reader stops after 90 seconds. For a long range, run the
-command above by hand first. Weekly counts skip the quota check.
+Weekly counts skip the quota check.
+
+The four-week export above took 99 seconds in a live check. The careerbrew
+reader stops after 90 seconds. Save the JSON and point the reader at the
+file in the same shell. Use the date range the reader needs.
+
+```sh
+node revamp/token-usage.mjs --delivered 2026-11-30..2026-12-27 --json > delivered-changes.json
+export REVAMP_DELIVERED_CHANGES="$PWD/delivered-changes.json"
+```
+
+With the variable unset, the reader looks for `delivered-changes.json`
+beside the runner receipt. If the file is missing, it runs the export again.
 
 When `complete` is false, `changes` is empty. Treat this as no data even
 when `merged` is known. Check `reason` for a search limit, a failed page,

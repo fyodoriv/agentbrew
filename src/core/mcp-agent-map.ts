@@ -127,6 +127,30 @@ export const MCP_INTERSECTION_AGENTS: ReadonlySet<string> = new Set([
 export const STDIO_ONLY_MCP_AGENTS: ReadonlySet<string> = new Set(["claude-desktop"]);
 
 /**
+ * The apps whose documents accept an SSE server, with the fields that say so.
+ * Gemini CLI reads a bare `url` as SSE. An app that is not listed is skipped
+ * and named, never given an HTTP entry. Sources and dates: PR for issue #3235.
+ */
+const SSE_MCP_FIELDS: Readonly<Record<string, Readonly<Record<string, "sse">>>> = {
+  "claude-code": { type: "sse" },
+  copilot: { type: "sse" },
+  cline: { type: "sse" },
+  "roo-code": { type: "sse" },
+  "kimi-cli": { transport: "sse" },
+  "gemini-cli": {},
+};
+
+/** The entry fields of an SSE server for this app, or undefined when it does not accept SSE. */
+export function sseMcpFields(agentName: string): Readonly<Record<string, "sse">> | undefined {
+  return SSE_MCP_FIELDS[agentName];
+}
+
+/** True when this app must not get this server, because it does not accept SSE. */
+export function lacksSse(server: { transport?: "sse" }, agentName: string): boolean {
+  return server.transport === "sse" && !sseMcpFields(agentName);
+}
+
+/**
  * Translate an agentbrew agent name to the name mcpm expects on the
  * `mcpm client edit <client>` subcommand. Returns:
  *   - the same name if it's in {@link MCP_INTERSECTION_AGENTS} (pass-through)

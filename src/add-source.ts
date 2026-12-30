@@ -15,6 +15,7 @@ import { redactUrlCredentials } from "./core/redact-url.js";
 import { isOwnTestFixture } from "./core/repo-root.js";
 import { detectSourceType } from "./git-source-url.js";
 import { lockSource, readLock } from "./lock.js";
+import { isSseEntry } from "./mcp/mcp.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { recordSourceSha } from "./skills/skill-versions.js";
 import { requireState, saveState } from "./state.js";
@@ -671,7 +672,11 @@ async function installMcpFromSource(cachePath: string, serverName: string): Prom
       (entry.command as string) ?? "",
       (entry.args as string[]) ?? [],
       (entry.env as Record<string, string>) ?? {},
-      { url: entry.url as string | undefined, headers: entry.headers as Record<string, string> | undefined },
+      {
+        url: entry.url as string | undefined,
+        ...(isSseEntry(entry) && { transport: "sse" }),
+        headers: entry.headers as Record<string, string> | undefined,
+      },
     );
     console.log(`  ${ICON_SUCCESS} MCP server '${serverName}' installed`);
   } catch (error) {

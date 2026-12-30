@@ -114,6 +114,8 @@ function bridgeCatalogMcpToMcpm(server: CatalogMcpServer): void {
     headers: server.headers,
     source: "catalog",
   };
+  // MCPM has no SSE form, so sync writes such a server into each agent.
+  if (server.transport === "sse") return;
   if (mcpSetupRoute(catalogEntry) === "direct") {
     console.log(chalk.dim(`  ${server.name} needs variables, so MCPM does not get it. Run: agentbrew sync`));
     return;
@@ -168,6 +170,7 @@ export async function installMcpServer(server: CatalogMcpServer): Promise<void> 
   assertAgentfileReadable(globalAgentfileDir());
   const adding = addMcpServer(server.name, server.command ?? "", server.args ?? [], server.env ?? {}, {
     ...(server.url ? { url: server.url } : {}),
+    ...(server.transport && { transport: server.transport }),
     ...(server.headers ? { headers: server.headers } : {}),
   });
 

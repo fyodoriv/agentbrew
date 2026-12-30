@@ -226,13 +226,15 @@ The owner revoked independent Git maintenance timers and retired eight scheduled
 3. restores the archive into a scratch home;
 4. compares the restore with the clone: the same paths, types, modes, link targets and file contents (sha256).
 
+The first backup of each target on a UTC day uses `<name>.tar.gz`. Later backups use `<name>_000001.tar.gz`, `<name>_000002.tar.gz` and so on. Existing archives stay intact.
+
 It appends one row per target: `target`, `identical`, `date`, `archive`, `sha256`. A live config is never written. Sockets cannot be archived, so it leaves them out.
 
 The archives hold login tokens. They stay on this Mac, in a folder only the owner can read. Never copy one into a commit, PR or issue.
 
 Run `bash revamp/restore-rehearsal.sh config --prune` to reclaim space after a successful restore. Allow space for the new set first. Plain `config` keeps all sets. If any target fails, no pruning runs.
 
-Pruning keeps the entire dated folder used by each target’s newest receipt row, even for a target absent today. The latest date wins. On the same date, the later line wins. Pruning leaves the receipt history and unrelated files in place.
+Pruning keeps the entire dated folder used by each target’s newest receipt row, even for a target absent today. The latest date wins. On the same date, the later line wins. In superseded folders, only original and numbered archives named in the receipt qualify for removal. Pruning leaves the receipt history and unrelated files in place.
 
 `bash revamp/restore-rehearsal.sh launchd` writes `~/.local/state/revamp/launchd-restore.tsv`. If no before-M7 snapshot exists yet, it takes one first: every `com.dotfiles.` and `com.agentbrew.` plist and loaded job. It then rehearses the restore without loading or unloading a job:
 

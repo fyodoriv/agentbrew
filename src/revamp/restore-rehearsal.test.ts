@@ -1,6 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -48,7 +57,10 @@ it.each(["removed", "changed"])("recovers a file %s between same-day runs", (act
   const { root, file, receipt, run, dir } = fixture();
   run();
   if (action === "removed") rmSync(file);
-  else writeFileSync(file, "second");
+  else {
+    writeFileSync(file, "second");
+    symlinkSync("config-opencode.tar.gz", join(dir, "config-opencode_000001.diff"));
+  }
   run();
   expect(statSync(receipt).mode & 0o777).toBe(0o600);
   const rows = readFileSync(receipt, "utf8")
@@ -59,6 +71,10 @@ it.each(["removed", "changed"])("recovers a file %s between same-day runs", (act
   const paths = rows.map((row) => join(root, row[3].slice(2)));
   expect(paths[0]).toBe(join(dir, "config-opencode.tar.gz"));
   expect(paths[1] > paths[0]).toBe(true);
+  if (action === "changed") {
+    expect(paths[1]).toBe(join(dir, "config-opencode_000002.tar.gz"));
+    expect(existsSync(join(dir, "config-opencode_000001.diff"))).toBe(true);
+  }
   for (const [i, path] of paths.entries()) {
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(rows[i]).toEqual([

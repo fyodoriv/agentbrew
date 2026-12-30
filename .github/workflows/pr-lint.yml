@@ -60,7 +60,7 @@ jobs:
         run: npm ci
 
       - name: Temporary focused test for 3235
-        run: command -v rg || sudo apt-get install -y ripgrep; npx vitest related --run src/commands/mcp-sse-transport.test.ts src/adapters/mcp-registry.ts src/add-source.ts src/agentfile-apply.ts src/agentfile-mcp-owners.ts src/agentfile-mutate.ts src/agentfile.ts src/catalog/install-other.ts src/catalog/types.ts src/cli-helpers.ts src/commands/cli-install.ts src/commands/cli-mcp.ts src/core/mcp-agent-map.ts src/drift-checks/mcp.ts src/mcp/adapters.ts src/mcp/mcp.ts src/portable.ts src/sync/mcp-sync-commands.ts src/sync/mcp-sync.ts src/types.ts
+        run: command -v rg || sudo apt-get install -y ripgrep; npm run build && npx vitest related --run src/commands/mcp-sse-transport.test.ts src/adapters/mcp-registry.ts src/add-source.ts src/agentfile-apply.ts src/agentfile-mcp-owners.ts src/agentfile-mutate.ts src/agentfile.ts src/catalog/install-other.ts src/catalog/types.ts src/cli-helpers.ts src/commands/cli-install.ts src/commands/cli-mcp.ts src/core/mcp-agent-map.ts src/drift-checks/mcp.ts src/mcp/adapters.ts src/mcp/mcp.ts src/portable.ts src/sync/mcp-sync-commands.ts src/sync/mcp-sync.ts src/types.ts
 
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts

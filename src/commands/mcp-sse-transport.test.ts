@@ -166,13 +166,62 @@ describe("the HTTP form", () => {
   });
 });
 
-it("refuses --transport without --url", async () => {
-  start([], ["claude-code"]);
+const savedArgs = () => requireState()?.mcpServers?.find((server) => server.name === "s")?.args;
 
-  await agentbrew("mcp", "add", "s", "-c", "node", "--transport", "sse");
+describe("a local server with its own --transport option", () => {
+  beforeEach(() => start([], ["claude-code"]));
 
-  expect(process.exitCode).toBe(1);
-  expect(requireState()?.mcpServers ?? []).toEqual([]);
+  it.each([
+    [["--transport", "stdio"]],
+    [["--transport=stdio"]],
+    [["--transport", "sse"]],
+    [["--port", "3000", "--transport", "stdio", "--verbose"]],
+  ])("gets %j from mcp add", async (serverArgs) => {
+    await agentbrew("mcp", "add", "s", "-c", "server", ...serverArgs);
+
+    expect(savedArgs()).toEqual(serverArgs);
+  });
+
+  it.each([
+    [["-a", "--transport", "stdio"]],
+    [["--", "server", "--transport", "stdio"]],
+  ])("gets its option from install %j", async (rest) => {
+    const command = rest[0] === "--" ? [] : ["-c", "server"];
+
+    await agentbrew("install", "s", ...command, ...rest);
+
+    expect(savedArgs()).toEqual(["--transport", "stdio"]);
+  });
+});
+
+describe("mcp add --url with --transport", () => {
+  beforeEach(() => start([], ["claude-code"]));
+
+  it.each([
+    [["s", "--url", URL_SSE, "--transport=sse"]],
+    [["--transport", "sse", "s", "--url", URL_SSE]],
+  ])("reads the form from %j", async (args) => {
+    await agentbrew("mcp", "add", ...args);
+
+    expect(readEntry("claude-code")).toEqual({ type: "sse", url: URL_SSE });
+  });
+
+  it.each([[["--transport", "pigeon"]], [["--transport=stdio"]], [["--transport"]]])("refuses %j", async (form) => {
+    await agentbrew("mcp", "add", "s", "--url", URL_SSE, ...form);
+
+    expect(process.exitCode).toBe(1);
+    expect(requireState()?.mcpServers ?? []).toEqual([]);
+  });
+
+  it("lists --transport in the help", () => {
+    const program = buildTestProgram((p) => registerMcpCommands(p, async () => {}));
+    const add = program.commands.find((c) => c.name() === "mcp")?.commands.find((c) => c.name() === "add");
+    let help = "";
+    add?.configureOutput({ writeOut: (text) => void (help += text) });
+    add?.outputHelp();
+
+    expect(help).toContain("--transport <form>");
+  });
 });
 
 it("leaves the entries of an old record as they are on disk", async () => {

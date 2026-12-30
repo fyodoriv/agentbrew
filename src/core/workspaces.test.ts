@@ -36,7 +36,7 @@ vi.mock("../plugins/store.js", async (original) => ({
   ...(await original<typeof import("../plugins/store.js")>()),
   recoverPluginsForSync: vi.fn(),
 }));
-vi.mock("../sync-runner.js", () => ({ buildSyncModules: () => [], runSyncParallel: vi.fn() }));
+vi.mock("../sync-runner.js", () => ({ autoSync: vi.fn(), buildSyncModules: () => [], runSyncParallel: vi.fn() }));
 vi.mock("../old-skill-copies.js", () => ({ handleOldCopies: vi.fn() }));
 vi.mock("../sync-recommended.js", () => ({ shouldInstallRecommendedOnSync: () => false }));
 vi.mock("../motd.js", () => ({ printMotd: vi.fn() }));
@@ -214,7 +214,7 @@ describe("prepareWorkspaceAgentfile", () => {
     };
     const state: AgentBrewState = {
       ...defaultState(),
-      agents: [{ name: "codex", detected: true } as AgentBrewState["agents"][number]],
+      agents: [{ name: "codex", detected: true, skillsDir: join(scratch, "skills") }],
       sources: [{ url: "owner/repo", type: "github", skillsInstalled: [], availableItems: [], addedAt: "x" }],
     };
     vi.mocked(loadState).mockReturnValue(state);
@@ -239,13 +239,13 @@ describe("prepareWorkspaceAgentfile", () => {
     else writeFileSync(path, content);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await sync();
-    expect(process.exitCode).toBe(1);
+    expect.soft(process.exitCode).toBe(1);
+    expect.soft([...staged]).toEqual(skills);
+    expect.soft(state).toEqual(before);
     expect(error).toHaveBeenCalledWith(`Workspace sync stopped. Fix ${path}. Installed skills were kept.`);
     expect(snapshotBeforeSync).toHaveBeenCalledTimes(1);
     expect(applyAgentfileAndInstall).toHaveBeenCalledTimes(1);
     expect(readFileSync(workspaceAgentfilePath(), "utf8")).toBe(merged);
-    expect([...staged]).toEqual(skills);
-    expect(state).toEqual(before);
     expect(state.agentfileSkills).toEqual(skills);
     expect(state.sources?.[0].skillsInstalled).toEqual(skills);
     if (content === "skills: [") {
@@ -258,6 +258,7 @@ describe("prepareWorkspaceAgentfile", () => {
   });
 
   it("does not let an empty workspace policy drop update protection", () => {
+    vi.spyOn(process, "cwd").mockReturnValue(scratch);
     writeRepo("work", "b", "");
     expect(readUpdateSkillRequests({ workspaces: join(scratch, "work") })).toBeUndefined();
     expect(process.exitCode).toBe(1);

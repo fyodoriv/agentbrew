@@ -2,6 +2,12 @@
 
 Details behind [Drift detection](../README.md#drift-detection).
 
+## Agent definitions
+
+`agentbrew status` checks definitions in existing agent folders that sync targets.
+It skips agents marked as undetected, including those listed in `excludeAgents`.
+Their folders stay unchanged.
+
 ## Scheduled repair
 
 A heal counts only when the server passes the re-probe. Only failed servers with a heal attempt are re-probed, plus, after a sync heal, other failures that were not suppressed or deferred. A suppressed or deferred server starts once per tick.

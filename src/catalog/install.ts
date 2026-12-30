@@ -568,7 +568,8 @@ const normalizeSourceUrl = (url: string): string => url.replace(/\/+$/, "").repl
  * overlay source): index it now and deploy with the sync rules (#295).
  */
 async function installKnownSourceUrl(state: AgentBrewState, name: string, dryRun: boolean): Promise<boolean> {
-  const source = getStateSources(state).find((s) => normalizeSourceUrl(s.url) === normalizeSourceUrl(name));
+  const sources = getStateSources(state);
+  const source = sources.find((s) => normalizeSourceUrl(s.url) === normalizeSourceUrl(name));
   if (!source) return false;
   if (dryRun) {
     console.log(`Would index source ${redactUrlCredentials(source.url)}`);
@@ -580,7 +581,7 @@ async function installKnownSourceUrl(state: AgentBrewState, name: string, dryRun
     return true;
   }
   saveState(state);
-  refreshInstalledSkills([source]);
+  refreshInstalledSkills([source], undefined, [], sources);
   const skills = source.availableItems.filter((i) => i.type === "skill").length;
   console.log(
     `${ICON_SUCCESS} ` +

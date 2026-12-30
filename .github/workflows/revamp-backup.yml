@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/revamp-backup.yml'
       - 'revamp/tests/**'
+      - 'revamp/viewer-sync.py'
       - 'revamp/replacements.tsv'
       - 'revamp/schedule-policy.bash'
       - 'revamp/hook-false-blocks.sh'
@@ -26,6 +27,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check viewer sync counts
+        run: python3 -I revamp/tests/viewer-sync.test.py
       - name: Install fixture dependencies
         run: sudo apt-get install -y bats ripgrep jq restic
       - name: Run X09 fixtures

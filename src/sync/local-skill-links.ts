@@ -20,11 +20,23 @@ export function protectedLocalSkillPaths(manifest: Manifest): Set<string> {
   return paths;
 }
 
-function reconcileReceipt(dest: string, source: string, plan: LinkPlan): "keep" | "remove" | "owner" | "defer" {
+function reconcileReceipt(
+  dest: string,
+  receipts: Record<string, string>,
+  plan: LinkPlan,
+): "keep" | "remove" | "owner" | "defer" {
   if (!plan.activeDirectories.has(dirname(dest))) return "keep";
   const entry = lstatSync(dest, { throwIfNoEntry: false });
   if (!entry) return "remove";
-  if (!entry.isSymbolicLink() || resolve(dirname(dest), readlinkSync(dest)) !== source) return "owner";
+  if (!entry.isSymbolicLink()) return "owner";
+  const source = receipts[dest];
+  const target = resolve(dirname(dest), readlinkSync(dest));
+  if (target !== source) {
+    if (target !== plan.desired.get(dest)) return "owner";
+    // Sync may have replaced the link before it saved the new receipt.
+    receipts[dest] = target;
+    return "keep";
+  }
   if (plan.desired.get(dest) === source) return plan.declared.has(dest) ? "keep" : "remove";
   if (!plan.prune && !plan.desired.has(dest)) return "defer";
   if (!plan.dryRun) unlinkSync(dest);
@@ -81,9 +93,9 @@ export function reconcileLocalSkillLinks(
   const receipts = { ...manifest.localSkillLinks };
   const conflicts = new Set((manifest.localSkillConflicts ?? []).filter(retainsConflict));
   const protectedPaths = new Set([...(options.preservePaths ?? []), ...conflicts]);
-  for (const [dest, source] of Object.entries(receipts)) {
+  for (const dest of Object.keys(receipts)) {
     if (options.preservePaths?.has(dest)) continue;
-    const result = reconcileReceipt(dest, source, { desired, declared, ...options });
+    const result = reconcileReceipt(dest, receipts, { desired, declared, ...options });
     if (result === "owner" && retainsConflict(dest)) conflicts.add(dest);
     if (result === "keep" || result === "defer" || conflicts.has(dest)) protectedPaths.add(dest);
     if (result !== "keep" && result !== "defer") delete receipts[dest];

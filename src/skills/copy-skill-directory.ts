@@ -61,7 +61,9 @@ export function replaceCachedSkill(source: string, destination: string): void {
   } catch (cause) {
     const current = lstatSync(destination, { throwIfNoEntry: false });
     if (previous && previous.dev === current?.dev && previous.ino === current.ino) {
-      throw new Error(`Refresh failed. Previous ${name} version kept.`, { cause });
+      const reason =
+        (cause as NodeJS.ErrnoException)?.code === "ENOSPC" ? " The disk is full. Free space and retry." : "";
+      throw new Error(`Refresh failed. Previous ${name} version kept.${reason}`, { cause });
     }
     throw cause;
   } finally {

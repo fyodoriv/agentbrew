@@ -211,6 +211,11 @@ shared-rules.md                  →  rules-sync.ts                →  Managed 
                                                                       detected agent's transform
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — skip excluded and readsFrom agents)
 plain skill sync                →  update.ts                   → keep later remote owners without fetching skipped sources
+tracked URL skills              →  skills-sync.ts               →  preview from cache, then prepare installed copies before replacing links
+                                                                      A failed copy keeps its links. Sync continues and reports the failed path.
+                                                                      A matching managed link counts as deployed on repeat sync.
+re-added URL source             →  add-source.ts                →  recover linked selections when registered files match the installed copy
+source name clashes             →  status.ts                    →  compare installed files with disputed sources before reporting the owner
 source cache refresh            →  skills/copy-skill-directory.ts → hidden staging and rename with rollback
 install <name> --refresh        →  skills/targeted-refresh.ts  →  verified staged directory exchange (no sync)
                                  →  repair.ts                    →  Failed skill destinations in the repair summary

@@ -99,7 +99,7 @@ describe("copySkillFromCache", () => {
     }
     const before = readdirSync(root);
     const fail = () => {
-      throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      throw Object.assign(new Error("write failed"), { code: "ENOSPC" });
     };
     if (point === "second rename") {
       const fs = require("node:fs") as typeof import("node:fs");
@@ -117,7 +117,7 @@ describe("copySkillFromCache", () => {
     try {
       expect
         .soft(() => copySkillFromCache(join(testDir, "demo", "tools"), "scout"))
-        .toThrow("Refresh failed. Previous scout version kept.");
+        .toThrow("Refresh failed. Previous scout version kept. The disk is full.");
       for (const file of ["SKILL.md", "run.js"]) expect(readFileSync(join(live, file), "utf8")).toBe("old");
       expect(readdirSync(root)).toEqual(before);
     } finally {

@@ -136,7 +136,7 @@ describe("an install that names one source changes only that source", () => {
       expect(readlinkSync(linkPath("neighbor")), step).toBe(other);
       expect(readlinkSync(linkPath("manual")), step).toBe(manual);
       expect(existsSync(linkPath("alpha")), step).toBe(true);
-      expect(readlinkSync(linkPath("alpha")), step).toBe(join(cache, "alpha"));
+      expect(readlinkSync(linkPath("alpha")), step).toBe(join(configDir(), "installed-skills", "alpha"));
     };
     await syncSkillsOrThrow();
     check("add and sync");

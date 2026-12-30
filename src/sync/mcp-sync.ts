@@ -1264,7 +1264,7 @@ function releaseNamesWithoutServers(state: AgentBrewState, ctx: Partial<Context>
   persistManagedNames(manifest, managedNames, before);
 }
 
-const SSE_SKIP_REASON = "it does not accept SSE";
+const SSE_SKIP_REASON = "it does not accept SSE, so an entry that is already there stays";
 
 /** One line for each detected app that does not get an SSE server. */
 export function warnSseSkips(
@@ -1412,6 +1412,7 @@ function fanOutMcpWrites(
     // Stdio-only clients cannot load remote servers (see `STDIO_ONLY_MCP_AGENTS`).
     ...targetAgents.map((agent) => {
       const skip = refused.get(agent.name);
+      const noSse = new Set(servers.filter((server) => lacksSse(server, agent.name)).map((server) => server.name));
       return syncSingleAgent(
         agent,
         servers.filter((server) => !skip?.has(server.name) && !nativeSkipReason(agent, server)),
@@ -1422,7 +1423,7 @@ function fanOutMcpWrites(
           ownership,
           manifest,
           warn,
-          canPrune: (name) => !skip?.has(name),
+          canPrune: (name) => !skip?.has(name) && !noSse.has(name),
         },
       );
     }),

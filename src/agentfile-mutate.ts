@@ -128,8 +128,9 @@ function noteLiteralHeaders(server: McpServer): void {
 
 /** The transport settings of one server, without empty fields, for comparison. */
 function settingsOf(server: Partial<McpServer>): Partial<McpServer> {
-  const { command, args, env, url, headers } = server;
+  const { command, args, env, url, headers, transport } = server;
   return {
+    transport,
     command: command ?? "",
     args: args ?? [],
     env: env ?? {},

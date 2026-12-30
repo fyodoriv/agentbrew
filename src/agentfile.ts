@@ -236,8 +236,20 @@ function mergeWorkStepEntries(
 /** A skill folder name: no path separators, so it cannot point outside `~/.agents/skills`. */
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-export function parseAgentfile(content: string): Agentfile {
+// Check the original YAML before the tolerant parser drops a scalar or coerces list entries.
+function validateSkillPolicy(raw: unknown, scope?: "workspace" | "update"): void {
+  // An empty workspace file may be a truncated declaration during an edit.
+  if (!scope || (scope === "update" && raw == null)) return;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid policy structure");
+  const skills = (raw as Record<string, unknown>).skills;
+  if (skills !== undefined && (!Array.isArray(skills) || skills.some((skill) => typeof skill !== "string"))) {
+    throw new Error("Invalid skill selection");
+  }
+}
+
+export function parseAgentfile(content: string, skillPolicy?: "workspace" | "update"): Agentfile {
   const raw = yaml.load(content) as Record<string, unknown> | undefined;
+  validateSkillPolicy(raw, skillPolicy);
   if (!raw || typeof raw !== "object") return {};
 
   return {
@@ -455,9 +467,12 @@ function mergeRules(current: string | undefined, incoming: string | undefined, b
   return `${existing}\n\n${rulesContent}`;
 }
 
-function readAgentfileForMerge(filePath: string): { agentfile: Agentfile; baseDir: string } {
-  const absolutePath = resolve(expandHome(filePath));
-  if (!existsSync(absolutePath)) throw new Error(`Agentfile not found: ${filePath}`);
+type MergeInput = string | { agentfilePath: string; agentfile: Agentfile };
+
+function readAgentfileForMerge(input: MergeInput): { agentfile: Agentfile; baseDir: string } {
+  if (typeof input !== "string") return { agentfile: input.agentfile, baseDir: dirname(input.agentfilePath) };
+  const absolutePath = resolve(expandHome(input));
+  if (!existsSync(absolutePath)) throw new Error(`Agentfile not found: ${input}`);
   return {
     agentfile: parseAgentfile(readFileSync(absolutePath, "utf-8")),
     baseDir: dirname(absolutePath),
@@ -552,11 +567,11 @@ function mergeModelFields(merged: Agentfile, agentfile: Agentfile): void {
   }
 }
 
-export function mergeAgentfiles(filePaths: string[]): string {
+export function mergeAgentfiles(inputs: MergeInput[]): string {
   const merged: Agentfile = {};
 
-  for (const filePath of filePaths) {
-    const { agentfile, baseDir } = readAgentfileForMerge(filePath);
+  for (const input of inputs) {
+    const { agentfile, baseDir } = readAgentfileForMerge(input);
     merged.mcp = mergeMcpEntries(merged.mcp, agentfile.mcp);
     merged.skills = mergeStringEntries(merged.skills, agentfile.skills);
     if (agentfile.skillsOff) merged.skillsOff = { ...merged.skillsOff, ...agentfile.skillsOff };

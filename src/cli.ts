@@ -44,7 +44,7 @@ import { registerMemoryCommands } from "./commands/cli-memory.js";
 import { registerOpsCommands } from "./commands/cli-ops.js";
 import { registerSkillsCommands } from "./commands/cli-skills.js";
 import { registerSyncSubcommands } from "./commands/cli-sync-subcommands.js";
-import { ConfigError, errorMessage } from "./core/errors.js";
+import { AgentBrewError, ConfigError, errorMessage } from "./core/errors.js";
 import { recordEvent, storyForCommand, takeFinding } from "./core/events.js";
 import { syncGain, targetedAgentCount } from "./core/gains.js";
 import { installOutputRedaction } from "./core/redact-output.js";
@@ -261,6 +261,10 @@ async function handleSyncCommand(options: SyncCommandOptions): Promise<void> {
     ran = await runSyncCommand(options);
     if (ran) await reportOldSkillCopies(options);
     ok = !process.exitCode;
+  } catch (error) {
+    if (!(error instanceof AgentBrewError) || error.code !== "WORKSPACE_AGENTFILE") throw error;
+    console.error(error.message);
+    process.exitCode = 1;
   } finally {
     if (!options.dryRun) {
       const gain = syncGain(ok, ran ? await syncedAgentCount(options.only) : 0);

@@ -539,6 +539,8 @@ Or pass them per run: `agentbrew sync --workspaces ~/apps/tooling,~/apps/acme`, 
 
 The base Agentfile wins every conflict. Between repos the later one wins, and sync warns when two repos declare an MCP server, `defaultModel`, or `defaultEffort` differently, naming both repos. A repo's `task_backend`, `repo`, and `project` stay with that repo.
 
+If a repo Agentfile is unreadable, empty, malformed, or has a `skills` value other than a list of strings, sync exits with code 1. It names the file and keeps the previous merge and installed skills. Fix the file and run sync again. To remove a repo’s skill requests on purpose, use `skills: []`.
+
 `agentbrew status --workspaces ...` (or with `workspaceRoots:` declared) lists each workspace's repos, their MCP servers and skills, and which ones are deployed. With no workspaces declared, sync works as before.
 
 Use `agentbrew sync --dry-run` to validate and preview Agentfile changes, including downstream per-agent sync changes for Agentfile-only MCP servers, sources, commands, agents, rules, and hooks, without updating `state.yaml` or installing anything. Add `--agentfile <path>` to preview an explicit dotfiles Agentfile before making it authoritative.

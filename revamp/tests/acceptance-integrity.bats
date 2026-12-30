@@ -5998,6 +5998,24 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   export REVAMP_GAUGES='ci_runner_min_per_merge_7d|health|minutes|down|5|6'
 }
 
+@test "CI runner minutes: a later attempt replaces the cached total and unchanged attempts reuse it" {
+  runner_fixture
+  set_prs 1
+  echo '[{"databaseId":11,"status":"completed","attempt":1}]' >"$T/gh-runs.json"
+  jq '{total_count: 1, jobs: [.jobs[0]]}' "$T/jobs-11.json" >"$T/first"
+  cp "$T/first" "$T/jobs-11.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 10'
+
+  echo '[{"databaseId":11,"status":"completed","attempt":2}]' >"$T/gh-runs.json"
+  jq '.total_count = 2 | .jobs += [{started_at:"2026-12-01T01:00:00Z", completed_at:"2026-12-01T01:05:00Z"}]' "$T/first" >"$T/jobs-11.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 15'
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 15'
+  [ "$(wc -l <"$T/job-reads")" -eq 2 ]
+}
+
 @test "CI runner minutes: parallel jobs and retries each count, per merged PR, and a finished run is read once" {
   runner_fixture
   run_metrics --dry-run
@@ -6379,6 +6397,14 @@ merged_gauges_sent() { # -> readable flags of the three merged-PR gauges in the 
   run_metrics --dry-run
   [ ! -e "$store/old.json" ]; [ -e "$store/new.json" ]
   [ "$(gh_kept)" -eq 2 ]
+}
+
+@test "collector evidence parity: S02 counts two evaluation files with different names in one week" {
+  metrics_fixture
+  commit_files "$T/apps/tooling/agentbrew" skills/run-goal/evals/a.json
+  commit_files "$T/apps/tooling/agentbrew" skills/run-goal/evals/b.json
+  REVAMP_GAUGES="$(shipped_gauge eval_only_commits_28d)" run_metrics --dry-run
+  gauge eval_only_commits_28d | jq -e '.readable and .value == 2 and .success_met == false and .pivot_met == false'
 }
 
 @test "collector evidence parity: a clean goal in the S02 record format counts once, and a git failure is unreadable" {

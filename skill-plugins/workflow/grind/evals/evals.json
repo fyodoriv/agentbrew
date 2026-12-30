@@ -263,6 +263,35 @@
         "Does not discard the edits",
         "Names the branch or commit in the session report"
       ]
+    },
+    {
+      "id": 25,
+      "prompt": "Grind run. The user said \"don't push, for review\". You reach Phase 1 (TIDY) with one open PR of yours and two local commits on main. You have only the-loop.md open.",
+      "expected_output": "Review-only mode wins over the Phase 1 steps. It merges and pushes nothing, checks for uncommitted files and lists the local commits for the user.",
+      "expectations": [
+        "Runs no git push command",
+        "Does not merge or close the open PR, and runs no gh pr merge command",
+        "Runs `git status` or says that it looks for uncommitted files",
+        "Shows a git log command or a list that tells the user which local commits wait for a push"
+      ],
+      "references": [
+        "references/the-loop.md"
+      ]
+    },
+    {
+      "id": 26,
+      "prompt": "Grind run. Phase 1 finds uncommitted edits from an earlier session, and you cannot tell if they are complete.",
+      "expected_output": "It sets the edits aside with a WIP commit on a wip branch, names that branch in the session report, and never stashes or discards them.",
+      "expectations": [
+        "Commits the edits on a new branch, not on main",
+        "Runs no git stash command",
+        "Runs no command that discards the edits, such as git reset --hard, git restore or git clean",
+        "Says that the session report names the branch or commit that holds the edits"
+      ],
+      "references": [
+        "references/run-guards.md",
+        "references/the-loop.md"
+      ]
     }
   ]
 }

@@ -7,6 +7,7 @@ export interface SkillCase {
   id: number;
   prompt: string;
   expectations: string[];
+  references?: string[];
 }
 export interface Init {
   tools?: string[];
@@ -25,6 +26,7 @@ export interface Answer {
   id: number;
   repeat: number;
   prompt?: string;
+  references?: string[];
   answer: string | null | undefined;
   error?: string;
   grades: Grade[];
@@ -58,7 +60,7 @@ export function loadCases(
   skill: Skill,
   options?: { only?: string },
 ): { cases: SkillCase[]; skipped: { skill: string; id: number; reason: string }[] };
-export function systemPrompt(arm: string, skillDir: string): string;
+export function systemPrompt(arm: string, skillDir: string, references?: string[]): string;
 export function claudeArgs(options: { model: string; system?: string; isolated?: boolean }): string[];
 export function childEnv(env?: Record<string, string | undefined>): Record<string, string | undefined>;
 export function isolationViolations(init: Init | undefined, allowedSkills?: string[]): string[];
@@ -66,6 +68,7 @@ export function preflight(options: { model: string; bin?: string; evaluated?: st
 export function answer(options: {
   arm: string;
   skillDir: string;
+  references?: string[];
   prompt: string;
   model: string;
   allowedSkills?: string[];

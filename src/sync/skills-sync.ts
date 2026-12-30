@@ -1154,7 +1154,7 @@ function seedRemoteCopies(plan: SkillsPlan, dryRun: boolean, log: Logger, preser
       const name = basename(path);
       const reason =
         (error as NodeJS.ErrnoException)?.code === "ENOSPC" ? "The disk is full. Free space" : errorMessage(error);
-      log.error(`Failed to install ${name} at ${installed}: ${reason}. Check access and retry sync.`);
+      log.error(`Failed to install ${name} at ${installed}: ${reason}. Retry sync.`);
       failed.push(installed);
       for (const diff of plan.diffs) {
         preserve.add(join(diff.skillsDir, name));

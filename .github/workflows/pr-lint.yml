@@ -64,7 +64,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          source_file=src/sync/skills-sync.ts
+          source_file=src/sync/local-skill-links.ts
           tests=src/sync/skills-sync-copy.test.ts
           git cat-file -e "$BEFORE:$source_file" || exit 0
           if git diff --quiet "$BEFORE" HEAD -- "$tests"; then exit 0; fi
@@ -77,7 +77,7 @@ jobs:
             npx vitest run "$tests" --reporter=verbose || echo "See previous behavior above."
           )
           git diff --exit-code HEAD -- "$source_file"
-          git grep -lE 'syncSkills|findSkillCopies|findRuleSkillsNotDeployed|findRequestedSkillsNotDeployed' -- 'src/*.test.ts' > "$RUNNER_TEMP/skill-tests"
+          git grep -lE 'reconcileLocalSkillLinks|syncSkills|findSkillCopies|findRuleSkillsNotDeployed|findRequestedSkillsNotDeployed' -- 'src/*.test.ts' > "$RUNNER_TEMP/skill-tests"
           npx vitest run $(cat "$RUNNER_TEMP/skill-tests")
 
       - name: Check document and skill budgets and volatile counts

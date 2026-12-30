@@ -404,6 +404,9 @@ A pull request counts as delivered in two cases:
 
 To identify the changes behind a total, choose an inclusive UTC range.
 Use the same repository selection for historical and recent ranges.
+For a seven-day range, the train search also reads the preceding seven UTC
+days. A PR first taken in that earlier week stays out of the requested
+week, even if you read the report later.
 
 ```sh
 node revamp/token-usage.mjs --delivered 2026-11-30..2026-12-27 --json

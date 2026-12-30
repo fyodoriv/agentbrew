@@ -98,23 +98,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-      - name: Check MCP probe diagnostics
-        if: github.event.pull_request.draft && github.head_ref == 'fix/gemini-http-sse-probe'
-        run: |
-          files=(src/mcp/{probe,probe-sse}.ts)
-          check_regressions() {
-            git restore --source="$1" --worktree -- "${files[@]}"
-            shift
-            if npx vitest run src/mcp/probe-sse.test.ts --reporter=json --outputFile="$RUNNER_TEMP/red.json"; then
-              echo "Unexpected pass on reviewed head"
-              exit 1
-            fi
-            for case in "$@"; do
-              jq -e --arg name "$case" '.testResults[].assertionResults[] | select(.status == "failed" and (.title | startswith($name))) | .failureMessages' "$RUNNER_TEMP/red.json"
-            done
-          }
-          check_regressions 35c66ed4b410b310f04b12e62a7081811ce078aa "keeps HTTP 500" "shows the local restart hint" "limits SSE diagnostics"
-          check_regressions 0c5351a281c4f5774dd1240b10d82c23c86b2b7e "preserves a Gemini SSE login" "preserves a Gemini SSE tools/list"
-          git restore --source=HEAD --worktree -- "${files[@]}"
-          npx vitest run src/mcp/{probe,probe-sse,probe-cli,probe-spec,heal-cycle}.test.ts

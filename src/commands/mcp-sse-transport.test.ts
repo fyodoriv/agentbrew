@@ -13,7 +13,10 @@ import { keepNewMcpOwners, withMcpDefinitions } from "../agentfile-mcp-owners.js
 import { buildEntry } from "../agentfile-mutate.js";
 import { installMcpServer } from "../catalog/install-other.js";
 import { loadCatalog } from "../catalog/types.js";
+import { contentHash, loadManifest } from "../manifest.js";
 import { requireState, saveState } from "../state.js";
+import * as delegate from "../sync/mcp-delegate.js";
+import { launchOf, mayUpdateMcpEntry } from "../sync/mcp-ownership.js";
 import { syncMcpServers } from "../sync/mcp-sync.js";
 import { AGENT_DEFINITIONS, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -49,7 +52,7 @@ const ACCEPTS: Record<string, Record<string, string>> = {
   cline: { type: "sse", url: URL_SSE },
   "roo-code": { type: "sse", url: URL_SSE },
   "kimi-cli": { transport: "sse", url: URL_SSE },
-  "gemini-cli": { url: URL_SSE },
+  "gemini-cli": { type: "sse", url: URL_SSE },
 };
 const REFUSES = ["codex", "opencode", "kiro", "amp", "openhands"];
 const APPS = [...Object.keys(ACCEPTS), ...REFUSES];
@@ -234,7 +237,7 @@ it("writes Gemini HTTP with httpUrl and retires the owned SSE field", async () =
   await agentbrew("mcp", "add", "s", "--url", URL_SSE);
   expect(readEntry("gemini-cli")).toEqual({ httpUrl: URL_SSE });
   await agentbrew("mcp", "add", "s", "--url", URL_SSE, "--transport", "sse");
-  expect(readEntry("gemini-cli")).toEqual({ url: URL_SSE });
+  expect(readEntry("gemini-cli")).toEqual({ type: "sse", url: URL_SSE });
   expect(discoverMcpServers([app("gemini-cli")])[0]).toMatchObject({ url: URL_SSE, transport: "sse" });
   await agentbrew("mcp", "add", "s", "--url", URL_SSE, "--transport", "http");
   await syncMcpServers({ quiet: true });
@@ -250,7 +253,7 @@ it("leaves the entries of an old record as they are on disk", async () => {
     "claude-code": { type: "http", url },
     cline: { url },
     "kimi-cli": { url },
-    "gemini-cli": { url },
+    "gemini-cli": { url, type: "http" },
   };
   for (const [name, entry] of Object.entries(onDisk)) {
     mkdirSync(dirname(configOf(name)), { recursive: true });
@@ -261,6 +264,47 @@ it("leaves the entries of an old record as they are on disk", async () => {
   await syncMcpServers({ quiet: true });
 
   for (const [name, entry] of Object.entries(onDisk)) expect(readEntry(name)).toEqual(entry);
+});
+
+it("migrates only a bare same-address Gemini URL without a receipt", async () => {
+  const path = configOf("gemini-cli");
+  const url = URL_SSE;
+  const personal = { url, timeout: 5000 };
+  const other = { url: "https://other.example.com/events" };
+  const mcpServers = { s: { url }, personal, other };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ mcpServers }));
+  start(
+    Object.keys(mcpServers).map((name) => ({ name, command: "", args: [], env: {}, url, source: "user" })),
+    ["gemini-cli"],
+  );
+  await syncMcpServers({ quiet: true });
+  expect(readEntry("gemini-cli")).toEqual({ httpUrl: url });
+  expect(readEntry("gemini-cli", "personal")).toEqual(personal);
+  expect(readEntry("gemini-cli", "other")).toEqual(other);
+});
+
+it("recognizes the legacy Gemini launch receipt across URL fields", () => {
+  const old = { url: URL_SSE };
+  const wanted = { httpUrl: URL_SSE };
+  const key = "gemini-cli/s";
+  const manifest = { hashes: {}, directMcpLaunches: { [key]: contentHash(launchOf(old)) } };
+  expect(launchOf(wanted)).toBe(launchOf(old));
+  expect(mayUpdateMcpEntry(manifest, key, old, wanted)).toBe(true);
+  expect(mayUpdateMcpEntry(manifest, key, { ...old, timeout: 5000 }, wanted)).toBe(false);
+});
+
+it("keeps an owned Gemini httpUrl when wrapper registration fails", async () => {
+  const url = "http://127.0.0.1:8098/mcp";
+  start([{ name: "s", command: "", args: [], env: {}, url, source: "user" }], ["gemini-cli"]);
+  await syncMcpServers({ quiet: true });
+  expect(loadManifest().mcpEntryOwners?.["gemini-cli/s"]).toBeDefined();
+  vi.spyOn(delegate, "isMcpmAvailable").mockReturnValue(true);
+  vi.spyOn(delegate, "readMcpmServer").mockReturnValue(undefined);
+  const register = vi.spyOn(delegate, "delegateMcpNew").mockReturnValue({ ok: false });
+  await syncMcpServers({ quiet: true, prune: true });
+  expect(register).toHaveBeenCalled();
+  expect(readEntry("gemini-cli")).toEqual({ httpUrl: url });
 });
 
 describe("an entry that an app without SSE already has", () => {

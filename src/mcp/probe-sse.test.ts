@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it } from "vitest";
+import { extractServersFromJson } from "./mcp.js";
 import { probeAllServers, probeMcpServer } from "./probe.js";
 import { normalizeMcpProbeServerMap } from "./probe-spec.js";
 
@@ -47,6 +48,8 @@ it("probes a recorded SSE server over its advertised message endpoint", async ()
     expect(results.map((r) => r.status)).toEqual(["ok", "ok", "init_error"]);
     expect(results[0].toolsCount).toBe(1);
     expect(methods).toEqual(["initialize", "notifications/initialized", "tools/list"]);
+    const bare = normalizeMcpProbeServerMap({ s: remote }, "gemini-cli");
+    expect((await probeMcpServer("s", "gemini-cli", bare.s, { timeoutMs: 1500 })).status).toBe("ok");
     const broken = { url: url.replace("/events", "/broken"), transport: "sse" as const };
     expect((await probeMcpServer("s", "cline", broken)).status).toBe("init_error");
   } finally {
@@ -55,10 +58,53 @@ it("probes a recorded SSE server over its advertised message endpoint", async ()
   }
 });
 
-it("distinguishes Gemini SSE from HTTP without guessing from the URL", () => {
-  const url = "https://s.example.com/events";
-  const servers = normalizeMcpProbeServerMap({ events: { url }, http: { httpUrl: url } }, "gemini-cli");
-  expect(servers.events).toMatchObject({ url, transport: "sse" });
-  expect(servers.http.url).toBe(url);
-  expect(servers.http.transport).toBeUndefined();
+const url = "https://s.example.com/events";
+
+it.each([
+  [{ httpUrl: url }, undefined, ["POST"]],
+  [{ url, type: "http" }, undefined, ["POST"]],
+  [{ url, type: "sse" }, "sse", ["GET"]],
+  [{ url }, undefined, ["POST", "GET"]],
+] as const)("reads Gemini transport %j for discovery and probing", async (entry, transport, requests) => {
+  const mcpServers = { s: entry };
+  const [saved] = extractServersFromJson({ mcpServers }, "mcpServers", "gemini-cli");
+  expect(saved.url).toBe(url);
+  expect(saved.transport).toBe(transport);
+  const methods: string[] = [];
+  const { s } = normalizeMcpProbeServerMap(mcpServers, "gemini-cli");
+  const result = await probeMcpServer("s", "gemini-cli", s, {
+    fetchImpl: async (_, init) => {
+      methods.push(init?.method ?? "GET");
+      return new Response(null, { status: 500 });
+    },
+  });
+  expect(result.status).toBe("init_error");
+  expect(methods).toEqual(requests);
+});
+
+it("reports SSE failure stages without disclosing request data", async () => {
+  const spec = { url, transport: "sse" as const, headers: { "X-Test": "fixture" } };
+  const refused = await probeMcpServer("s", "cline", spec, {
+    fetchImpl: async () => {
+      throw new TypeError(url, { cause: { code: "ECONNREFUSED" } });
+    },
+  });
+  expect(refused.error).toBe("SSE initialize: connection refused (ECONNREFUSED)");
+  const failed = await probeMcpServer("s", "cline", spec, {
+    fetchImpl: async () => new Response("fixture", { status: 500 }),
+  });
+  expect(failed.error).toBe("SSE initialize: HTTP 500");
+});
+
+it("keeps a Gemini authentication challenge without falling back", async () => {
+  const { s } = normalizeMcpProbeServerMap({ s: { url } }, "gemini-cli");
+  const methods: string[] = [];
+  const result = await probeMcpServer("s", "gemini-cli", s, {
+    fetchImpl: async (_, init) => {
+      methods.push(init?.method ?? "GET");
+      return new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+    },
+  });
+  expect(result.status).toBe("needs_auth");
+  expect(methods).toEqual(["POST"]);
 });

@@ -231,6 +231,8 @@ hooks, identity changes, new PR links and other reasons. It shows the longest
 recorded sync in seconds, database lock waits and completed sync lock totals
 over five seconds, failed sync operations, lines reporting a nonzero exit or
 an unreachable server, and the subset with an explicit exit 69.
+The same wait can count twice if both a database line and a finished sync
+report it. A sync that never finishes is missing from the longest sync time.
 Heartbeats repeat cumulative waits and are skipped. Rotation can leave a partial
 day. The CLI reports failures to its caller, so check caller exit codes before
 concluding that no calls failed.

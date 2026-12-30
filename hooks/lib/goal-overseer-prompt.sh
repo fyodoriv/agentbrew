@@ -71,6 +71,11 @@ PATHS_FILE="${CONTRACT%.contract.md}.paths"
 if [ "$PATHS_FILE" != "$CONTRACT" ] && [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
   PATHS="$(printf '%s\n%s\n' "$(<"$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
 fi
+# The same proven renames as the judges saw (issue #3222).
+if [[ "$(<"$CONTRACT")" == *"Judged path moved:"* ]]; then
+  PATHS="$(bash "$LIB/goal-state.sh" --moved "$CONTRACT" <<<"$PATHS")" || exit 2
+  PATHS="$(sed 's/^/- /' <<<"$PATHS")"
+fi
 
 if [ "$SRC" = "-" ]; then
   JROWS="$(cat)"

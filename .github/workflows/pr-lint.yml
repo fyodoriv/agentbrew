@@ -59,17 +59,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Check catalog display in isolation and all filesystem mock suites
-        if: github.head_ref == 'fix/preserve-refreshed-skills'
-        run: |
-          baseline=$(mktemp -d)
-          git archive 5b0cb56890175cd688c7af994c3ce56231744c6d | tar -x -C "$baseline"
-          ln -s "$PWD/node_modules" "$baseline/node_modules"
-          (cd "$baseline" && npx vitest run src/catalog/catalog.test.ts -t 'shows SKILL.md content when locally available')
-          mapfile -t files < <(git grep -l -F 'vi.mock("node:fs"' -- 'src/*.test.ts')
-          printf '%s\n' "${files[@]}" | grep -Fx 'src/catalog/catalog.test.ts'
-          npx vitest run "${files[@]}" src/update.test.ts src/plugins/update.test.ts
-
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
 

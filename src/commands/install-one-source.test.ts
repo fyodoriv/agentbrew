@@ -151,6 +151,22 @@ describe("an install that names one source changes only that source", () => {
     expect(state().sources?.find((source) => source.url === folder)?.skillsInstalled).toEqual(["alpha", "beta"]);
   });
 
+  it("saves the source when one agent skills path cannot be read", async () => {
+    const shared = join(homedir(), ".agents");
+    mkdirSync(shared, { recursive: true });
+    writeFileSync(join(shared, "skills"), "a plain file, not a folder\n");
+    symlinkSync(join(folder, "alpha"), linkPath("alpha"));
+
+    try {
+      expect(await addSource(folder, {})).toBe(true);
+    } finally {
+      rmSync(shared, { recursive: true, force: true });
+    }
+
+    expect(state().sources?.[0]?.skillsInstalled).toEqual(["alpha"]);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(join(shared, "skills")));
+  });
+
   it("records no skill for a link with another name or from another folder", async () => {
     symlinkSync(join(folder, "alpha"), linkPath("renamed"));
     symlinkSync(join(project, "project-skills", "gamma"), linkPath("gamma"));

@@ -1,5 +1,6 @@
 import {
   cpSync,
+  type Dirent,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -943,6 +944,16 @@ interface DeployTarget {
   preserveExisting?: boolean;
 }
 
+/** An agent folder that cannot be read must not stop the save of a source. */
+function entriesOrWarn(skillsDir: string): Dirent[] {
+  try {
+    return readdirSync(skillsDir, { withFileTypes: true });
+  } catch (e) {
+    createLogger().warn(`  ! Skill links not checked, cannot read ${skillsDir}: ${errorMessage(e)}`);
+    return [];
+  }
+}
+
 /**
  * Names of the skills under `root` that an agent folder already links by name.
  * A new source entry records them: a sync unlinks every skill of a source that
@@ -953,7 +964,7 @@ export function linkedSkillNames(root: string, stateAgents: AgentConfig[]): stri
   const names = new Set<string>();
   for (const { skillsDir } of buildDeployTargets(resolveDetectedAgents(stateAgents), vendorNeutralEnabled)) {
     if (!existsSync(skillsDir)) continue;
-    for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+    for (const entry of entriesOrWarn(skillsDir)) {
       if (!entry.isSymbolicLink()) continue;
       const target = symlinkTargetPath(join(skillsDir, entry.name), skillsDir);
       if (basename(target) !== entry.name || !isWithinPath(target, root)) continue;

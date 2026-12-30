@@ -64,11 +64,11 @@ if (verb === "account list") ok({ rateLimits: {
   codex: meter(process.env.STUB_CODEX_USED || 10) } });
 else if (verb === "agent models") ok({ models: [{ id: "claude-sonnet-5-6" }] });
 else if (verb === "agent list") ok({ agents: process.env.STUB_MISSING ? [] : [{
-  worktreeId: "r0::" + process.env.HOME + "/pickup-me@demo-4", state: process.env.STUB_AGENT_STATE || "working" }] });
+  worktreeId: "r0::" + process.env.HOME + "/pickup-me-demo-4", state: process.env.STUB_AGENT_STATE || "working" }] });
 else if (verb === "repo list") ok({ repos: ["me/demo", "someone/tool"].map((repo, i) =>
   ({ id: "r" + i, gitRemoteIdentity: { canonicalKey: "github.com/" + repo } })) });
 else { fs.appendFileSync(${JSON.stringify(started)}, a.join(" ") + "\\n");
-  const tree = ${JSON.stringify(home)} + "/" + a[a.indexOf("--name") + 1];
+  const tree = ${JSON.stringify(home)} + "/" + a[a.indexOf("--name") + 1].replace(/[^A-Za-z0-9._-]+/g, "-");
   if (tree.endsWith("-4") && process.env.STUB_REPLY) {
     if (process.env.STUB_REPLY === "refused") { console.log('{"ok":false}'); process.exitCode = 1; }
     else { fs.mkdirSync(tree); if (process.env.STUB_REPLY === "cut") console.log('{"ok":false,'); }
@@ -129,7 +129,7 @@ describe("work-machine pickup", () => {
   });
 
   it("counts a late start for three runs and releases it on idle", { timeout: stubbedPickupTimeoutMs }, () => {
-    const { run, launched, lines, home } = fixture();
+    const { run, launched, lines, home, calls } = fixture();
     const one = { workMachinePickup: "on", workMachinePickupWorkers: "1" } as const;
     vi.stubEnv("STUB_REPLY", "late");
     for (let pass = 0; pass < 3; pass++) {
@@ -139,8 +139,9 @@ describe("work-machine pickup", () => {
     }
     expect(lines).toContain("Start not confirmed for me/demo#4");
     expect(readFileSync(join(process.env.PICKUP_STATE_DIR!, "me@demo-4/path"), "utf8")).toBe(
-      join(home, "pickup-me@demo-4"),
+      join(home, "pickup-me-demo-4"),
     );
+    expect(calls()).toContain("--name pickup-me-demo-4 ");
     vi.stubEnv("STUB_AGENT_STATE", "idle");
     expect(run(one)).toBe("ran");
     expect(launched()).toEqual([4, 5]);

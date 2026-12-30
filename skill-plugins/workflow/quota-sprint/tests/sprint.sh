@@ -224,6 +224,35 @@ for bad in "" "bad receipt"; do
   printf '%s' "$bad" > "$worker/paused"
   check_doubt pause
   MESSAGE=STOPPED check_doubt resume
-  STATUS=idle MESSAGE=STOPPED check_doubt resume
+  STATUS=idle check_doubt resume
 done
 echo 'PASS cut and invalid pause receipts block duplicate sends and unsafe resumes'
+
+check_clear() {
+  local out rc=0
+  out=$(run "$1" 2>&1) || rc=$?
+  echo "$1 $STATUS $MESSAGE exit=$rc $out"
+  [[ $rc == 0 && $out != *"Pause not confirmed"* ]]
+  count 'agent send owned' 1
+  count 'agent wait' 0
+  count 'agent launch' "$2"
+}
+MESSAGE=STOPPED check_clear pause 0
+MESSAGE=WRAPPED check_clear pause 0
+MESSAGE=WRAPPED check_clear resume 0
+launches=0
+for state in idle waiting done; do
+  launches=$((launches+1))
+  case "$state" in
+    idle) : > "$worker/paused" ;;
+    waiting) echo 'bad receipt' > "$worker/paused" ;;
+    done) rm "$worker/paused"; : > "$worker/paused.tmp" ;;
+  esac
+  STATUS=$state MESSAGE=STOPPED check_clear resume "$launches"
+  [[ -e $worker/resume-attempt ]]
+  # A new turn has no stop marker. The old receipt must stay retired.
+  check_clear pause "$launches"
+  check_clear resume "$launches"
+  rm "$worker/resume-attempt"
+done
+echo 'PASS confirmed stops resolve pause doubt and resume once'

@@ -5,8 +5,14 @@ import { addSource } from "../add-source.js";
 import { addSourceToAgentfile, addToAgentfile, globalAgentfileDir, installToProject } from "../agentfile.js";
 import { assertAgentfileReadable } from "../agentfile-readable.js";
 import { install, refuseLocalInstall } from "../catalog/install.js";
-import { isLocalFolderPath, isNpxScopedPackage, isSourceRepoPath } from "../cli-helpers.js";
-import { cliMissingArg } from "../core/cli-error.js";
+import {
+  isLocalFolderPath,
+  isNpxScopedPackage,
+  isSourceRepoPath,
+  transportOption,
+  URL_OPTION_HELP,
+} from "../cli-helpers.js";
+import { cliError, cliMissingArg } from "../core/cli-error.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { literalSensitiveHeaders } from "../core/secret-detector.js";
 import type { DriftItem } from "../drift.js";
@@ -73,6 +79,7 @@ interface InstallOptions {
   args?: string[];
   env?: string[];
   url?: string;
+  transport?: string;
   headers?: string[];
   git?: string;
   ref?: string;
@@ -84,6 +91,10 @@ interface InstallOptions {
 }
 
 /** Returns true if the user requested a local/project-scoped install. */
+function sseForm(options: InstallOptions): { transport?: "sse" } {
+  return options.transport === "sse" ? { transport: "sse" } : {};
+}
+
 function isLocalInstall(options: InstallOptions): boolean {
   return !!(options.local || options.project);
 }
@@ -136,19 +147,37 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
   if (isLocalInstall(options)) {
     if (refuseLiteralHeaders(headers)) return true;
-    const server = { name, command: serverCommand, args: serverArgs, env, url: options.url, headers };
+    const server = {
+      name,
+      command: serverCommand,
+      args: serverArgs,
+      env,
+      url: options.url,
+      ...sseForm(options),
+      headers,
+    };
     installToProject(process.cwd(), { ...server, source: "user" }, { replace: true });
     return true;
   }
   assertAgentfileReadable(globalAgentfileDir());
   const adding = addMcpServer(name, serverCommand, serverArgs, env, {
     url: options.url,
+    ...sseForm(options),
     headers: Object.keys(headers).length > 0 ? headers : undefined,
   });
   await listRecordedServer(adding, () =>
     addToAgentfile(
       globalAgentfileDir(),
-      { name, command: serverCommand, args: serverArgs, env, url: options.url, headers, source: "user" },
+      {
+        name,
+        command: serverCommand,
+        args: serverArgs,
+        env,
+        url: options.url,
+        ...sseForm(options),
+        headers,
+        source: "user",
+      },
       { create: true, replace: true },
     ),
   );
@@ -261,11 +290,12 @@ async function executeLegacyInstall(name: string, options: InstallOptions, allAr
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
   assertAgentfileReadable(globalAgentfileDir());
-  const adding = addMcpServer(name, options.command ?? "", allArgs, env, { url: options.url, headers });
+  const form = sseForm(options);
+  const adding = addMcpServer(name, options.command ?? "", allArgs, env, { url: options.url, ...form, headers });
   await listRecordedServer(adding, () =>
     addToAgentfile(
       globalAgentfileDir(),
-      { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers, source: "user" },
+      { name, command: options.command ?? "", args: allArgs, env, url: options.url, ...form, headers, source: "user" },
       { create: true, replace: true },
     ),
   );
@@ -432,7 +462,8 @@ export function registerInstallCommand(program: Command): void {
       "-e, --env <pairs...>",
       "Environment variables KEY=VALUE (for MCP; with --git, KEY alone reads $KEY from the environment)",
     )
-    .option("-u, --url <url>", "Server URL (for MCP SSE/HTTP transport)")
+    .option("-u, --url <url>", URL_OPTION_HELP)
+    .addOption(transportOption())
     // biome-ignore lint/suspicious/noTemplateCurlyInString: intentional shell variable example in help text
     .option("-H, --headers <pairs...>", "HTTP headers KEY=VALUE (for MCP, e.g. Authorization='Bearer ${TOKEN}')")
     .option("--git <url>", "Install MCP server from a git repo URL")
@@ -453,6 +484,10 @@ export function registerInstallCommand(program: Command): void {
         const { targetedRefresh } = await import("../skills/targeted-refresh.js");
         return targetedRefresh(name, !!options.recoverRefresh);
       }
+      if (options.transport && !options.url) {
+        cliError("--transport names the form of a --url address. Add --url, or remove --transport.");
+        return;
+      }
       await executeInstall(name, options, cmd.args, commandFlags(cmd));
     })
     .addHelpText(
@@ -465,7 +500,8 @@ Examples:
   agentbrew install --recommended     Install all recommended items
   agentbrew install srv -- npx @my/pkg  Add a custom stdio MCP server
   agentbrew install @my/mcp-server    Auto-detect npx package
-  agentbrew install srv --url https://api.example.com/mcp  Add an SSE server
+  agentbrew install srv --url https://api.example.com/mcp  Add an HTTP server
+  agentbrew install srv --url https://api.example.com/sse --transport sse  Add an SSE server
   agentbrew install srv --git https://github.com/org/mcp   Install from git
   agentbrew install user/repo         Add a GitHub source repo
   agentbrew install ./local/skills    Add a local folder as skill source

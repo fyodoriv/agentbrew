@@ -24,6 +24,7 @@ import {
   requiresNativeHttpTransport,
   revokeRemovedMcpPermission,
   syncMcpServers,
+  warnSseSkips,
 } from "./mcp-sync.js";
 
 interface AddMcpServerOptions {
@@ -31,6 +32,8 @@ interface AddMcpServerOptions {
   reportSuccess?: boolean;
   ctx?: Context;
   url?: string;
+  /** The SSE form of `url`. Absent means HTTP. */
+  transport?: "sse";
   headers?: Record<string, string>;
   /** Git URL this server was installed from (stored for `mcp update` support). */
   gitUrl?: string;
@@ -61,13 +64,18 @@ function updateExistingServer(
   existing.command = command;
   existing.args = args;
   existing.env = env;
-  if (options?.url !== undefined) existing.url = options.url || undefined;
+  if (options?.url !== undefined) {
+    existing.url = options.url || undefined;
+    if (options.transport) existing.transport = options.transport;
+    else delete existing.transport;
+  }
   if (options?.headers !== undefined)
     existing.headers = Object.keys(options.headers).length > 0 ? options.headers : undefined;
   if (options?.gitUrl !== undefined) existing.gitUrl = options.gitUrl;
   if (options?.gitRef !== undefined) existing.gitRef = options.gitRef;
   if (existing.personalSettings) {
-    existing.personalSettings = { source: "user", command, args, env, url: options?.url, headers: options?.headers };
+    const { url, headers, transport } = options ?? {};
+    existing.personalSettings = { source: "user", command, args, env, url, headers, ...(transport && { transport }) };
   }
 }
 
@@ -87,6 +95,7 @@ function createNewServer(
     addedAt: new Date().toISOString(),
   };
   if (options?.url) server.url = options.url;
+  if (options?.url && options.transport) server.transport = options.transport;
   if (options?.headers && Object.keys(options.headers).length > 0) server.headers = options.headers;
   if (options?.gitUrl) server.gitUrl = options.gitUrl;
   if (options?.gitRef) server.gitRef = options.gitRef;
@@ -124,6 +133,9 @@ export async function addMcpServer(
   if (state.declinedMcpServers) {
     state.declinedMcpServers = state.declinedMcpServers.filter((declined) => declined !== name);
   }
+
+  const saved = state.mcpServers?.find((s) => s.name === name);
+  if (saved) warnSseSkips(state.agents, [saved], log.warn);
 
   // Saved before the apps are written: one app that fails must not lose the server.
   if (ctx) ctx.state.save(state);

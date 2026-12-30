@@ -28,6 +28,7 @@ type AgentfileMcpEntry =
       args?: string[];
       env?: Record<string, string>;
       url?: string;
+      transport?: "sse";
       headers?: Record<string, string>;
     };
 
@@ -645,6 +646,7 @@ export function resolveMcpEntry(entry: AgentfileMcpEntry): McpServer | undefined
       // and state.yaml would record a server with empty command + no url —
       // unable to deploy to any agent.
       ...(match.url ? { url: match.url } : {}),
+      ...(match.transport && { transport: match.transport }),
       ...(match.headers ? { headers: match.headers } : {}),
     };
   }
@@ -660,6 +662,7 @@ export function resolveMcpEntry(entry: AgentfileMcpEntry): McpServer | undefined
     source: "agentfile",
     url: entry.url,
     headers: entry.headers,
+    ...(entry.transport === "sse" && { transport: "sse" }),
   };
   return server;
 }

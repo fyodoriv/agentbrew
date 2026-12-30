@@ -11,6 +11,7 @@ vi.mock("./mcp-sync.js", () => ({
   getNativeHttpTargetAgents: vi.fn().mockReturnValue([]),
   requiresNativeHttpTransport: vi.fn((server: { url?: string }) => server.url?.startsWith("https:") === true),
   syncMcpServers: vi.fn().mockResolvedValue(undefined),
+  warnSseSkips: vi.fn(),
 }));
 
 vi.mock("./mcp-delegate.js", () => ({ isMcpmAvailable: () => true, readMcpmServer: () => undefined }));

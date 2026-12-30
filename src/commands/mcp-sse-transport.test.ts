@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "@iarna/toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { discoverMcpServers } from "../mcp/adapters.js";
 
 // An SSE server is written as SSE, or the app is named and skipped (#3235).
 // The commands, the registry mapping and the MCP writes run for real, in the scratch HOME.
@@ -234,9 +235,13 @@ it("writes Gemini HTTP with httpUrl and retires the owned SSE field", async () =
   expect(readEntry("gemini-cli")).toEqual({ httpUrl: URL_SSE });
   await agentbrew("mcp", "add", "s", "--url", URL_SSE, "--transport", "sse");
   expect(readEntry("gemini-cli")).toEqual({ url: URL_SSE });
+  expect(discoverMcpServers([app("gemini-cli")])[0]).toMatchObject({ url: URL_SSE, transport: "sse" });
   await agentbrew("mcp", "add", "s", "--url", URL_SSE, "--transport", "http");
   await syncMcpServers({ quiet: true });
   expect(readEntry("gemini-cli")).toEqual({ httpUrl: URL_SSE });
+  const [server] = discoverMcpServers([app("gemini-cli")]);
+  expect(server.url).toBe(URL_SSE);
+  expect(server.transport).toBeUndefined();
 });
 
 it("leaves the entries of an old record as they are on disk", async () => {

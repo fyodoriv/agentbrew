@@ -308,7 +308,7 @@ export function applyEntryUpdate(
   // shape's `args`/`env`/`url`/`headers` would linger in the generated config.
   // Clear only agentbrew-managed structural fields; user-added metadata keys
   // (autoApprove, description, disabled, timeout, …) are never touched.
-  for (const key of ["command", "args", "url", "headers", envField]) {
+  for (const key of ["command", "args", "url", "httpUrl", "headers", envField]) {
     if (!(key in entry) && key in existing) delete existing[key];
   }
 }

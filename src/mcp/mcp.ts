@@ -138,6 +138,7 @@ export function isSseEntry(entry: object): boolean {
 export function extractServersFromJson(
   config: McpJsonConfig | Record<string, unknown> | undefined,
   mcpKey = "mcpServers",
+  agentName?: string,
 ): McpServer[] {
   if (!config) return [];
   const servers = getServers(config, mcpKey);
@@ -151,8 +152,12 @@ export function extractServersFromJson(
       env: server.env ?? {},
       source: "discovered" as const,
     };
-    if (server.url) mcpServer.url = server.url;
-    if (server.url && isSseEntry(server)) mcpServer.transport = "sse";
+    if (agentName === "gemini-cli" && server.httpUrl) {
+      mcpServer.url = server.httpUrl;
+    } else if (server.url) {
+      mcpServer.url = server.url;
+      if (agentName === "gemini-cli" || isSseEntry(server)) mcpServer.transport = "sse";
+    }
     if (server.headers && Object.keys(server.headers).length > 0) mcpServer.headers = server.headers;
     return mcpServer;
   });

@@ -74,7 +74,7 @@ function desiredKeysMatch(existingValue: unknown, desiredValue: unknown): boolea
 
 /** URL-based servers (SSE/HTTP transport with optional auth headers). */
 function toJsonRemoteEntry(server: McpServer, url: string, agentName: string): JsonEntry {
-  const entry: JsonEntry = { url };
+  const entry: JsonEntry = agentName === "gemini-cli" && server.transport !== "sse" ? { httpUrl: url } : { url };
   if (server.transport === "sse") {
     Object.assign(entry, sseMcpFields(agentName));
   } else if (agentName === "claude-code" || agentName === "claude-desktop" || agentName === "copilot") {
@@ -99,6 +99,8 @@ function toJsonRemoteEntry(server: McpServer, url: string, agentName: string): J
  * `mcpKey` (e.g. `mcpServers`).
  */
 export class JsonAdapter implements McpFormatAdapter {
+  constructor(private readonly discoveryAgent?: string) {}
+
   readEntries(configPath: string, mcpKey: string, strict = false): Record<string, Record<string, unknown>> {
     const config = strict ? readMcpJsonStrict(configPath) : readMcpJson(configPath);
     return getServers(config, mcpKey) as Record<string, Record<string, unknown>>;
@@ -145,6 +147,7 @@ export class JsonAdapter implements McpFormatAdapter {
     if (existing.command !== desired.command) return false;
     if (JSON.stringify(existing.args) !== JSON.stringify(desired.args)) return false;
     if ((existing.url ?? undefined) !== (desired.url ?? undefined)) return false;
+    if (existing.httpUrl !== desired.httpUrl) return false;
     if ("type" in desired && existing.type !== desired.type) return false;
     if ("transport" in desired && existing.transport !== desired.transport) return false;
 
@@ -189,7 +192,7 @@ export class JsonAdapter implements McpFormatAdapter {
 
   discoverServers(configPath: string, mcpKey: string): McpServer[] {
     const config = readMcpJson(configPath);
-    return extractServersFromJson(config, mcpKey);
+    return extractServersFromJson(config, mcpKey, this.discoveryAgent);
   }
 
   removeServer(
@@ -800,6 +803,7 @@ const MCP_FORMAT_DISPATCH = {
 
 export function getAdapter(agent: Pick<AgentConfig, "name" | "mcpFormat">): McpFormatAdapter {
   const format = agent.mcpFormat ?? "json";
+  if (format === "json" && agent.name === "gemini-cli") return new JsonAdapter(agent.name);
   const core = (MCP_FORMAT_DISPATCH as Record<string, McpFormatAdapter>)[format];
   if (core) return core;
 

@@ -148,6 +148,7 @@ export interface McpQuarantine {
 }
 
 export interface McpServerEntry {
+  httpUrl?: string;
   command?: string;
   args?: string[];
   env?: Record<string, string>;

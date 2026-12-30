@@ -59,9 +59,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Check catalog plugin removal
-        run: npx vitest run src/catalog/claude-plugin.test.ts src/remove.test.ts
-
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
 

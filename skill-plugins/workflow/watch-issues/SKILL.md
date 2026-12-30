@@ -26,7 +26,8 @@ Before you add, claim, or close a task, detect each repo's backend
 ([references/task-backend.md](references/task-backend.md)): `Agentfile.yaml`
 `task_backend:`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else
 `TASKS.md`. For `github-issues`, never create or edit `TASKS.md`; use
-`gh issue list/create/edit --add-assignee @me` and `Closes #N`. Do not fall back to `TASKS.md`.
+`gh issue list/create/edit --add-assignee @me` and `Closes #N`
+(`Closes owner/queue#N` when the queue is another repo). Do not fall back to `TASKS.md`.
 
 ## One pass
 

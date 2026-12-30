@@ -1,4 +1,5 @@
 /** The principal judge panel in ui-ux-rankings: issues become scores by a rubric. */
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -36,6 +37,18 @@ describe("design judges", () => {
     expect(r.at_target).toBe(3);
     expect(r.consensus).toHaveLength(1);
     expect(r.consensus[0].judges).toBe(2);
+  });
+
+  // Issue 3240: an empty answer or a refusal scored 10, so a missing review passed the panel.
+  it("names an answer with no ISSUE line and no NONE, and does not score it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "judges-"));
+    writeFileSync(join(dir, "a11y.txt"), "NONE\n");
+    writeFileSync(join(dir, "copy.txt"), "");
+    writeFileSync(join(dir, "polish.txt"), "I cannot review these screenshots. None of them opened.\n");
+    const r = spawnSync(process.execPath, [join(SKILL, "scripts", "judge.mjs"), "score", dir], { encoding: "utf-8" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("incomplete: copy.txt, polish.txt");
+    expect(r.stdout).toContain("1/1 at 8+");
   });
 
   it("the prompt is blind and carries settled decisions", () => {

@@ -429,9 +429,31 @@ measure each entry, because that counts a shared diff more than once. The
 careerbrew reader draft refused a repeated commit before it knew the field, and
 printed `no data`.
 
-If GitHub omits evidence or gives two first parents for one commit, the receipt
-has `complete: false`, `reason: "unreadable"` and an empty `changes` array.
-Treat this as no data even when the total is known.
+Each export runs GitHub searches one at a time across all repositories.
+When the search quota runs out, the command prints the wait in seconds to
+standard error and resumes at reset. The whole export has five minutes.
+Weekly counts skip the quota check.
+
+The four-week export took 99 seconds in a live check. The careerbrew reader
+stops after 90 seconds. Save the JSON for the reading you need.
+
+- **Fixed baseline.** Set `folder` to the frozen input folder passed to `careerbrew work measure --save-baseline "$folder"`. The baseline reads only this file and ignores `REVAMP_DELIVERED_CHANGES`.
+  ```sh
+  node revamp/token-usage.mjs --delivered 2026-11-30..2026-12-27 --json > "${folder:?}/delivered-changes.json"
+  ```
+- **Current reading.** Set `since` to the reading's start date and `yesterday` to yesterday's UTC date (both `YYYY-MM-DD`). Export `REVAMP_DELIVERED_CHANGES` as the output path. If unset, use the runner receipt folder as `runner_folder`.
+  ```sh
+  node revamp/token-usage.mjs --delivered "$since..$yesterday" --json > "${REVAMP_DELIVERED_CHANGES:-${runner_folder:?}/delivered-changes.json}"
+  ```
+
+Check that the saved file has `"complete": true` before use. A failed export
+also writes a file. The reader skips the export if the file exists.
+
+When `complete` is false, `changes` is empty. Treat this as no data even
+when `merged` is known. `merged` is `null` if any repository lacks a count,
+including when a failure stops other searches. Check `reason` for a search
+limit, a failed page, a changed count or an export deadline. Missing merge
+evidence or conflicting first parents still give `unreadable`.
 
 AgentsView supplies daily new input, cache writes, cache reads and output.
 Add each once. The agent and model totals are separate views of that sum.

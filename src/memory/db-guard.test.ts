@@ -1,5 +1,14 @@
 import { spawn } from "node:child_process";
-import { lstatSync, lutimesSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  lutimesSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +32,7 @@ vi.mock("node:fs", async (importOriginal) => {
 import { MEMORY_PINNED_SPEC } from "./constants.js";
 import {
   acquireMemoryDbLock,
+  authorizeMemoryUpgradeStart,
   clearMemoryUpgrade,
   memoryDbBlockReason,
   memoryPlistPath,
@@ -57,22 +67,60 @@ afterEach(() => {
 });
 
 describe("database guard (#2494)", () => {
-  it.each(["recorded", "pending"])("accepts a %s receipt after the device number changes", (kind) => {
+  describe.each(["recorded", "pending"])("%s upgrade receipt", (kind) => {
     const db = defaultMemoryDbPath();
     const pending = kind === "pending";
     const path = `${db}.agentbrew-upgrade.json${pending ? ".pending" : ""}`;
-    mkdirSync(dirname(db), { recursive: true });
-    try {
+
+    function fixture() {
+      mkdirSync(dirname(db), { recursive: true });
       writeFileSync(db, "synthetic store");
       if (pending) holdLock(process.pid);
-      const { dev, ino, birthtimeNs } = lstatSync(db, { bigint: true });
-      const store = `${dev + 1n}:${ino}:${birthtimeNs}`;
-      writeFileSync(path, JSON.stringify({ store, pin: MEMORY_PINNED_SPEC, pid: pending ? process.pid : undefined }));
-      expect(pending ? memoryUpgradeStartAuthorized(homedir()) : memoryUpgradeRecorded()).toBe(true);
-    } finally {
+      return lstatSync(db, { bigint: true });
+    }
+
+    function accepted(store: string, pin: string = MEMORY_PINNED_SPEC) {
+      writeFileSync(path, JSON.stringify({ store, pin, pid: pending ? process.pid : undefined }));
+      return pending ? memoryUpgradeStartAuthorized(homedir()) : memoryUpgradeRecorded();
+    }
+
+    afterEach(() => {
       rmSync(path, { force: true });
       rmSync(db, { force: true });
-    }
+    });
+
+    it("accepts an earlier receipt after the device number changes", () => {
+      const { dev, ino, birthtimeNs } = fixture();
+      expect(accepted(`${dev + 1n}:${ino}:${birthtimeNs}`)).toBe(true);
+    });
+
+    it("writes and accepts a receipt without a device number", () => {
+      const { ino, birthtimeNs } = fixture();
+      if (pending) authorizeMemoryUpgradeStart(homedir());
+      else recordMemoryUpgrade(homedir());
+      expect(JSON.parse(readFileSync(path, "utf8")).store).toBe(`${ino}:${birthtimeNs}`);
+      expect(pending ? memoryUpgradeStartAuthorized(homedir()) : memoryUpgradeRecorded()).toBe(true);
+    });
+
+    it("refuses a different inode", () => {
+      const { ino, birthtimeNs } = fixture();
+      expect(accepted(`${ino + 1n}:${birthtimeNs}`)).toBe(false);
+    });
+
+    it("refuses a different birth time", () => {
+      const { dev, ino, birthtimeNs } = fixture();
+      expect(accepted(`${dev}:${ino}:${birthtimeNs + 1n}`)).toBe(false);
+    });
+
+    it("refuses another pin", () => {
+      const { ino, birthtimeNs } = fixture();
+      expect(accepted(`${ino}:${birthtimeNs}`, "other-pin")).toBe(false);
+    });
+
+    it("refuses a damaged device prefix even when the file matches", () => {
+      const { ino, birthtimeNs } = fixture();
+      expect(accepted(`broken:${ino}:${birthtimeNs}`)).toBe(false);
+    });
   });
 
   it("runs a command without a job or with the expected pin", () => {

@@ -49,15 +49,21 @@ function upgradeMarkerPath(home: string): string {
 
 function storeIdentity(home: string): string | undefined {
   const db = lstatSync(defaultMemoryDbPath(home), { bigint: true, throwIfNoEntry: false });
-  return db?.isFile() ? `${db.dev}:${db.ino}:${db.birthtimeNs}` : undefined;
+  return db?.isFile() ? `${db.ino}:${db.birthtimeNs}` : undefined;
+}
+
+function matchesStore(home: string, store: unknown): boolean {
+  if (typeof store !== "string") return false;
+  const identity = storeIdentity(home);
+  // Older receipts include a device number that macOS can change on reboot.
+  return identity !== undefined && (store === identity || /^\d+:(\d+:-?\d+)$/u.exec(store)?.[1] === identity);
 }
 
 /** An upgrade receipt is valid only for this SQLite file and this package pin. */
 export function memoryUpgradeRecorded(home = homedir(), pin: string = MEMORY_PINNED_SPEC): boolean {
   try {
-    const identity = storeIdentity(home);
     const receipt = JSON.parse(readFileSync(upgradeMarkerPath(home), "utf8"));
-    return identity !== undefined && receipt.store === identity && receipt.pin === pin;
+    return receipt.pin === pin && matchesStore(home, receipt.store);
   } catch {
     return false;
   }
@@ -101,8 +107,7 @@ export function memoryUpgradeStartAuthorized(home: string): boolean {
     const receipt = JSON.parse(readFileSync(`${upgradeMarkerPath(home)}.pending`, "utf8"));
     return (
       receipt.pin === MEMORY_PINNED_SPEC &&
-      typeof receipt.store === "string" &&
-      receipt.store === storeIdentity(home) &&
+      matchesStore(home, receipt.store) &&
       Number.isSafeInteger(receipt.pid) &&
       receipt.pid > 0 &&
       readlinkSync(memoryDbLockPath(home)) === String(receipt.pid) &&

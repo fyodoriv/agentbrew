@@ -222,6 +222,19 @@ GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 t
 - Sampling was tried and rejected: 10 runs per workflow missed the exact dotfiles total by up to 60%, because a few runs carry most minutes (one dotfiles CI run had 581 of the week's 2,306).
 - The three weeks before the baseline were not read: one jobs read per run would cost about 5,000 API calls a week of history.
 
+### Viewer sync delays
+
+`python3 -I revamp/viewer-sync.py [data-directory]` reads only `debug.log.1` and
+`debug.log` in the supplied directory or the default AgentsView data directory.
+Each log date shows full reads for subagent title changes, cost records, late
+hooks, identity changes, new PR links and other reasons. It shows the longest
+recorded sync in seconds, database lock waits and completed sync lock totals
+over five seconds, failed sync operations, lines reporting a nonzero exit or
+an unreachable server, and the subset with an explicit exit 69.
+Heartbeats repeat cumulative waits and are skipped. Rotation can leave a partial
+day. The CLI reports failures to its caller, so check caller exit codes before
+concluding that no calls failed.
+
 ### G13 tool failures
 
 `python3 -I revamp/tool-failures.py` prints the failed percentage and call count

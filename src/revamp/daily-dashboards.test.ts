@@ -277,6 +277,22 @@ describe("daily report dashboards block", () => {
     expect(listed.stdout).not.toMatch(/Group ID|unlisted-rule|unlisted-agent/);
   });
 
+  it.each(["Project counts unavailable.", "Project not known for more than 10% of tokens."])(
+    "keeps the fixed S29 explanation on the saved line: %s",
+    (planReason) => {
+      const t = setup();
+      const script = join(t.root, "revamp", "token-usage.mjs");
+      const weekly = { tokensPerPR: 56, planTokensPerPR: null, planReason, warnings: [] };
+      writeFileSync(script, `console.log(JSON.stringify([${JSON.stringify(weekly)}]))`);
+      const block = t.block();
+      expect(block).toContain(planReason);
+      expect(t.save(block).status).toBe(0);
+      expect(t.save(block.replace(planReason, "hidden")).status).not.toBe(0);
+      writeFileSync(script, `console.log(JSON.stringify([${JSON.stringify({ ...weekly, planReason: "hidden" })}]))`);
+      expect(t.block()).not.toContain("hidden");
+    },
+  );
+
   it("keeps both S29 counts on the saved line and refuses extra text", () => {
     const t = setup();
     writeFileSync(

@@ -84,7 +84,8 @@ function report(
     .filter((n) => mode !== "gap" || n !== 1)
     .filter((n) => mode !== "earlier-gap" || n !== 4)
     .map((n) => {
-      const counts = { inputTokens: n || 999, cacheCreationTokens: 2, cacheReadTokens: 6, outputTokens: 4 };
+      const inputTokens = mode === "rounding" && n === 1 ? 889 : n || 999;
+      const counts = { inputTokens, cacheCreationTokens: 2, cacheReadTokens: 6, outputTokens: 4 };
       return {
         ...counts,
         date: date(n),
@@ -327,6 +328,36 @@ insert into messages values
   expect(JSON.parse(report("earlier-gap"))[0].meanInputPerTurn).toBeNull();
 });
 
+test("S29 recognizes removed worktrees and only the coordinator roots", () => {
+  const labels = execFileSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      `
+import json, pathlib, runpy
+project = runpy.run_path("revamp/turn-input.py")["project"]
+paths = ["apps", "apps/tooling", "apps/tooling/wt/ab-river", "apps/tooling/wt.noindex/df-moon/src",
+         "apps/tooling/wt/cb-sun", "apps/tooling/wt.noindex/tasks.md-lake",
+         "orca/workspaces/agentbrew/free-name/docs", "apps/tooling/wt.noindex/unmatched",
+         "apps/tooling/wt/unmatched", "vanished", "apps/tooling/elsewhere", "orca/workspaces/elsewhere/free-name"]
+print(json.dumps([project(str(pathlib.Path.home()/p), ["agentbrew","dotfiles","careerbrew","tasks.md"]) for p in paths]))
+`,
+    ],
+    { encoding: "utf8", env: { HOME: dir, PATH: "/usr/bin:/bin" } },
+  );
+  expect(JSON.parse(labels)).toEqual([...Array(7).fill("plan"), "unknown", "unknown", "unknown", "other", "other"]);
+});
+
+test("S29 explains a failed project read without changing the verdict", () => {
+  expect(JSON.parse(report())[0]).toMatchObject({
+    tokensPerPR: 56,
+    planTokensPerPR: null,
+    planReason: "Project counts unavailable.",
+    warnings: [],
+  });
+});
+
 test("S29 separates plan worktrees, other projects and unknown folders without printing names", () => {
   execFileSync(
     "python3",
@@ -376,6 +407,21 @@ insert into usage_events values
   expect(plain).toContain("planTokensPerPR unknown");
   expect(plain).toContain("more than 10%");
   expect(json + plain).not.toMatch(/fixture|agentbrew|dotfiles|changed|gone|vanished|hidden|sub\b/);
+  execFileSync("python3", [
+    "-I",
+    "-c",
+    `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("insert into usage_events values (1,'${date(1)}',889,0,0,0)")`,
+    join(dir, ".agentsview", "sessions.db"),
+  ]);
+  expect(JSON.parse(report("rounding"))[0]).toMatchObject({
+    tokensPerPR: 500,
+    planTokensPerPR: 484.5,
+    otherShare: 0.022,
+    notKnownTokens: 10,
+  });
+  expect(JSON.parse(report())[0]).toMatchObject({ tokensPerPR: 56, planTokensPerPR: null, warnings: [] });
 });
 
 test("GH_HOST cannot redirect the public search or change its cache key", () => {

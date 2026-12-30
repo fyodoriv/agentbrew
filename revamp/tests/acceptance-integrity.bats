@@ -9029,6 +9029,17 @@ SH
   [ "$status" -eq 2 ]
 }
 
+@test "S29 explains missing plan numbers using only fixed reasons" {
+  export REVAMP_TOKEN_SCRIPT="$T/token-usage.mjs"
+  for reason in 'Project counts unavailable.' 'Project not known for more than 10% of tokens.' hidden; do
+    echo "console.log(JSON.stringify([{tokensPerPR:56,planTokensPerPR:null,planReason:'$reason',warnings:[]}]))" > "$REVAMP_TOKEN_SCRIPT"
+    run story_S29
+    [ "$status" -eq 0 ]
+    [[ "$output" != *hidden* ]]
+    if [ "$reason" != hidden ]; then [[ "$output" == *"$reason"* ]]; fi
+  done
+}
+
 @test "S29 shows plan cost but only the original number sets the verdict" {
   export REVAMP_TOKEN_SCRIPT="$T/token-usage.mjs"
   echo 'console.log(JSON.stringify([{tokensPerPR:13000001,planTokensPerPR:40,warnings:[]}]))' > "$REVAMP_TOKEN_SCRIPT"

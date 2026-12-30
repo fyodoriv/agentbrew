@@ -3,6 +3,15 @@
  * must not lose the record, so the Agentfile write follows the state, not the apps.
  */
 
+import { requireState } from "../state.js";
+
+/** Stop the CLI before it lists or syncs a server that it cannot save. */
+export function requireMcpState() {
+  const state = requireState({ stderr: true });
+  if (!state) process.exitCode = 1;
+  return state;
+}
+
 const RECORDED = "mcpServerRecorded";
 
 /** Mark an app write that failed after the server was saved. */

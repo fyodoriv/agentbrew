@@ -8,8 +8,7 @@ import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { installMcpFromGit, updateMcpFromGit } from "../mcp/mcp-git.js";
 import { runMcpSetup, showMcpStatus } from "../mcp/mcp-setup.js";
 import { runProbe } from "../mcp/probe-cli.js";
-import { listRecordedServer } from "../mcp/recorded-server.js";
-import { requireState } from "../state.js";
+import { listRecordedServer, requireMcpState } from "../mcp/recorded-server.js";
 import { delegateMcpClientEdit, delegateMcpNew } from "../sync/mcp-delegate.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
 import { parseKeyValuePairs } from "../utils.js";
@@ -29,6 +28,7 @@ interface McpAddOptions {
 }
 
 interface CustomAddBridgeInput {
+  detectedAgents: string[];
   serverName: string;
   command: string;
   args: readonly string[];
@@ -52,10 +52,7 @@ interface CustomAddBridgeInput {
  * Failures are non-fatal — agentbrew state is authoritative; mcpm-side
  * errors fall through to a soft skip.
  */
-function bridgeCustomAddToMcpm(input: CustomAddBridgeInput): void {
-  const state = requireState();
-  if (!state) return;
-  const detectedAgents = state.agents.filter((a) => a.detected).map((a) => a.name);
+function bridgeCustomAddToMcpm({ detectedAgents, ...input }: CustomAddBridgeInput): void {
   if (detectedAgents.length === 0) return;
 
   // Short-circuit when no intersection clients are detected — native
@@ -123,6 +120,8 @@ async function addMcpServerFromFlags(
   // cmdArgs contains [name, ...passthroughArgs] so we skip the first element.
   const passthroughArgs = cmdArgs.slice(1);
   const allArgs = [...(options.args ?? []), ...passthroughArgs];
+  const state = requireMcpState();
+  if (!state) return;
   assertAgentfileReadable(globalAgentfileDir());
   const adding = addMcpServer(name, options.command ?? "", allArgs, env, {
     url: options.url,
@@ -141,6 +140,7 @@ async function addMcpServerFromFlags(
   // MCPM has no SSE form, so sync writes such a server into each agent.
   if (!form.transport)
     bridgeCustomAddToMcpm({
+      detectedAgents: state.agents.filter((a) => a.detected).map((a) => a.name),
       serverName: name,
       command: options.command ?? "",
       args: allArgs,
@@ -272,6 +272,7 @@ export function registerMcpCommands(program: Command, autoSync: () => Promise<un
     .option("--all", "Configure all missing env vars across all servers in one pass")
     .option("--env <pairs...>", "Non-interactive: set env vars as KEY=VAL pairs")
     .action(async (server: string | undefined, options: { install?: boolean; all?: boolean; env?: string[] }) => {
+      if (!requireMcpState()) return;
       await runMcpSetup({ server, installMissing: options.install, all: options.all, env: options.env });
       await autoSync();
     });

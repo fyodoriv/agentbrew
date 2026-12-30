@@ -45,6 +45,7 @@ vi.mock("../suggest.js", () => ({
 }));
 
 vi.mock("../state.js", () => ({
+  requireState: vi.fn(() => ({ agents: [] })),
   getStatePath: vi.fn(() => "/fake/config/agentbrew/state.yaml"),
   loadState: vi.fn(),
 }));

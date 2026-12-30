@@ -12,7 +12,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { remove } from "../remove.js";
 import {
   checkClaudePluginDrift,
   claudePluginDir,
@@ -62,11 +63,13 @@ if (a === "plugin" && b === "marketplace" && c === "add") {
   const name = JSON.parse(fs.readFileSync(path.join(d, ".claude-plugin", "marketplace.json"), "utf-8")).name;
   s.extraKnownMarketplaces = { ...s.extraKnownMarketplaces, [name]: { source: { source: "directory", path: d } } };
 } else if (a === "plugin" && b === "marketplace" && c === "remove") {
-  if (s.extraKnownMarketplaces) delete s.extraKnownMarketplaces[d];
+  if (process.env.FAIL_MARKET_REMOVE || !s.extraKnownMarketplaces?.[d]) process.exit(1);
+  delete s.extraKnownMarketplaces[d];
 } else if (a === "plugin" && b === "install") {
   s.enabledPlugins = { ...s.enabledPlugins, [c]: true };
 } else if (a === "plugin" && b === "uninstall") {
-  if (s.enabledPlugins) delete s.enabledPlugins[c];
+  if (!s.enabledPlugins?.[c]) process.exit(1);
+  delete s.enabledPlugins[c];
 }
 fs.writeFileSync(file, JSON.stringify(s, null, 2));
 `,
@@ -162,6 +165,57 @@ describe("claude-plugin catalog items", () => {
     writeFileSync(file, JSON.stringify({ extraKnownMarketplaces: { "demo-market": theirs } }));
     expect(() => installClaudePlugin(entry)).toThrow(/not managed by agentbrew/);
     expect(settings().extraKnownMarketplaces["demo-market"]).toEqual(theirs);
+  });
+
+  it("keeps the checkout and record on marketplace failure and finishes on retry", async () => {
+    installClaudePlugin({ ...entry, name: "demo", plugin: "demo" });
+    const records = readClaudePluginRecords();
+    const dir = claudePluginDir("demo");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const previous = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      vi.stubEnv("FAIL_MARKET_REMOVE", "1");
+      await remove("demo", { yes: true });
+      expect(process.exitCode).toBe(1);
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining("Could not remove demo-market. Registration kept for retry."),
+      );
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining("Removed Claude Code plugin demo"));
+      expect(settings().enabledPlugins["demo@demo-market"]).toBeUndefined();
+      expect(settings().extraKnownMarketplaces["demo-market"].source.path).toBe(dir);
+      expect(existsSync(dir)).toBe(true);
+      expect(readClaudePluginRecords()).toEqual(records);
+
+      vi.unstubAllEnvs();
+      process.exitCode = undefined;
+      await remove("demo", { yes: true });
+      expect(process.exitCode).toBeUndefined();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("Removed Claude Code plugin demo"));
+      expect(settings().extraKnownMarketplaces["demo-market"]).toBeUndefined();
+      expect(existsSync(dir)).toBe(false);
+      expect(readClaudePluginRecords()).toEqual([]);
+    } finally {
+      process.exitCode = previous;
+      vi.unstubAllEnvs();
+      log.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  it.each(["absent", "foreign"])("cleans up when the marketplace is %s", (kind) => {
+    installClaudePlugin(entry);
+    const s = settings();
+    if (kind === "absent") delete s.extraKnownMarketplaces["demo-market"];
+    else s.extraKnownMarketplaces["demo-market"] = { source: { source: "github", repo: "someone/demo" } };
+    writeFileSync(join(homedir(), ".claude", "settings.json"), JSON.stringify(s));
+    const start = calls().length;
+    expect(removeClaudePlugin(entry.name)).toBe(true);
+    expect(calls().slice(start)).not.toContain("plugin marketplace remove demo-market");
+    expect(settings().extraKnownMarketplaces).toEqual(s.extraKnownMarketplaces);
+    expect(existsSync(claudePluginDir(entry.name))).toBe(false);
+    expect(readClaudePluginRecords()).toEqual([]);
   });
 
   it("deletes only its own checkout on remove, even when the record names another path", () => {

@@ -174,7 +174,7 @@ key_stream() {
   else security find-generic-password -s agentbrew -a posthog_personal_key -w 2>/dev/null; fi
 }
 key_ok() {
-  key_stream | grep -qE '^phx_[A-Za-z0-9_]{20,}$' \
+  key_stream | grep -E '^phx_[A-Za-z0-9_]{20,}$' >/dev/null \
     || { echo "posthog-dashboard.sh: no personal key (phx_...) in POSTHOG_PERSONAL_KEY or the Keychain (service agentbrew, account posthog_personal_key)" >&2; return 1; }
 }
 api() { # method path [json-body]

@@ -226,6 +226,8 @@ The owner revoked independent Git maintenance timers and retired eight scheduled
 3. restores the archive into a scratch home;
 4. compares the restore with the clone: the same paths, types, modes, link targets and file contents (sha256).
 
+The clone step logs all copy errors. It tolerates skipped sockets and files that vanished during the copy. Any other error in the same log stops the rehearsal before it archives that target.
+
 The first backup of each target on a UTC day uses `<name>.tar.gz`. Later backups use `<name>_000001.tar.gz`, `<name>_000002.tar.gz` and so on. Existing archives stay intact.
 
 It appends one row per target: `target`, `identical`, `date`, `archive`, `sha256`. A live config is never written. Sockets cannot be archived, so it leaves them out.

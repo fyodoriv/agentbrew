@@ -239,15 +239,8 @@ dec1() { awk -v x="$1" 'BEGIN { printf "%.1f %s\n", int(x * 10) / 10, x }'; }
 json_concat() { printf '%s\n%s\n' "$1" "$2" | jq -c -s '.[0] + .[1]'; }
 not_full() { jq -e --argjson lim "$GH_LIMIT" 'type == "array" and length < $lim' >/dev/null <<<"$1"; }
 g_eval_only_commits_28d() {
-  # The worst skill-week: most eval-only commits to one skill in one ISO week (S02 allows 1).
-  local log
   need_repo "$AGENTBREW" 2>/dev/null || return 1
-  log="$(git -C "$AGENTBREW" log "$GIT_REF" --since="$(days_ago 28)" --date=format:%G-W%V --format='@%cd %H' --name-only 2>/dev/null)" || return 1
-  awk '
-    function flush() { if (h != "" && all && files == 1) n[wk " " skill]++ }
-    /^@/ { flush(); split(substr($0, 2), a, " "); wk = a[1]; h = a[2]; all = 1; files = 0; skill = ""; next }
-    NF { files++; if ($0 ~ /evals\/evals\.json$/) { skill = $0; sub(/\/evals\/evals\.json$/, "", skill) } else all = 0 }
-    END { flush(); m = 0; for (k in n) if (n[k] > m) m = n[k]; print m }' <<<"$log"
+  eval_only_worst_week "$AGENTBREW" 2>/dev/null || return 1
 }
 g_goals_zero_skill_edits_28d() { clean_goals_28d; }
 g_upkeep_weeks_reported() {
@@ -625,14 +618,13 @@ g_main_breaks_7d() {
 # parallel jobs and counts queue waits. GitHub lists jobs only per run, so each run
 # costs one API call (1,700 to 2,700 a week across the four repos). Sampling a few runs
 # per workflow missed by up to 60% (#1690: a few runs carry most minutes), so every
-# completed run is read. A completed run never changes, so its minutes are kept in
-# RUNNER_STORE (file scope: repo, run id and minutes only, owner-only, pruned to the
-# current 7 days by each run) and read from GitHub once.
+# completed run is read. The owner-only RUNNER_STORE file keeps the latest
+# attempt and total minutes per repo and run id for the current 7 days.
 RUNNER_STORE="${REVAMP_RUNNER_STORE:-$HOME_DIR/.cache/revamp/runner-minutes.tsv}"
 # API calls left for other work: with fewer, the gauge is unreadable instead.
 RUNNER_RESERVE="${REVAMP_RUNNER_RESERVE:-1000}"
 RUNNER_PARALLEL="${REVAMP_RUNNER_PARALLEL:-4}"
-# repo run-id -> "repo<TAB>id<TAB>minutes" (two decimals); prints nothing when the read fails.
+# Print repo, run id, attempt and total minutes as TSV. Print nothing on failure.
 runner_read() {
   local secs err ms is5xx=1
   err="$(mktemp "${TMPDIR:-/tmp}/revamp-jobs.XXXXXX")" || return 0
@@ -640,7 +632,7 @@ runner_read() {
     --jq '.jobs[] | select(.started_at != null and .completed_at != null)
       | (.completed_at | fromdate) - (.started_at | fromdate)' 2>"$err")"; then
     rm -f "$err"
-    awk -v r="$1" -v id="$2" '{ if ($1 > 0) s += $1 } END { printf "%s\t%s\t%.2f\n", r, id, s / 60 }' <<<"$secs"
+    awk -v r="$1" -v id="$2" -v attempt="$3" '{ if ($1 > 0) s += $1 } END { printf "%s\t%s\t%s\t%.2f\n", r, id, attempt, s / 60 }' <<<"$secs"
     return 0
   fi
   # GitHub answers the job list of some finished runs with a server error every time
@@ -651,7 +643,7 @@ runner_read() {
   [ "$is5xx" = 0 ] || return 0
   ms="$(gh api "repos/$1/actions/runs/$2/timing" --jq '.run_duration_ms' 2>/dev/null)" || return 0
   [[ "$ms" =~ ^[0-9]+$ ]] || return 0
-  awk -v r="$1" -v id="$2" -v ms="$ms" 'BEGIN { printf "%s\t%s\t%.2f\n", r, id, ms / 60000 }'
+  awk -v r="$1" -v id="$2" -v attempt="$3" -v ms="$ms" 'BEGIN { printf "%s\t%s\t%s\t%.2f\n", r, id, attempt, ms / 60000 }'
 }
 g_ci_runner_min_per_merge_7d() {
   local r d page runs='' m todo need left new
@@ -660,35 +652,39 @@ g_ci_runner_min_per_merge_7d() {
     # starts more in a week (agentbrew and careerbrew in December 2026). So list one
     # UTC day at a time: the same 8 days as ">= 7 days ago", each page checked whole.
     for d in 7 6 5 4 3 2 1 0; do
-      page="$(ghq run list -R "$r" --created "$(days_ago "$d")" --limit "$GH_LIMIT" --json databaseId,status)" || return 1
+      page="$(ghq run list -R "$r" --created "$(days_ago "$d")" --limit "$GH_LIMIT" --json databaseId,status,attempt)" || return 1
       not_full "$page" || return 1
-      runs+="$(jq -r --arg r "$r" '.[] | select(.status == "completed") | "\($r)\t\(.databaseId)"' <<<"$page")"$'\n' || return 1
+      runs+="$(jq -r --arg r "$r" '.[] | select(.status == "completed") | "\($r)\t\(.databaseId)\t\(.attempt)"' <<<"$page")"$'\n' || return 1
     done
   done
-  runs="$(awk 'NF' <<<"$runs")"
+  runs="$(awk -F'\t' 'NF { if ($3 !~ /^[1-9][0-9]*$/) exit 1; print }' <<<"$runs")" || return 1
   [ -n "$runs" ] || return 1
   m="$(g_prs_merged_7d)" || return 1
   [ "${m:-0}" -gt 0 ] || return 1
   (umask 077; mkdir -p "$(dirname "$RUNNER_STORE")" && touch "$RUNNER_STORE") 2>/dev/null || return 1
-  # Runs the store has no minutes for yet.
+  # Legacy rows lack an attempt. Read them once more before reusing them.
   # (NR == FNR cannot tell the files apart when the store is empty: match the name.)
-  todo="$(awk -F'\t' -v store="$RUNNER_STORE" 'FILENAME == store { seen[$1 FS $2] = 1; next } !(($1 FS $2) in seen)' "$RUNNER_STORE" - <<<"$runs")"
+  todo="$(awk -F'\t' -v store="$RUNNER_STORE" 'FILENAME == store { if (NF == 4) seen[$1 FS $2 FS $3] = 1; next }
+    !($0 in seen)' "$RUNNER_STORE" - <<<"$runs")"
   need="$(count_lines <<<"$todo")"
   if [ "$need" -gt 0 ]; then
     left="$(to gh api rate_limit --jq .resources.core.remaining 2>/dev/null)" || return 1
     [[ "$left" =~ ^[0-9]+$ ]] && [ "$left" -ge $((need + RUNNER_RESERVE)) ] || return 1
     export -f runner_read
-    new="$(awk 'NF' <<<"$todo" | xargs -P "$RUNNER_PARALLEL" -n 2 bash -c 'runner_read "$0" "$1"')"
+    new="$(awk 'NF' <<<"$todo" | xargs -P "$RUNNER_PARALLEL" -n 3 bash -c 'runner_read "$0" "$1" "$2"')"
     # Keep what was read, even when some reads failed: a later run reads only the rest.
     [ -z "$new" ] || printf '%s\n' "$new" >>"$RUNNER_STORE"
     [ "$(count_lines <<<"$new")" -eq "$need" ] || return 1
   fi
   # Prune the store to this window, then sum it: every listed run must have minutes.
   local kept
-  kept="$(awk -F'\t' -v store="$RUNNER_STORE" 'FILENAME != store { want[$1 FS $2] = 1; next } (($1 FS $2) in want) && !(($1 FS $2) in seen) { seen[$1 FS $2] = 1; print }' - "$RUNNER_STORE" <<<"$runs")"
+  kept="$(awk -F'\t' -v store="$RUNNER_STORE" '
+    FILENAME != store { want[$0] = 1; next }
+    { key = $1 FS $2 FS $3 }
+    NF == 4 && key in want { print; delete want[key] }' - "$RUNNER_STORE" <<<"$runs")"
   printf '%s\n' "$kept" >"$RUNNER_STORE"
   [ "$(count_lines <<<"$kept")" -eq "$(count_lines <<<"$runs")" ] || return 1
-  dec1 "$(awk -F'\t' -v m="$m" '{ s += $3 } END { print s / m }' <<<"$kept")"
+  dec1 "$(awk -F'\t' -v m="$m" '{ s += $4 } END { print s / m }' <<<"$kept")"
 }
 g_agent_hours_per_merge_7d() {
   local prs merges hours since=$((NOW_EPOCH - 7 * 86400))

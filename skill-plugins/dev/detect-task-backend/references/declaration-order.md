@@ -28,5 +28,6 @@ Without it, you can file in the wrong repository, which can be public.
   (use the priority the calling skill names). The body carries `ID`,
   `Hypothesis`, `Measurement`, `Success`, `Pivot` and `Anchor` lines.
   `Closes #N` in the PR body closes it.
+  For a queue in another repo, use [`Closes owner/queue#N`](https://github.com/fyodoriv/agentbrew/blob/main/skill-plugins/workflow/grind/references/task-backend.md) in the PR body.
 - `jira`: the queue is the Jira project in `jira_project:`. Never create or edit `TASKS.md`.
   With no Jira tool, report the task text.

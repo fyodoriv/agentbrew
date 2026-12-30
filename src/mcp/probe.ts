@@ -219,7 +219,12 @@ async function probeRemote(
       throw error;
     const timeoutMs = deadline - Date.now();
     if (timeoutMs <= 0) throw error;
-    return performSseHandshake({ ...options, timeoutMs });
+    try {
+      return await performSseHandshake({ ...options, timeoutMs });
+    } catch {
+      // A failed fallback says nothing about the original HTTP failure.
+      throw error;
+    }
   }
 }
 
@@ -261,7 +266,7 @@ async function probeHttpMcpServer(
       ...(status === "needs_auth"
         ? {}
         : {
-            error: (spec.transport ? undefined : offline) ?? (error instanceof Error ? error.message : String(error)),
+            error: offline ?? (error instanceof Error ? error.message : String(error)),
           }),
     };
   }

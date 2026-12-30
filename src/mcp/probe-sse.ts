@@ -31,9 +31,10 @@ function sseFailure(error: unknown, stage: StreamableHttpHandshakeStage, timedOu
   }
   if (timedOut) return new StreamableHttpError(`${prefix}timed out`, stage, "timeout");
   const code = networkErrorCode(error);
-  const cause = code && networkCauses.get(code);
-  if (cause)
+  if (code && /^[A-Z0-9_]+$/.test(code)) {
+    const cause = networkCauses.get(code) ?? "request failed";
     return new StreamableHttpError(`${prefix}${cause} (${code})`, stage, "http", undefined, { networkCode: code });
+  }
   const reason =
     error instanceof SseProtocolError
       ? error.message

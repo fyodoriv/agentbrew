@@ -38,6 +38,8 @@ vi.mock("../sync/instructions-sync.js", async (importOriginal) => ({
 }));
 
 import { addSource } from "../add-source.js";
+import { installSummary } from "../catalog/install.js";
+import { installSkill } from "../catalog/install-skill.js";
 import { saveState } from "../state.js";
 import { registerInstallCommand } from "./cli-install.js";
 import { buildTestProgram } from "./test-program.js";
@@ -136,6 +138,14 @@ describe("an install that names one source changes only that source", () => {
     expect(await addSource(folder, {})).toBe(true);
 
     expect(state().sources?.[0]?.skillsInstalled).toEqual(["alpha"]);
+  });
+
+  it("records the linked skill when a catalog skill registers the folder", async () => {
+    symlinkSync(join(folder, "beta"), linkPath("beta"));
+
+    await installSkill({ name: "alpha", source: folder, description: "A test skill." }, installSummary);
+
+    expect(state().sources?.find((source) => source.url === folder)?.skillsInstalled).toEqual(["alpha", "beta"]);
   });
 
   it("records no skill for a link with another name or from another folder", async () => {

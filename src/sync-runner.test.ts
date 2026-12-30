@@ -393,6 +393,14 @@ describe("autoSync", () => {
     expect(mockSyncSkills).toHaveBeenCalledWith({ quiet: true, warnOnSkillNameClashes: true }, undefined);
   });
 
+  it("applies the project Agentfile only when the caller asks", async () => {
+    await autoSync();
+    expect(mockApplyAgentfile).toHaveBeenCalledTimes(1);
+    mockApplyAgentfile.mockClear();
+    await autoSync({ projectAgentfile: true });
+    expect(mockApplyAgentfile).toHaveBeenCalledTimes(2);
+  });
+
   it("persists errors via saveSyncErrors", async () => {
     await autoSync();
     expect(mockSaveSyncErrors).toHaveBeenCalledOnce();

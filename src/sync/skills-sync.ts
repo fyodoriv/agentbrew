@@ -943,6 +943,26 @@ interface DeployTarget {
   preserveExisting?: boolean;
 }
 
+/**
+ * Names of the skills under `root` that an agent folder already links by name.
+ * A new source entry records them: a sync unlinks every skill of a source that
+ * the entry does not list.
+ */
+export function linkedSkillNames(root: string, stateAgents: AgentConfig[]): string[] {
+  const vendorNeutralEnabled = process.env.AGENTBREW_VENDOR_NEUTRAL !== "0";
+  const names = new Set<string>();
+  for (const { skillsDir } of buildDeployTargets(resolveDetectedAgents(stateAgents), vendorNeutralEnabled)) {
+    if (!existsSync(skillsDir)) continue;
+    for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+      if (!entry.isSymbolicLink()) continue;
+      const target = symlinkTargetPath(join(skillsDir, entry.name), skillsDir);
+      if (basename(target) !== entry.name || !isWithinPath(target, root)) continue;
+      if (existsSync(join(target, "SKILL.md"))) names.add(entry.name);
+    }
+  }
+  return [...names].sort();
+}
+
 /** Carve-out: shared (filters AGENT_DEFINITIONS to detected carve-outs +
  *  any non-delegated agents that still receive native sync writes). */
 function resolveDetectedAgents(stateAgents: AgentConfig[]): Omit<AgentConfig, "detected">[] {

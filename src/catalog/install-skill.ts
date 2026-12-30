@@ -12,6 +12,7 @@ import { copySkillDirectory, projectSkillRelativePath } from "../skills/copy-ski
 import { sameSkillTree } from "../skills/same-skill-tree.js";
 import { recordSourceSha } from "../skills/skill-versions.js";
 import { loadState, saveState } from "../state.js";
+import { linkedSkillNames } from "../sync/skills-sync.js";
 import type { AgentBrewState, Source } from "../types.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
@@ -156,7 +157,9 @@ function registerInstalledSkill(source: Source, skill: CatalogSkill): Source {
     }
     recordSourceSha(tracked);
   } else {
-    source.skillsInstalled = [skill.name];
+    // A new local entry also selects what is linked, or the sync unlinks it.
+    const linked = source.type === "local" ? linkedSkillNames(expandHome(source.url), state.agents ?? []) : [];
+    source.skillsInstalled = [...new Set([skill.name, ...linked])];
     recordSourceSha(source);
     if (!state.sources) state.sources = [];
     state.sources.push(source);

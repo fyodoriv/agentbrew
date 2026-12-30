@@ -97,6 +97,9 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   `events` holds each verdict in the shape of the OpenTelemetry event
   [`gen_ai.evaluation.result`](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/registry/events/gen_ai.evaluation.result.md);
   `skill_eval.*` attributes say which skill, case, try and arm it is.
+- **Reference files.** The model reads no files. When a case tests a rule that
+  lives outside `SKILL.md`, name the files in the case, for example
+  `"references": ["references/the-loop.md"]`. Only the run with the skill gets them.
 - **Wrapped tools.** promptfoo runs the matrix and grades each expectation.
   The default grader is a local Ollama model, `qwen3:14b` (`--grader` changes it). Answers
   come from `claude -p` (`--model`, default `sonnet`), one call at a time.

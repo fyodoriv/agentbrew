@@ -13,7 +13,8 @@ export default class SkillEvalProvider {
 
   async callApi(prompt, context) {
     try {
-      return answer({ ...this.config, skillDir: context.vars.skill_dir, prompt });
+      const references = JSON.parse(context.vars.references ?? "[]");
+      return answer({ ...this.config, skillDir: context.vars.skill_dir, references, prompt });
     } catch (error) {
       return { error: error.message };
     }

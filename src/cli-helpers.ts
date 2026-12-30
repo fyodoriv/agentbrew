@@ -168,10 +168,13 @@ export function isLocalFolderPath(name: string): boolean {
 
 export const URL_OPTION_HELP = "Server URL; written as an HTTP server unless --transport sse";
 
-/** The `--transport` option of the commands that take `--url`. */
+/** The values `--transport` accepts next to `--url`. */
+export const TRANSPORT_FORMS = ["http", "sse", "streamable-http"];
+
+/** The `--transport` option of `install`. `mcp add` reads its own, see cli-mcp.ts. */
 export function transportOption(): Option {
   return new Option(
     "--transport <form>",
     "Form of the --url server; apps that do not accept sse are skipped and named",
-  ).choices(["http", "sse", "streamable-http"]);
+  ).choices(TRANSPORT_FORMS);
 }

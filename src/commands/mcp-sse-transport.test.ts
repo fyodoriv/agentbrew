@@ -217,7 +217,11 @@ describe("mcp add --url with --transport", () => {
     const program = buildTestProgram((p) => registerMcpCommands(p, async () => {}));
     const add = program.commands.find((c) => c.name() === "mcp")?.commands.find((c) => c.name() === "add");
     let help = "";
-    add?.configureOutput({ writeOut: (text) => void (help += text) });
+    add?.configureOutput({
+      writeOut: (text) => {
+        help += text;
+      },
+    });
     add?.outputHelp();
 
     expect(help).toContain("--transport <form>");

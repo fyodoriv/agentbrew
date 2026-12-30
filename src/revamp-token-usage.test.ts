@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,12 +39,28 @@ const fs = require("fs");
 const args = process.argv.slice(2).join(" ");
 const mode = ${JSON.stringify(mode)};
 if (!args.includes("--hostname github.com")) process.exit(1);
-if (args.includes("search/issues")) {
+fs.appendFileSync(process.env.HOME + "/calls", "x");
+if (args.includes("rate_limit")) {
+  console.log(JSON.stringify({ resources: { search: { remaining: mode === "deadline" ? 0 : 30, reset: 60 } } }));
+} else if (args.includes("search/issues")) {
   fs.appendFileSync(process.env.HOME + "/log", "search\\n");
   const [, from, through] = args.match(/merged:([\\d-]+)\\.\\.([\\d-]+)/);
   const days = ${JSON.stringify(merged.map(date))}.filter((d) => d >= from && d <= through);
-  const total_count = mode === "big" ? 1000 : mode === "empty" ? 0 : days.length;
-  const items = days.map((_, i) => ({ number: i + 1 })).slice(mode === "short" ? 1 : 0);
+  let total_count = mode === "big" ? 1000 : mode === "empty" ? 0 : days.length;
+  let items = days.map((_, i) => ({ number: i + 1 })).slice(mode === "short" ? 1 : 0);
+  if (mode === "quota") {
+    const log = process.env.HOME + "/minute-" + process.env.MINUTE;
+    fs.appendFileSync(log, "x");
+    if (fs.statSync(log).size > 30) process.exit(1);
+    const page = Number(args.match(/-f page=(\\d+)/)?.[1] ?? 1);
+    total_count = 751;
+    items = Array.from({ length: page === 8 ? 51 : 100 }, (_, i) => ({ number: (page - 1) * 100 + i + 1 }));
+  }
+  if (mode === "half") {
+    if (through !== "${date(1)}") process.exit(1);
+    total_count = from === "${date(7)}" ? 1001 : 0;
+  }
+  if (mode === "changed") total_count = args.includes("-f page=2") ? 102 : 101;
   console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items }));
 } else if (args.includes("mergeCommit")) {
   const nodes = [{ oid: "b".repeat(40) }, { oid: "c".repeat(40) }];
@@ -53,7 +69,8 @@ if (args.includes("search/issues")) {
   const joint = ${JSON.stringify(joint ?? null)};
   const merge = (parent) => parent && { oid: "a".repeat(40), parents: { nodes: [{ oid: parent.repeat(40) }] } };
   const group = joint && Object.fromEntries(Object.entries(joint).map(([n, p]) => ["p" + n, { mergeCommit: merge(p) }]));
-  console.log(JSON.stringify({ data: { repository: group ?? { p1 } } }));
+  const all = Object.fromEntries([...args.matchAll(/p(\\d+):/g)].map(([, n]) => ["p" + n, p1]));
+  console.log(JSON.stringify({ data: { repository: mode === "quota" ? all : group ?? { p1 } } }));
 } else if (args.includes("graphql")) {
   const states = ${JSON.stringify(states)};
   const found = [...args.matchAll(/p(\\d+):/g)].map(([, n]) => ["p" + n, states[n] === null ? null : { state: states[n] }]);
@@ -188,7 +205,47 @@ test.each([
   ["a partial search answer", "partial", { 1: "b", 2: "b" }],
 ])("keeps a joint merge unreadable with %s", (_, mode, joint) => {
   const output = usageIn(mode, { merged: [1, 2], joint }, "--delivered", `${date(7)}..${date(1)}`);
-  expect(output).toMatchObject({ complete: false, reason: "unreadable", changes: [] });
+  expect(output).toMatchObject({ complete: false, reason: mode ? "page failed" : "unreadable", changes: [] });
+});
+
+function timedExport(mode: string) {
+  fakeGh(mode);
+  const clock = join(dir, "clock.mjs");
+  writeFileSync(
+    clock,
+    `import timers from "node:timers/promises";
+import { syncBuiltinESMExports } from "node:module";
+let now = 0;
+Date.now = () => now;
+timers.setTimeout = async (ms) => {
+  now += ms;
+  process.env.MINUTE = String(Math.floor(now / 60000));
+};
+syncBuiltinESMExports();`,
+  );
+  return spawnSync(
+    process.execPath,
+    ["--import", clock, "revamp/token-usage.mjs", "--delivered", "2026-12-01..2026-12-07", "--json"],
+    { encoding: "utf8", env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, MINUTE: "0" } },
+  );
+}
+
+test("shares a search minute across repositories and waits before search 31", () => {
+  const result = timedExport("quota");
+  const output = JSON.parse(result.stdout);
+  expect(output).toMatchObject({ complete: true, merged: 3004 });
+  expect(output.changes).toHaveLength(3004);
+  expect(result.stderr.trim()).toMatch(/^.*60 seconds.*$/);
+  expect(readFileSync(join(dir, "minute-0"), "utf8")).toHaveLength(30);
+  expect(readFileSync(join(dir, "minute-1"), "utf8")).toHaveLength(2);
+});
+
+test.each([
+  ["half", "page failed"],
+  ["changed", "count changed"],
+])("reports a failed split or changed page (%s)", (mode, reason) => {
+  const output = usageIn(mode, { merged: Array(100).fill(1) }, "--delivered", `${date(7)}..${date(1)}`);
+  expect(output).toMatchObject({ complete: false, reason, changes: [] });
 });
 
 test("exports only closed train PRs and marks the ones that share a train commit", () => {
@@ -293,6 +350,7 @@ test("asks for UTC weeks, excludes today and caches complete searches", () => {
   ]);
   // One search for each repository and week; the second and third runs read the cache.
   expect(searches()).toBe(4);
+  expect(readFileSync(join(dir, "calls"), "utf8")).toHaveLength(6);
 });
 
 test("counts context once per assistant turn and week without exposing labels", () => {

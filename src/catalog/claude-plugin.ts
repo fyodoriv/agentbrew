@@ -149,11 +149,11 @@ function samePath(a: string | undefined, b: string): boolean {
   return real(a) === real(b);
 }
 
-/** The marketplace of this name in settings, when one exists that agentbrew did not register at `dir`. */
-function foreignMarketplace(marketplace: string, dir: string): boolean {
+function marketplaceOwnership(marketplace: string, dir: string): "absent" | "owned" | "foreign" {
   const markets = claudeSettings().extraKnownMarketplaces as Record<string, { source?: { path?: string } }> | undefined;
   const existing = markets?.[marketplace];
-  return existing !== undefined && !samePath(existing.source?.path, dir);
+  if (existing === undefined) return "absent";
+  return samePath(existing.source?.path, dir) ? "owned" : "foreign";
 }
 
 /** Clone at the pinned commit, register the directory marketplace, enable the plugin, and record it. */
@@ -164,7 +164,7 @@ export function installClaudePlugin(entry: CatalogClaudePlugin): ClaudePluginRec
     (getConfigServers().some((s) => s.name === entry.name) ? "MCP server" : undefined);
   if (clash) throw new Error(`${entry.name} already names a ${clash}; \`agentbrew remove\` could not tell them apart`);
   const dir = claudePluginDir(entry.name);
-  if (foreignMarketplace(entry.marketplace, dir)) {
+  if (marketplaceOwnership(entry.marketplace, dir) === "foreign") {
     throw new Error(`marketplace ${entry.marketplace} already exists and is not managed by agentbrew; remove it first`);
   }
   requireClaude();
@@ -192,8 +192,12 @@ export function removeClaudePlugin(name: string): boolean {
     const enabled = (claudeSettings().enabledPlugins as Record<string, unknown> | undefined)?.[record.key];
     if (enabled !== undefined) throw new Error(`could not uninstall ${record.key}: ${String(error)}`);
   }
-  if (!foreignMarketplace(record.marketplace, dir)) {
-    claude(["plugin", "marketplace", "remove", record.marketplace], { allowFail: true });
+  if (marketplaceOwnership(record.marketplace, dir) === "owned") {
+    try {
+      claude(["plugin", "marketplace", "remove", record.marketplace]);
+    } catch {
+      throw new Error(`Could not remove ${record.marketplace}. Registration kept for retry.`);
+    }
   }
   removeOwnDir(dir);
   writeRecords(records.filter((r) => r.name !== name));

@@ -235,7 +235,7 @@ function watchValue(setting: Setting, value: unknown): string {
 
 function rowFor(setting: Setting, state: AgentBrewState | undefined): SettingRow {
   const stored = setting.key === "autoRepair" ? savedAutoRepair(state?.autoRepair) : state?.[setting.key];
-  const value = isWatchLimit(setting.key) ? watchValue(setting, stored) : stored;
+  const value = stored !== undefined && isWatchLimit(setting.key) ? watchValue(setting, stored) : stored;
   const isSet = typeof value === "string" && value === String(stored);
   return {
     key: setting.key,

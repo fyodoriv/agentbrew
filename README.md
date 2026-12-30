@@ -400,7 +400,7 @@ If another gate runs a check, [set `deploy_only` in the machine hook overlay](do
 
 **Agent message board.** `sync` installs a local board, `agent-board`, and shows its newest posts when a session starts. Each machine has its own board. The board sends nothing over the network; a post an agent reads goes into its context. To turn it off, run `agentbrew config set agentBoard off`, then `agentbrew sync`. `agentbrew config set agentBoardPrivateDirs <folders>` lets sessions in those folders read but not post. See [Agent message board](docs/agent-board.md).
 
-**Stuck watch.** The [watch and stuck list](docs/stuck-watch-precheck.md) allow 15 minutes without output, or 180 while a background task runs. Use `agentbrew config set stuckBackgroundMinutes <minutes>` to change the background limit. Both limits accept 5 to 720 whole minutes. A missing or invalid value gives a warning and uses the default.
+**Stuck watch.** The [watch and stuck list](docs/stuck-watch-precheck.md) allow 15 minutes without output, or 180 while a background task runs. Use `agentbrew config set stuckBackgroundMinutes <minutes>` to change the background limit. Both limits accept 5 to 720 whole minutes. An unset limit uses the default silently. An invalid limit gives a warning and uses the default.
 
 **Publish limits.** With the opt-in `no-cross-workspace-publish` hook, `issueOnly` limits hosts or owners to issue creation and comments. `askFirst` requires your approval for a repository once per session. Both lists start empty. `agentbrew config` shows them. Only a machine administrator can [edit the settings or approve a session](docs/hook-protocol.md#machine-publish-settings).
 

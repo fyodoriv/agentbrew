@@ -36,6 +36,11 @@ describe("settings table", () => {
       const row = listSettings({ ...defaultState(), [key]: value }).find((entry) => entry.key === key);
       expect(row).toMatchObject({ value: setting?.default, source: "default" });
     }
+    expect(vi.mocked(console.error).mock.calls).toEqual(
+      Array.from({ length: 6 }, () => [
+        `${key} must be 5 to 720 minutes. Using the default of ${setting?.default} minutes.`,
+      ]),
+    );
   });
 
   it("has a default inside the allowed values for every key", () => {

@@ -25,8 +25,10 @@ It prints what is stuck now. It reads only, and writes nothing.
 
 The watch and list use the same limits. Both working thresholds accept
 whole minutes from 5 to 720. The one-day search still covers a chat silent
-for 13 hours. For each missing or invalid limit, the CLI and watch print
-one warning and use the default. Setting an invalid limit saves the default.
+for 13 hours. An unset limit uses the default silently. The CLI and watch
+warn for each invalid saved limit and use its default. If the watch cannot
+read the settings file, it warns and uses the defaults. Running `config set`
+with a missing or invalid limit value warns and saves the default.
 Set the background limit with
 `agentbrew config set stuckBackgroundMinutes <minutes>`.
 Change other thresholds with `agentbrew config set stuckWorkingMinutes <minutes>` or

@@ -38,6 +38,7 @@ const WORKER_PAGES = 20;
 
 const env = process.env;
 const home = homedir();
+const settingsText = readSettings();
 const WORKING_MS = watchMinutes("stuckWorkingMinutes", 15) * 60_000;
 const BACKGROUND_MS = watchMinutes("stuckBackgroundMinutes", 180) * 60_000;
 const statePath = join(home, ".config", "agentbrew", "stuck-watch.json");
@@ -228,21 +229,28 @@ async function decide() {
   return 0;
 }
 
-// A setting from `agentbrew config set`, read without the CLI so the script has
-// no dependencies. An absent or odd value gives the default.
-function setting(key, fallback) {
+function readSettings() {
   try {
-    const text = readFileSync(join(home, ".config", "agentbrew", "state.yaml"), "utf8");
-    const found = text.match(new RegExp(`^${key}:[ \\t]*["']?([1-9][0-9]*)["']?[ \\t]*$`, "m"));
-    return found && Number(found[1]) <= 9999 ? Number(found[1]) : fallback;
-  } catch {
-    return fallback;
+    return readFileSync(join(home, ".config", "agentbrew", "state.yaml"), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") console.error("Cannot read state.yaml. Using the default stuck watch limits.");
+    return "";
   }
 }
 
+// Read the top-level scalar written by config set without loading the CLI.
+// Undefined means unset. Null means the key is present but its value is invalid.
+function readMinutes(key) {
+  const entry = settingsText.match(new RegExp(`^${key}:(.*)$`, "m"));
+  if (!entry) return undefined;
+  const value = /^[ \t]*(["']?)([1-9][0-9]{0,3})\1[ \t]*$/.exec(entry[1]);
+  return value ? Number(value[2]) : null;
+}
+
 function watchMinutes(key, fallback) {
-  const minutes = setting(key, 0);
-  if (minutes >= 5 && minutes <= 720) return minutes;
+  const minutes = readMinutes(key);
+  if (minutes === undefined) return fallback;
+  if (minutes !== null && minutes >= 5 && minutes <= 720) return minutes;
   console.error(`${key} must be 5 to 720 minutes. Using the default of ${fallback} minutes.`);
   return fallback;
 }
@@ -271,7 +279,7 @@ function agentReasons(agent, pr, now) {
 
 async function stuckAgents(now) {
   const ps = await orcaResult(["worktree", "ps", "--limit", "500"]);
-  const maxDays = setting("stuckMaxAgeDays", 7);
+  const maxDays = readMinutes("stuckMaxAgeDays") ?? 7;
   let old = 0;
   const rows = ps.worktrees.flatMap((tree) =>
     tree.agents.flatMap((agent) => {
@@ -305,7 +313,7 @@ async function stuckChecks(now) {
     /^(?:free: \d+\/\d+ slots|busy: \d+\/\d+ slots|exclusive: )/.test(stdout) &&
     lines.every((line) => !line.startsWith("queue ") || QUEUE_ROW.test(line));
   if (!known) throw new CheckError("heavy-run --status has an unknown format");
-  const limit = setting("stuckQueuedMinutes", 60);
+  const limit = readMinutes("stuckQueuedMinutes") ?? 60;
   const queue = join(heavyRunDir, "queue");
   const queued = lines.map((line) => QUEUE_ROW.exec(line)).filter(Boolean);
   const tickets = queued.length ? readdirSync(queue) : [];

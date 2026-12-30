@@ -105,11 +105,14 @@ describe("stuck watch precheck", () => {
       writeFileSync(join(dir, ".config", "agentbrew", "state.yaml"), state);
     }
     fake("heavy-run", "echo 'free: 0/1 slots busy'");
-    seed([
-      agent("working", 14),
-      { ...agent("working", 60, "s2"), children: [{ state: "working" }] },
-      agent("waiting", 200, "s3"),
-    ], [worker("ready", "live", "s2"), worker("ready", "live", "s3")]);
+    seed(
+      [
+        agent("working", 14),
+        { ...agent("working", 60, "s2"), children: [{ state: "working" }] },
+        agent("waiting", 200, "s3"),
+      ],
+      [worker("ready", "live", "s2"), worker("ready", "live", "s3")],
+    );
     const env = checkEnv(1, { STUCK_WATCH_HEAVY_RUN: join(dir, "heavy-run") });
     const list = spawnSync(process.execPath, [script, "--list", "--dry-run"], { env, encoding: "utf8" });
     const watch = spawnSync(process.execPath, [script, "--scheduled", "--dry-run"], { env, encoding: "utf8" });
@@ -118,7 +121,29 @@ describe("stuck watch precheck", () => {
     expect(watch.status).toBe(SKIP);
     expect(existsSync(statePath())).toBe(false);
     expect(existsSync(logPath())).toBe(false);
-    expect(list.stderr + watch.stderr).toBe("");
+    expect(list.stderr).toBe("");
+    expect(watch.stderr).toBe("");
+  });
+
+  it("applies both custom limits without warnings", () => {
+    mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+    writeFileSync(
+      join(dir, ".config", "agentbrew", "state.yaml"),
+      "stuckWorkingMinutes: '5'\nstuckBackgroundMinutes: 720\n",
+    );
+    seed([agent("working", 6), { ...agent("working", 200, "s2"), children: [{ state: "working" }] }], []);
+    const result = spawnSync(process.execPath, [script, "--dry-run"], { env: checkEnv(1, {}), encoding: "utf8" });
+    expect(result.status).toBe(RUN);
+    expect(result.stdout.trim()).toMatch(/^run: agent:s1:\d+$/);
+    expect(result.stderr).toBe("");
+  });
+
+  it("reports unreadable settings once and still checks for stuck sessions", () => {
+    mkdirSync(join(dir, ".config", "agentbrew", "state.yaml"), { recursive: true });
+    seed([agent("working", 20)], []);
+    const result = spawnSync(process.execPath, [script, "--dry-run"], { env: checkEnv(1, {}), encoding: "utf8" });
+    expect(result.status).toBe(RUN);
+    expect(result.stderr.trim()).toBe("Cannot read state.yaml. Using the default stuck watch limits.");
   });
 
   it.each(["0", "4", "721", "9".repeat(400), "text", ""])("falls back for out-of-range limits", (value) => {

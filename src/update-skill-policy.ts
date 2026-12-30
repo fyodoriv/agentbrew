@@ -1,7 +1,6 @@
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
-import yaml from "js-yaml";
 import { AGENTFILE_NAMES, type Agentfile, globalAgentfileDir, parseAgentfile } from "./agentfile.js";
 import {
   discoverWorkspaces,
@@ -43,7 +42,7 @@ export function resolveUpdatePolicyPath(input: string, required = false): string
   }
 }
 
-function strictPolicy(path: string): Agentfile {
+function strictPolicy(path: string, scope: "workspace" | "update" = "update"): Agentfile {
   let content: string;
   try {
     content = readFileSync(path, "utf-8");
@@ -51,15 +50,7 @@ function strictPolicy(path: string): Agentfile {
     throw new PolicyReadError("unreadable", path);
   }
   try {
-    const raw: unknown = yaml.load(content);
-    if (raw !== undefined && raw !== null) {
-      if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid policy structure");
-      const skills = (raw as Record<string, unknown>).skills;
-      if (skills !== undefined && (!Array.isArray(skills) || skills.some((skill) => typeof skill !== "string"))) {
-        throw new Error("Invalid skill selection");
-      }
-    }
-    return parseAgentfile(content);
+    return parseAgentfile(content, scope);
   } catch {
     throw new PolicyReadError("invalid", path);
   }
@@ -71,7 +62,7 @@ function workspacePolicies(options: PolicyOptions, policies: Map<string, Agentfi
     for (const root of resolveWorkspaceRoots(options, base) ?? []) roots.set(root.root, root);
   }
   discoverWorkspaces([...roots.values()], (path) => {
-    const policy = strictPolicy(path);
+    const policy = strictPolicy(path, "workspace");
     policies.set(path, policy);
     return policy;
   });

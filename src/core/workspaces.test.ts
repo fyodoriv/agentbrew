@@ -254,6 +254,12 @@ describe("prepareWorkspaceAgentfile", () => {
       const output = vi.mocked(console.log).mock.calls.flat().join("\n");
       expect(output).toContain(repo === "a" ? "work::b" : "work::a");
       expect(output).not.toContain(`work::${repo}`);
+
+      process.exitCode = undefined;
+      writeFileSync(path, "skills: []");
+      await sync();
+      expect(process.exitCode).toBeUndefined();
+      expect([...staged]).toEqual([repo === "a" ? "frontend-design" : "brainstorming"]);
     }
   });
 

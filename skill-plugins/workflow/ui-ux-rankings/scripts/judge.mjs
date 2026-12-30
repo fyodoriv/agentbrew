@@ -231,6 +231,8 @@ export function conflicts(byJudge, decisions = "") {
   return out;
 }
 
+// A reply counts when it has an ISSUE line or the single line NONE, the two forms that the prompt
+// asks for. Anything else (empty, a refusal) is `incomplete`: no review must not score 10.
 const replies = (dir) =>
   readdirSync(dir)
     // judge replies only: the round's context and decisions sit beside them
@@ -238,8 +240,10 @@ const replies = (dir) =>
     .sort()
     .map((f) => {
       const text = readFileSync(join(dir, f), "utf8");
-      const issues = /^\s*NONE\s*$/m.test(text) ? [] : parse(text);
-      return { judge: f.replace(/\.txt$/, ""), issues, score: scoreOf(issues) };
+      const none = /^\s*NONE\s*$/m.test(text);
+      const issues = none ? [] : parse(text);
+      const incomplete = !none && issues.length === 0;
+      return { judge: f.replace(/\.txt$/, ""), issues, score: scoreOf(issues), incomplete };
     });
 
 export const NOISE = 0.3; // judging-protocol.md rule 7: a smaller change of the panel mean is noise
@@ -282,7 +286,8 @@ export function roundConflicts(dir, decisionsFile = "") {
 }
 
 export function score(dir, target = 8) {
-  const byJudge = replies(dir);
+  const all = replies(dir);
+  const byJudge = all.filter((j) => !j.incomplete);
   const scores = byJudge.map((j) => j.score);
   const mean = scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 100) / 100 : 0;
   return {
@@ -291,6 +296,7 @@ export function score(dir, target = 8) {
     min: scores.length ? Math.min(...scores) : 0,
     at_target: scores.filter((s) => s >= target).length,
     target,
+    incomplete: all.filter((j) => j.incomplete).map((j) => `${j.judge}.txt`),
     consensus: consensus(byJudge),
   };
 }
@@ -324,8 +330,10 @@ if (main) {
       console.log(`mean ${r.mean} · min ${r.min} · ${r.at_target}/${r.judges.length} at ${r.target}+`);
       for (const c of r.consensus)
         console.log(`- [${c.judges} judges] ${c.element}: ${c.problem} -> ${c.fixes.join(" / ")}`);
+      if (r.incomplete.length)
+        console.log(`incomplete: ${r.incomplete.join(", ")} (no ISSUE line and no NONE); run these judges again`);
     }
-    process.exitCode = r.judges.length && r.min >= r.target ? 0 : 1;
+    process.exitCode = r.judges.length && !r.incomplete.length && r.min >= r.target ? 0 : 1;
   } else if (cmd === "stop") {
     const r = stopRound(
       (

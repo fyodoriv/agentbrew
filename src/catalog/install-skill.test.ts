@@ -1,9 +1,12 @@
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -17,6 +20,7 @@ import { lockSource } from "../lock.js";
 import { INSTALLED_SKILLS_DIR } from "../paths.js";
 import { recordSourceSha } from "../skills/skill-versions.js";
 import { loadState, saveState } from "../state.js";
+import { scanSkillDirs } from "../sync/skills-sync.js";
 import { expandHome } from "../utils.js";
 import { findSkillDirInCache, getSourceCachePath } from "./index-source.js";
 import {
@@ -27,6 +31,11 @@ import {
   resetSourceFallbackAnnounced,
 } from "./install-skill.js";
 import type { CatalogSkill } from "./types.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, cpSync: vi.fn(fs.cpSync), renameSync: vi.fn(fs.renameSync) };
+});
 
 vi.mock("write-file-atomic", async (importOriginal) => {
   const original = await importOriginal<typeof import("write-file-atomic")>();
@@ -78,6 +87,59 @@ describe("copySkillFromCache", () => {
 
   afterEach(() => {
     rmSync(testDir, { recursive: true, force: true });
+  });
+
+  it.each(["before first file", "after SKILL.md", "second rename"])("keeps scout on failure %s", (point) => {
+    const source = join(testDir, "demo", "tools", "scout");
+    const root = expandHome(INSTALLED_SKILLS_DIR);
+    const live = join(root, "scout");
+    for (const dir of [source, live]) {
+      mkdirSync(dir, { recursive: true });
+      for (const file of ["SKILL.md", "run.js"]) writeFileSync(join(dir, file), dir === live ? "old" : "new");
+    }
+    const before = readdirSync(root);
+    const fail = () => {
+      throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+    };
+    if (point === "second rename") {
+      const fs = require("node:fs") as typeof import("node:fs");
+      vi.mocked(renameSync).mockImplementationOnce(fs.renameSync).mockImplementationOnce(fail);
+    } else {
+      vi.mocked(cpSync).mockImplementationOnce((_, dest) => {
+        if (point === "after SKILL.md") {
+          mkdirSync(String(dest), { recursive: true });
+          writeFileSync(join(String(dest), "SKILL.md"), "new");
+          expect.soft(scanSkillDirs(root)).toEqual([live]);
+        }
+        fail();
+      });
+    }
+    try {
+      expect
+        .soft(() => copySkillFromCache(join(testDir, "demo", "tools"), "scout"))
+        .toThrow("Refresh failed. Previous scout version kept.");
+      for (const file of ["SKILL.md", "run.js"]) expect(readFileSync(join(live, file), "utf8")).toBe("old");
+      expect(readdirSync(root)).toEqual(before);
+    } finally {
+      vi.mocked(renameSync).mockReset();
+      vi.mocked(cpSync).mockReset();
+      rmSync(live, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves a linked scout destination", () => {
+    const live = join(expandHome(INSTALLED_SKILLS_DIR), "scout");
+    mkdirSync(expandHome(INSTALLED_SKILLS_DIR), { recursive: true });
+    mkdirSync(join(testDir, "scout"));
+    writeFileSync(join(testDir, "scout", "SKILL.md"), "new");
+    mkdirSync(join(testDir, "linked"));
+    symlinkSync(join(testDir, "linked"), live);
+    try {
+      expect(() => copySkillFromCache(testDir, "scout")).toThrow();
+      expect(readlinkSync(live)).toBe(join(testDir, "linked"));
+    } finally {
+      rmSync(live, { force: true, recursive: true });
+    }
   });
 
   it("returns undefined when cache path doesn't exist", () => {

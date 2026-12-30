@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -749,6 +749,37 @@ describe("refreshInstalledSkills", () => {
     ]);
     expect(result[0]?.status).toBe("skipped");
     expect(mockCopySkillFromCache).not.toHaveBeenCalled();
+  });
+
+  it.each(["catalog", "global"])("keeps scout from the later user source during a %s refresh", (origin) => {
+    const root = mkdtempSync(join(homedir(), "refresh-"));
+    const managed = { ...makeSource({ url: "demo/managed", skillsInstalled: ["scout"] }), origin };
+    const user = { ...makeSource({ url: "demo/tools", skillsInstalled: ["scout"] }), origin: "user" };
+    const installed = join(root, "installed", "scout", "SKILL.md");
+    try {
+      for (const source of [managed, user]) {
+        const dir = join(root, source.url, "scout");
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "SKILL.md"), source.origin);
+      }
+      mkdirSync(join(root, "installed", "scout"), { recursive: true });
+      writeFileSync(installed, user.origin);
+      mockGetSourceCachePath.mockImplementation((source) => join(root, source.url));
+      mockCopySkillFromCache.mockImplementation((cache, name) => {
+        writeFileSync(installed, readFileSync(join(cache, name, "SKILL.md")));
+        return join(root, "installed", name);
+      });
+      const results = refreshInstalledSkills([managed], { only: "skills" }, [], [managed, user]);
+      expect(readFileSync(installed, "utf8")).toBe("user");
+      expect(mockGetSourceCachePath.mock.calls).toEqual([[managed]]);
+      expect(mockCopySkillFromCache).not.toHaveBeenCalled();
+      expect(results).toEqual([{ source: managed.url, skill: "scout", status: "skipped" }]);
+      expect(console.log).toHaveBeenCalledWith("scout kept from the later source.");
+    } finally {
+      mockCopySkillFromCache.mockReset();
+      mockGetSourceCachePath.mockReset();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps a user conversion owner when plain sync refreshes only managed sources", () => {

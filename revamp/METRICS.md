@@ -24,7 +24,7 @@ Each run keeps the reads that worked in `~/.cache/revamp/gh/` (owner-only files;
 
 - A `--dry-run` reuses a kept read that is under 10 minutes old. It then prints `N GitHub reads reuse an answer under 600 s old`.
 - A send (no `--dry-run`) always reads GitHub again, so the numbers in PostHog are as new as their timestamp.
-  One exception: the minutes of a finished CI run never change, so every run reuses them (see [CI runner minutes](#ci-runner-minutes)).
+  The collector reuses job minutes while the latest completed attempt stays the same (see [CI runner minutes](#ci-runner-minutes)).
 - A kept read answers only the same `gh` command line: the same repo, dates, page limit and fields. A failed read is never kept.
 - `REVAMP_GH_CACHE_TTL=<seconds>` changes the 10 minutes; `0` reads GitHub every time and keeps nothing. `REVAMP_GH_CACHE_DIR` moves the folder.
 - Files older than a day are deleted by the next run.
@@ -215,7 +215,7 @@ PostHog windows start at a UTC midnight (`merged:>=date`), so their counts diffe
 
 GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 to 2,700 a week across the four repos in December 2026. GitHub lists at most 1,000 runs per query, and agentbrew and careerbrew each start more than that some weeks, so the gauge lists runs one UTC day at a time; a day page that may be cut off makes it unreadable.
 
-- A completed run never changes, so `metrics.sh` keeps its minutes in `~/.cache/revamp/runner-minutes.tsv` (repo, run id and minutes only; owner-only) and reads it from GitHub once. Each run prunes the file to the current 7 days. `REVAMP_RUNNER_STORE` moves it.
+- `metrics.sh` saves the repo, run ID, attempt number and total job minutes in the owner-only file `~/.cache/revamp/runner-minutes.tsv`. A later attempt replaces the saved total with the sum across all attempts. Rows without an attempt number get one fresh read. Unchanged attempts need no job reads. Each successful collection prunes the file to the current 7 days. `REVAMP_RUNNER_STORE` moves it.
 - Before reading, it checks GitHub's API budget. When fewer than the reads plus 1,000 calls are left (`REVAMP_RUNNER_RESERVE`), the gauge is unreadable, so other agents keep their budget. Run again after the hourly reset.
 - It reads 4 runs at a time (`REVAMP_RUNNER_PARALLEL`), so it stays under GitHub's per-minute limit, which every agent on the account shares.
 - A failed read makes the gauge unreadable, never a partial sum. One exception: GitHub answers the job list of a few finished runs with a server error (HTTP 5xx) every time. Such a run counts its own duration from the run timing endpoint instead. The reads that worked are kept, so the next run reads only the rest.

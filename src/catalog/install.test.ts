@@ -10,6 +10,8 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...original,
     cpSync: vi.fn(),
+    mkdtempSync: vi.fn((prefix: string) => `${prefix}fixture`),
+    renameSync: vi.fn(),
     mkdirSync: vi.fn(),
     // readFileSync is mocked for command files written by installCliTool;
     // catalog.yaml loading uses the real readFileSync via loadCatalog (which bypasses this
@@ -962,7 +964,7 @@ describe("copySkillFromCache — single-skill repo fallback", () => {
 // ── copySkillFromCache — fs failures before state update ─────────────────────
 
 describe("copySkillFromCache — fs failures before state update", () => {
-  it("does not save state when rmSync throws while removing stale destination", async () => {
+  it("does not save state when rmSync throws while cleaning up staging", async () => {
     const source = makeSource({
       url: "a/repo",
       skillsInstalled: [],
@@ -984,7 +986,7 @@ describe("copySkillFromCache — fs failures before state update", () => {
     existsSpy.mockRestore();
   });
 
-  it("does not save state when mkdirSync throws after stale removal", async () => {
+  it("does not save state when mkdirSync throws before staging", async () => {
     const source = makeSource({
       url: "a/repo",
       skillsInstalled: [],

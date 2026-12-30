@@ -334,7 +334,7 @@ function assertRetainedLauncherClaims(
   }
 }
 
-function withPinnedManifest(plugin: ActivePlugin): ActivePlugin {
+export function withPinnedManifest(plugin: ActivePlugin): ActivePlugin {
   const [source, ...others] = readPinnedPluginFiles(plugin.entry, MANIFEST_FILE);
   if (source?.path !== MANIFEST_FILE || others.length > 0) refuse("the signed plugin manifest is missing");
   const manifest = parseManifest(source.body.toString("utf8"));

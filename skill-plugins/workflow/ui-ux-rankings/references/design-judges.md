@@ -44,8 +44,9 @@ Research points the same way:
    caps agent starts.
 4. **Score.** `node scripts/judge.mjs score <round>`: per-judge score (10 minus 2.5 per blocker,
    1 per major, 0.3 per minor; a blocker caps the judge at 6), the mean, the minimum, how many
-   judges reach the target, and the consensus list (issues two or more judges name). Exit 0 only
-   when every judge reaches the target.
+   judges reach the target, and the consensus list (issues two or more judges name). A reply with no
+   `ISSUE:` line and no `NONE` gets no score and is named as incomplete: run that judge again. Exit 0
+   only when every reply is complete and reaches the target.
 5. **Conflicts.** `node scripts/judge.mjs conflicts <round>`; settle every listed pair in
    `decisions.txt` and build none of them ([judging-protocol.md](judging-protocol.md) rule 4).
 6. **Fix.** Fix consensus issues, worst weight first. A one-judge issue is taste unless it is a

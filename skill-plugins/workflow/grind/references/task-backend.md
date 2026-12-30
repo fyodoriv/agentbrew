@@ -31,7 +31,12 @@ The skill does not read `.tasksmd.json`: check it yourself. If two files differ,
     The template body is the task's field lines (`- **ID**:`, Hypothesis,
     Measurement, Success, Pivot, Anchor). Pick one `priority/P0`..`priority/P3` label.
   - Complete: put `Closes #N` in the PR body. The merge closes the issue.
+    When the queue is another repo (`repo:` names it), write
+    `Closes owner/queue#N`, for example `Closes owner/queue#12`: a bare `#12`
+    closes issue 12 of the code repo. GitHub closes it only when your account may
+    write to the queue repo, so look at the issue after the merge.
 - Invalid backend config: stop and report the error. Do not fall back to `TASKS.md`.
 
 For an issues-backed repo, read "TASKS.md" in the rest of this skill as "the
-issue queue", and "remove the task block" as "`Closes #N` in the PR".
+issue queue", and "remove the task block" as "close the issue as the
+**Complete** line above says".

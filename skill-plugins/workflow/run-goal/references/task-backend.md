@@ -45,6 +45,10 @@ Never create or edit `TASKS.md`, even if a stale copy exists.
   Run `release <N>` when you give the task up, and after its PR merges.
 - Update (next step, blocker, PR link): `gh issue comment <N> --body "…"`.
 - Close: put `Closes #N` in the PR body. The merge closes the issue.
+  When the queue is another repo (`repo:` names it), write
+  `Closes owner/queue#N`, for example `Closes owner/queue#12`: a bare `#12`
+  closes issue 12 of the code repo. GitHub closes it only when your account may
+  write to the queue repo, so look at the issue after the merge.
   With no PR: `gh issue close <N> --comment "<evidence>"`.
 
 ## jira

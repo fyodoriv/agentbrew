@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -44,5 +44,28 @@ describe.each(["watch-issues", "wrap-up", "run-goal"])("%s honors the task-backe
   it("has an eval for an issues-backed repo", () => {
     const issueEval = evals.evals.find((e) => e.prompt.includes("task_backend: github-issues"));
     expect(issueEval?.expectations.some((x) => /Never creates or edits TASKS\.md/.test(x))).toBe(true);
+  });
+});
+
+// Issue 3240: with another repo as the queue, `Closes #12` closed issue 12 of the code repo.
+describe("every task-backend.md copy", () => {
+  const copies = readdirSync(join(REPO_ROOT, "skill-plugins", "workflow"))
+    .map((skill) => `skill-plugins/workflow/${skill}/references/task-backend.md`)
+    .filter((path) => existsSync(join(REPO_ROOT, path)));
+  // From the lead sentence to the next blank line or outer bullet.
+  const rule = (path: string) =>
+    /When the queue is another repo[\s\S]*?look at the issue after the merge\./
+      .exec(read(path))?.[0]
+      .replace(/\s+/g, " ");
+
+  it("says to close an issue of another queue repo by its full name, in the same words", () => {
+    expect(copies.length).toBeGreaterThan(3);
+    expect(rule(copies[0])).toContain("`Closes owner/queue#12`");
+    expect(new Set(copies.map(rule)).size).toBe(1);
+  });
+
+  // A second short form elsewhere in a copy would send the agent back to the bare number.
+  it("names `Closes #N` once, on the closing line that the rule follows", () => {
+    for (const path of copies) expect(read(path).match(/Closes #N/g), path).toHaveLength(1);
   });
 });

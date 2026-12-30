@@ -114,6 +114,26 @@ describe("revamp/actions-minutes.mjs", () => {
     expect(second.calls.filter((c) => c.endsWith("/jobs"))).toEqual(["repos/fixture/secret/actions/runs/2/jobs"]);
   });
 
+  it.each([false, true])("keeps archived private minutes with a warm cache of %s", (warm) => {
+    const data = {
+      repos: [
+        { full_name: "fixture/secret", private: true, archived: false },
+        { full_name: "fixture/open", private: false, archived: true },
+      ],
+      runs: { "fixture/secret": [workflowRun(1, "Tests")] },
+      jobs: { 1: [job("linux", "01:00:00", "02:30:00")] },
+    };
+    if (warm) expect(minutes(data).status).toBe(0);
+    data.repos[0].archived = true;
+    const result = minutes(data, ["--free", "100", "--now", "2026-12-31T23:59:00Z"]);
+    expect(result.stdout).toContain("90 billed minutes of 100 free");
+    expect(result.stdout).toContain("WARNING: private repos are forecast to use 90 of 100 free minutes (limit 80%)");
+    expect(result.status).toBe(1);
+    expect(result.stdout + result.stderr).not.toContain("fixture/secret");
+    expect(result.calls.some((path) => path.includes("fixture/open"))).toBe(false);
+    expect(result.calls.some((path) => path.endsWith("/jobs"))).toBe(!warm);
+  });
+
   it("counts a run whose job list is a server error by its duration, once", () => {
     const first = minutes({ ...privateData, broken: 1 });
     expect(first.stdout).toContain("at least 6 billed minutes");

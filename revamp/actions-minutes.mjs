@@ -167,7 +167,7 @@ async function listRepos() {
       "-f",
       `page=${page}`,
     ]);
-    repos.push(...batch.filter((r) => !r.archived));
+    repos.push(...batch.filter((r) => r.private || !r.archived));
     if (batch.length < 100) return repos;
   }
 }

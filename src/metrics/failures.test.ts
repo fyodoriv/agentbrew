@@ -20,7 +20,7 @@ function tempDir(): string {
 }
 
 /** A made-up AgentsView archive with only the columns the report reads. */
-function fakeHome(): string {
+function fakeHome(singleError?: string): string {
   const home = tempDir();
   mkdirSync(join(home, ".agentsview"));
   const sql = [
@@ -39,6 +39,14 @@ function fakeHome(): string {
     const content = error.replaceAll("'", "''");
     sql.push(`insert into tool_result_events values('${session}',${id},0,'errored','${content}');`);
   };
+  const save = () => {
+    execFileSync("sqlite3", [join(home, ".agentsview", "sessions.db")], { input: sql.join("\n") });
+    return home;
+  };
+  if (singleError !== undefined) {
+    call("s1", "15", singleError);
+    return save();
+  }
   call("s1", "15", "Exit code 1\n0");
   call("s1", "15", "Exit code 1\nchecked 3 files\n0\n");
   call("s1", "15", "cat: notes.txt: No such file or directory");
@@ -50,8 +58,7 @@ function fakeHome(): string {
   call("s2", "15", "PreToolUse:Bash hook error: [x]: [hook no-git-add-all] no");
   sql.push("insert into sessions values('gone','demo',null,'2026-10-15T00:00:00.000Z');");
   call("gone", "15", "Exit code 1\n0");
-  execFileSync("sqlite3", [join(home, ".agentsview", "sessions.db")], { input: sql.join("\n") });
-  return home;
+  return save();
 }
 
 const PUBLIC = new Set(["no-git-add-all"]);
@@ -59,6 +66,24 @@ const collect = (excludeProjects?: string[]) =>
   collectFailureCauses({ home: fakeHome(), env: {}, days: 7, nowMs: NOW, excludeProjects, publicHookIds: PUBLIC });
 
 describe("failure causes", () => {
+  it.each([
+    ["first line", "fatal: pending migration"],
+    ["long log", `${"building\n".repeat(150)}fatal: pending migration`],
+    ["description", "build\tfail\t0s\tpending"],
+    ["partial status", "build\tpending migration"],
+  ])("counts a build error mentioning pending in the %s", (_, output) => {
+    const home = fakeHome(`Exit code 8\n${output}`);
+    const result = collectFailureCauses({ home, env: {}, days: 7, nowMs: NOW, publicHookIds: PUBLIC });
+    expect(result.now).toEqual({ calls: 1, failed: 1 });
+    expect(result.unclassified).toBe(1);
+    expect(result.pendingChecks).toBe(0);
+    expect(failureLines(result, 7)[0]).toContain("Failed tool calls: 1 of 1 (1000 per 1,000)");
+  });
+
+  it("recognizes pending in the status column before more check fields", () => {
+    expect(classifyFailure("Exit code 8\nbuild\tpending\t0s\t").cause).toBe("pending-checks");
+  });
+
   it("ranks the causes of the last window against the window before", () => {
     const result = collect();
     // The deleted session is not counted, and the pending check is not a failure.

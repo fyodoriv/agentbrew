@@ -146,7 +146,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S25 | one worker per host (Claude, Codex, Kimi) keeps plan tasks moving without the owner starting each one (decisions H1, H2) | `worker_hosts_active` (hosts whose newest `workers.tsv` row is working or done within 2 days; no receipt reads 0) | 3 (DOC: all three hosts have a working row) | ≥ 3 (of 3) | < 2: the worker setup is not paying off, so drop to the hosts that work, record it in `decisions.tsv`, and fix the launch before adding hosts back |
 | S26 | numbers from real sessions move the plan faster than pull-request counts | `dashboard_gauges` (lines of `metrics.sh` that read the viewer, the Mac dashboard or the board) | 0 (2026-12-24) | ≥ 5 | < 3 on 22 January 2027: read the dashboards by hand on the daily page and drop the gauges |
 | S26 | | `refused_calls_pct` (gap G15: tool calls a hook refused, 7 days) | none | ≤ 1 | > 2: fix the hook with the most avoidable refusals before any new hook |
-| S26 | | `queue_wait_p95_s` (gap G01: 95th percentile `heavy-run` wait, 14 days; unreadable when the Mac dashboard does not answer) | none | ≤ 300 | > 600: move more checks to hosted CI |
+| S26 | | `queue_wait_p95_s` (gap G01: first sorted `heavy-run` wait covering at least 95% of runs over 14 days; unreadable when the Mac dashboard does not answer) | none | ≤ 300 | > 600: move more checks to hosted CI |
 | S26 | | `overload_samples_pct` (gap G06: load samples over the limit, 14 days; unreadable when the Mac dashboard does not answer) | none | ≤ 15 | > 30: lower the `heavy-run` slot count |
 | S26 | | `board_uses` (gap G24: real uses in the board trial; reads the day-14 receipt after posts expire; unreadable before day 14 or when the board does not answer) | none | ≥ 10 | < 3: remove the board |
 | S27 | a written limit for each gap turns a dashboard into work | `usage_gaps_open` (`usage-gaps.sh`; a gap that cannot be read counts as open; unreadable when a dashboard or the board does not answer; a removed board, `board-removed` in `decisions.tsv`, is not asked) | 25 of 25 (2026-12-24) | ≤ 0 | > 9 on 8 February 2027: keep the top 5 gaps and close the rest as not worth it |
@@ -323,7 +323,7 @@ These rule checks go in the daily report, not to PostHog.
 
 ### Actions minutes
 
-`node revamp/actions-minutes.mjs` reads the job times of every repo you own through `gh api`.
+`node revamp/actions-minutes.mjs` reads job times through `gh api` for repos you own. Archived private repos still count toward the monthly bill. The report skips archived public repos.
 
 - **Private repos:** billed minutes this month and the forecast for the month end. Each job rounds up to a full minute. Windows counts twice, macOS ten times, self-hosted is free. The forecast uses the faster of the month's pace and the last three days' pace.
 - **Public repos:** job minutes per day. They share 20 job slots.

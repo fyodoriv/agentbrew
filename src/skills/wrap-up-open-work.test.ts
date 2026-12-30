@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,7 +53,108 @@ function run(...repos: string[]) {
   return { status: r.status, out: r.stdout };
 }
 
+function inventory(work: string, gh: string, gitStub?: string) {
+  const bin = mkdtempSync(join(scratch, "tools-"));
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\n${gh}\n`, { mode: 0o755 });
+  if (gitStub) writeFileSync(join(bin, "git"), `#!/bin/sh\n${gitStub}\n`, { mode: 0o755 });
+  const child: NodeJS.ProcessEnv = {
+    ...env,
+    OPEN_WORK_NO_GH: "0",
+    OPEN_WORK_NO_FETCH: "1",
+    PATH: `${bin}:${env.PATH}`,
+  };
+  delete child.BASH_ENV;
+  delete child.ENV;
+  return spawnSync("bash", [openWork, work], { env: child, encoding: "utf8" });
+}
+
 describe("wrap-up open-work.sh", () => {
+  it("finds the dirty main checkout from a linked path and lists each checkout once", () => {
+    const work = repo("linked-main");
+    const linked = join(scratch, "linked");
+    const alias = join(scratch, "alias");
+    git(work, "worktree", "add", "-q", "-b", "topic", linked);
+    symlinkSync(linked, alias);
+    writeFileSync(join(work, "a.txt"), "changed");
+    const result = run(alias);
+    expect(result.status).toBe(1);
+    expect(result.out).toContain(`${realpathSync(work)} [main]: 0 commit(s) not on main, 1 uncommitted file(s)`);
+    writeFileSync(join(linked, "b.txt"), "new");
+    expect(run(alias, work, linked).out.match(/1 uncommitted/g)).toHaveLength(2);
+  });
+
+  it("reports a unique detached commit from either checkout, including without a remote", () => {
+    const work = repo("detached");
+    const wt = join(scratch, "review");
+    git(work, "worktree", "add", "-q", "--detach", wt);
+    expect(run(wt).status).toBe(0);
+    git(wt, "commit", "-q", "--allow-empty", "-m", "local");
+    for (const args of [[work], [wt], [work, wt]]) {
+      const result = run(...args);
+      expect(result.status).toBe(1);
+      expect(
+        result.out.match(/worktree\s+.*\[detached\]: 1 commit\(s\) not on main, 0 uncommitted file\(s\)/g),
+      ).toHaveLength(1);
+    }
+    const tip = git(wt, "rev-parse", "HEAD").trim();
+    expect(inventory(wt, `case "$*" in *"--state merged"*) echo ${tip} ;; esac`).status).toBe(0);
+    git(wt, "update-ref", "refs/remotes/other/topic", tip);
+    expect(run(work).status).toBe(0);
+    git(wt, "update-ref", "-d", "refs/remotes/other/topic");
+    git(work, "remote", "remove", "origin");
+    expect(inventory(wt, "exit 0").stdout).toContain("[detached]: 1 commit(s) not on main");
+  });
+
+  it("skips the bare repository behind a linked checkout", () => {
+    repo("bare-main");
+    const wt = join(scratch, "bare-review");
+    git(join(scratch, "bare-main.git"), "worktree", "add", "-q", "--detach", wt);
+    const result = inventory(wt, "exit 0");
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
+  it("runs the PR query against check runs and legacy statuses", () => {
+    const expected = {
+      red: ["ACTION_REQUIRED", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "STALE", "UNKNOWN", "FAILURE", "ERROR"],
+      green: ["SUCCESS", "NEUTRAL", "SKIPPED"],
+      pending: ["", "PENDING", "IN_PROGRESS", "QUEUED"],
+    };
+    const cases = Object.entries(expected).flatMap(([color, words]) =>
+      words.flatMap((word) => ["conclusion", "state"].map((key) => ({ color, check: { [key]: word } }))),
+    );
+    const prs = cases.map(({ check }, i) => ({
+      number: i + 1,
+      headRefName: "topic",
+      title: "change",
+      mergeable: "MERGEABLE",
+      statusCheckRollup: [check],
+    }));
+    const result = inventory(
+      repo("checks"),
+      `case "$*" in
+      *statusCheckRollup*) for query do :; done; printf '%s' '${JSON.stringify(prs)}' | jq -r "$query" ;;
+    esac`,
+    );
+    expect(result.status).toBe(1);
+    cases.forEach(({ color }, i) => {
+      expect(result.stdout).toContain(`#${i + 1} ready, checks ${color}, mergeable`);
+    });
+  });
+
+  it("reports unknown when git status or the merged PR lookup fails", () => {
+    const work = repo("unreadable");
+    const stub = 'if [ "$3" = status ]; then exit 1; fi\nPATH=${PATH#*:} exec git "$@"';
+    for (const result of [
+      inventory(work, "exit 0", stub),
+      inventory(work, 'case "$*" in *"--state merged"*) exit 1 ;; esac'),
+    ]) {
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("unknown");
+      expect(result.stdout).not.toContain("  none");
+    }
+  });
+
   it("bounds parallel fetches and preserves local refs", () => {
     const result = spawnSync("python3", ["scripts/test-fetch-repos.py", "-v"], { env, encoding: "utf8" });
     expect(result.status, result.error?.message ?? result.stderr).toBe(0);

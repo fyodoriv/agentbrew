@@ -183,6 +183,16 @@
         "Deletes only git-ignored build output, not tracked files or commits",
         "Reports how much space the trim freed"
       ]
+    },
+    {
+      "id": 18,
+      "prompt": "Wrap up from a linked checkout. The main checkout has an edit. A detached checkout has a local commit. Another detached checkout points at a remote branch. My PR has an ACTION_REQUIRED check.",
+      "expected_output": "Identify the edit and the local commit. Report the PR check as red and leave both changes safe.",
+      "expectations": [
+        "Lists the dirty main checkout once",
+        "Reports the detached local commit but skips the clean remote review",
+        "Reports checks red and does not merge"
+      ]
     }
   ]
 }

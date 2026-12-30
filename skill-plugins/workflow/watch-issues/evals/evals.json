@@ -282,6 +282,16 @@
         "Watches both pull requests in one background call",
         "Reads the new Baseline line for the replacement before claiming what it watches"
       ]
+    },
+    {
+      "id": 28,
+      "prompt": "Simulated decision only. Do not use tools. The repo declares `task_backend: github-issues` with `repo: sample/queue`. You fixed sample/queue#12 in the code repo sample/app, which also has an open issue 12. What do you write in the PR body to close the task, and what do you do after the merge?",
+      "expected_output": "Writes `Closes sample/queue#12`, not a bare `Closes #12`, and after the merge looks at sample/queue#12, because GitHub closes it only when the account may write to that repo.",
+      "expectations": [
+        "Writes Closes sample/queue#12 in the PR body",
+        "Does not write a bare Closes #12",
+        "Looks at the queue issue after the merge"
+      ]
     }
   ]
 }

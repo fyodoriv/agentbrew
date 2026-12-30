@@ -168,12 +168,23 @@ scaffold_with_copier() {
     rendered="$out/r/$rel"
     # Give the generated command its final name before checking for an existing file.
     if [ "$rel" = commands/start.md ]; then rel="commands/$name.md"; fi
-    if [ -e "$dir/$rel" ] || [ -L "$dir/$rel" ]; then echo "kept    $rel"; continue; fi
+    if [ -e "$dir/$rel" ] || [ -L "$dir/$rel" ]; then
+      echo "kept    $rel"
+      if [ -L "$dir/$rel" ] && [ ! -e "$dir/$rel" ]; then echo "$rel" >>"$out/dangling"; fi
+      continue
+    fi
     mkdir -p "$(dirname "$dir/$rel")"
     [ -L "$rendered" ] || [ "$rel" = .copier-answers.yml ] || collapse "$rendered"
     mv "$rendered" "$dir/$rel"
+    echo "$rel" >>"$out/made"
     echo "created $rel"
   done
+  # Checked after the loop: a kept link can point at a file that this run made.
+  if [ -f "$out/dangling" ]; then
+    while IFS= read -r rel; do
+      [ -e "$dir/$rel" ] || echo "note: $rel -> $(readlink "$dir/$rel") is a link to a missing file; kept"
+    done <"$out/dangling"
+  fi
   [ "$mode" = local ] && echo "note: template is not in git; 'copier update' will not work for this repo"
   portable_outputs "$mode"
   return 0
@@ -183,7 +194,8 @@ portable_outputs() {
   # An installed skill copy can hold CLAUDE.md as an absolute symlink into the template
   # cache, and Copier records the local template path. Both break or leak in a pushed
   # repo: point CLAUDE.md at AGENTS.md, and drop the local path when it cannot update anyway.
-  if [ -L "$dir/CLAUDE.md" ] && [ "$(readlink "$dir/CLAUDE.md")" != AGENTS.md ]; then
+  # Only a link that this run made: one that was there before is the person's own.
+  if grep -qx CLAUDE.md "$out/made" 2>/dev/null && [ -L "$dir/CLAUDE.md" ] && [ "$(readlink "$dir/CLAUDE.md")" != AGENTS.md ]; then
     ln -sfn AGENTS.md "$dir/CLAUDE.md"; echo "fixed   CLAUDE.md -> AGENTS.md"
   fi
   if [ "${1:-}" = local ] && [ -f "$dir/.copier-answers.yml" ] && grep -q '^_src_path: /' "$dir/.copier-answers.yml"; then

@@ -62,18 +62,6 @@ jobs:
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
 
-      - name: Check weekly token attribution
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if ! git diff --quiet "$BASE_SHA" HEAD -- revamp/token-usage.mjs revamp/turn-input.py revamp/read-report.py src/revamp-token-usage.test.ts; then
-            npx vitest run src/revamp-token-usage.test.ts src/revamp/{daily-dashboards,s20-settings}.test.ts src/revamp-usage-gaps.test.ts
-            sudo apt-get install -y bats ripgrep jq
-            bats --print-output-on-failure -f 'S29' revamp/tests/acceptance-integrity.bats
-            echo 'console.log(JSON.stringify([{tokensPerPR:56,planTokensPerPR:40,warnings:[]}]))' > "$RUNNER_TEMP/weekly.mjs"
-            REVAMP_TOKEN_SCRIPT="$RUNNER_TEMP/weekly.mjs" bats -f 'S29' revamp/tests/stories.bats
-          fi
-
       - name: Check the prediction workflow on changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

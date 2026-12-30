@@ -1,5 +1,6 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { swapDirectory } from "../core/swap-directory.js";
 
 export function projectSkillRelativePath(skillName: string): string {
   return join(".agentbrew", "skills", skillName);
@@ -40,4 +41,33 @@ export function copySkillDirectory(
     throw error;
   }
   return true;
+}
+
+/** Keep both trees below a hidden wrapper so an interrupted copy is never a skill. */
+export function replaceCachedSkill(source: string, destination: string): void {
+  const previous = lstatSync(destination, { throwIfNoEntry: false });
+  const name = basename(destination);
+  if (previous?.isSymbolicLink()) throw new Error(`Cannot refresh linked skill ${name}.`);
+  const parent = dirname(destination);
+  mkdirSync(parent, { recursive: true });
+  let staging: string | undefined;
+  let published = false;
+  try {
+    staging = mkdtempSync(join(parent, `.refresh-${name}-`));
+    const next = join(staging, "next");
+    cpSync(source, next, { recursive: true });
+    swapDirectory(next, destination, previous ? join(staging, "previous") : undefined);
+    published = true;
+  } catch (cause) {
+    const current = lstatSync(destination, { throwIfNoEntry: false });
+    if (previous && previous.dev === current?.dev && previous.ino === current.ino) {
+      throw new Error(`Refresh failed. Previous ${name} version kept.`, { cause });
+    }
+    throw cause;
+  } finally {
+    // If rollback itself failed, the backup can be the only working copy.
+    if (staging && (published || !existsSync(join(staging, "previous")))) {
+      rmSync(staging, { recursive: true, force: true });
+    }
+  }
 }

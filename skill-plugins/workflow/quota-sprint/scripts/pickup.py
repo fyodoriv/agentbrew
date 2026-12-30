@@ -49,9 +49,20 @@ def corporate():
     return status == 0
 
 
+class Refused(ValueError):
+    """Orca explicitly rejected the request."""
+
+
 def orca(*args):
-    data = json.loads(command("orca", *args, "--json"))
-    if not data.get("ok"):
+    try:
+        data = json.loads(command("orca", *args, "--json"))
+    except subprocess.CalledProcessError as error:
+        data = json.loads(error.stdout or "")
+        if not isinstance(data, dict) or data.get("ok") is not False:
+            raise
+    if isinstance(data, dict) and data.get("ok") is False:
+        raise Refused(f"orca {args[0]} refused")
+    if not isinstance(data, dict) or data.get("ok") is not True:
         raise ValueError(f"orca {args[0]} failed")
     return data["result"]
 
@@ -108,12 +119,41 @@ def view(repo, number):
     )
 
 
+def worktree_name(receipt):
+    return "pickup-" + re.sub(r"[^A-Za-z0-9._-]+", "-", receipt.name)
+
+
+def recover(receipt):
+    """Match the exact create name in Orca's repo-id::path agent records."""
+    matches = {}
+    for agent in orca("agent", "list")["agents"]:
+        identity = agent.get("worktreeId") if isinstance(agent, dict) else None
+        if not isinstance(identity, str):
+            continue
+        tree = identity.partition("::")[2]
+        if Path(tree).is_absolute() and Path(tree).name == worktree_name(receipt):
+            matches.setdefault(tree, []).append(agent["state"])
+    if len(matches) != 1:
+        return None
+    tree, states = matches.popitem()
+    if not Path(tree).is_dir() or not all(states):
+        return None
+    (receipt / "path").write_text(tree)
+    return any(state not in ("done", "idle") for state in states)
+
+
 def busy(receipt, now):
     """True while this receipt's worker still takes a slot."""
     path = receipt / "path"
-    if not path.is_file():
+    tree = path.read_text().strip() if path.is_file() else ""
+    if not tree:
+        try:
+            active = recover(receipt)
+            if active is not None:
+                return active
+        except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+            pass
         return now - receipt.stat().st_mtime < LOST_RECEIPT_SECONDS
-    tree = path.read_text().strip()
     if not Path(tree).is_dir():
         return False
     try:
@@ -180,7 +220,7 @@ def launch(repo, number, receipt, selector, host, options):
             "--repo",
             f"id:{selector}",
             "--name",
-            f"pickup-{repo.replace('/', '@')}-{number}",
+            worktree_name(receipt),
             "--issue",
             str(number),
             "--surface",
@@ -191,12 +231,13 @@ def launch(repo, number, receipt, selector, host, options):
             "--prompt",
             f"{prompt(repo, number)}\n\n{brief_section(host)}",
         )
-    except subprocess.CalledProcessError as error:
-        # Orca answered and refused: nothing started, so a later run may retry.
-        if '"ok":false' in (error.stdout or "").replace(" ", ""):
-            receipt.rmdir()
+    except Refused:
+        receipt.rmdir()
         raise
-    (receipt / "path").write_text(result["worktree"]["path"])
+    tree = result["worktree"]["path"]
+    if not isinstance(tree, str) or not Path(tree).is_absolute():
+        raise ValueError("missing worktree path")
+    (receipt / "path").write_text(tree)
 
 
 def pickup(state, limit, now):
@@ -239,7 +280,11 @@ def pickup(state, limit, now):
                 break
         try:
             launch(repo, number, receipt, ids.pop(), *host)
-        except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+        except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+            if receipt.is_dir():
+                running += 1
+                print(f"Start not confirmed for {repo}#{number}")
+                continue
             print(
                 f"Could not start a worker for {repo}#{number}: {type(error).__name__}"
             )

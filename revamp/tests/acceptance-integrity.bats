@@ -5989,7 +5989,7 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   metrics_fixture; stub_gh_runner
   export REVAMP_GH_REPOS="fixture/one"
   set_prs 3
-  jq -n '[{databaseId: 11, status: "completed"}, {databaseId: 12, status: "completed"}, {databaseId: 13, status: "in_progress"}]' >"$T/gh-runs.json"
+  jq -n '[{databaseId: 11, attempt: 2, status: "completed"}, {databaseId: 12, attempt: 1, status: "completed"}, {databaseId: 13, status: "in_progress"}]' >"$T/gh-runs.json"
   jq -n '{total_count: 3, jobs: [
     {started_at: "2026-12-01T00:00:00Z", completed_at: "2026-12-01T00:10:00Z"},
     {started_at: "2026-12-01T00:00:00Z", completed_at: "2026-12-01T00:05:00Z"},
@@ -6016,6 +6016,18 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   [ "$(wc -l <"$T/job-reads")" -eq 2 ]
 }
 
+@test "CI runner minutes: refresh a legacy row once and keep the unchanged run" {
+  runner_fixture
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  printf 'fixture/one\t11\t10.00\nfixture/one\t12\t1\t0.00\n' >"$REVAMP_RUNNER_STORE"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
+  grep -Fxq $'fixture/one\t11\t2\t18.00' "$REVAMP_RUNNER_STORE"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
+  [ "$(cat "$T/job-reads")" = 11 ]
+}
+
 @test "CI runner minutes: parallel jobs and retries each count, per merged PR, and a finished run is read once" {
   runner_fixture
   run_metrics --dry-run
@@ -6024,7 +6036,7 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6 and .success_met == false and .pivot_met == false'
   [ "$(sort "$T/job-reads" | tr '\n' ' ')" = "11 12 " ]
   # the store holds numbers only, and a second run reads no job again
-  run grep -qvE '^fixture/one	[0-9]+	[0-9]+\.[0-9]{2}$' "$T/home/.cache/revamp/runner-minutes.tsv"
+  run grep -qvE '^fixture/one	[0-9]+	[0-9]+	[0-9]+\.[0-9]{2}$' "$T/home/.cache/revamp/runner-minutes.tsv"
   [ "$status" -eq 1 ]
   GH_JOBS_FAIL=1 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
@@ -6066,7 +6078,7 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
 
 @test "CI runner minutes: a run whose job list fails with a server error counts its timing, any other failure does not" {
   runner_fixture
-  jq '. + [{databaseId: 14, status: "completed"}]' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
+  jq '. + [{databaseId: 14, attempt: 1, status: "completed"}]' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
   touch "$T/jobs-14.5xx"
   # no timing answer either: unreadable, never a partial sum
   run_metrics --dry-run

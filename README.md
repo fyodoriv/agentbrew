@@ -406,7 +406,7 @@ If another gate runs a check, [set `deploy_only` in the machine hook overlay](do
 
 **Worker models.** `agentbrew config set implementerModel <id>` changes which model writes code. See [worker models](docs/worker-models.md).
 
-**Refresh a known source.** `agentbrew install <url>` refreshes the skills owned by that source. If a later source in `state.yaml` also lists a skill as installed, agentbrew keeps the later source's copy.
+**Refresh a known source.** `agentbrew install <url>` refreshes the skills owned by that source. If a later remote source in `state.yaml` also lists a skill as installed, agentbrew keeps the later source's copy.
 
 **Preview an install.** Add `--dry-run` to see what agentbrew would install without writing files or updating configuration. This also works for registered skills and MCP servers added with `install <name> -- <command>` or `@scope/package`.
 

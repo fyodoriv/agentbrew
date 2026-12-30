@@ -35,6 +35,7 @@ import { homedir } from "node:os";
 import { performStreamableHttpHandshake, StreamableHttpError } from "../memory/mcp-client.js";
 import { installCorporateTrust } from "./corporate-tls.js";
 import { fromCanonical, toCanonical } from "./env-vars.js";
+import { performSseHandshake } from "./probe-sse.js";
 
 /**
  * Minimal spec the probe needs from an MCP server config. Looser than
@@ -48,6 +49,7 @@ export interface McpProbeSpec {
   args?: readonly string[];
   env?: Record<string, string>;
   url?: string;
+  transport?: "sse";
   headers?: Record<string, string>;
 }
 
@@ -205,7 +207,8 @@ async function probeHttpMcpServer(
   // remote MCP into `fetch failed`, which is indistinguishable from an outage.
   installCorporateTrust();
   try {
-    const handshake = await performStreamableHttpHandshake({
+    const connect = spec.transport === "sse" ? performSseHandshake : performStreamableHttpHandshake;
+    const handshake = await connect({
       url: spec.url,
       headers: resolveProbeHeaders(spec.headers),
       timeoutMs: options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
@@ -332,10 +335,7 @@ export async function probeMcpServer(
   const t0 = Date.now();
   const timeoutMs = options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
 
-  // URL transports use the same Streamable HTTP discovery contract as the
-  // managed memory daemon. Keep them in the regular result stream so health,
-  // heal, and snapshot reporting can see failures instead of treating them as
-  // an unprobed configuration.
+  // Use the configured transport. The URL path does not identify the protocol.
   if (spec.url && !spec.command) {
     return probeHttpMcpServer(name, agent, spec, options, t0);
   }
@@ -714,6 +714,7 @@ function probeSpecKey(name: string, spec: McpProbeSpec): string {
     spec.args ?? [],
     sortedEntries(spec.env),
     spec.url ?? null,
+    spec.transport ?? "http",
     sortedEntries(spec.headers),
   ]);
 }

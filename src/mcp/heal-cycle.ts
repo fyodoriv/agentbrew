@@ -91,7 +91,7 @@ function readMcpServersForAgent(agentName: string): ProbeSurface | undefined {
     const servers = raw[def.mcpKey ?? "mcpServers"];
     return {
       agent: agentName,
-      servers: normalizeMcpProbeServerMap(servers),
+      servers: normalizeMcpProbeServerMap(servers, agentName),
     };
   } catch (error) {
     logSkipped(`mcp-heal/read ${configPath}`, error);

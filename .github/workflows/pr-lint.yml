@@ -98,3 +98,22 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
+
+      - name: Check Gemini HTTP and SSE probe regressions
+        if: github.event.pull_request.draft && github.head_ref == 'fix/gemini-http-sse-probe'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Exercise the new cases on the base before checking all direct callers.
+          files=(src/mcp/{adapters,env-vars,mcp,probe,probe-spec}.ts)
+          git restore --source="$BASE_SHA" --worktree -- "${files[@]}"
+          for case in "writes Gemini HTTP" "probes a recorded SSE"; do
+            if npx vitest run src/commands/mcp-sse-transport.test.ts src/mcp/probe-sse.test.ts -t "$case" --reporter=json --outputFile="$RUNNER_TEMP/red.json"; then
+              echo "Unexpected pass on base for $case"
+              exit 1
+            fi
+            jq -e --arg name "$case" '.testResults[].assertionResults[] | select(.status == "failed" and (.title | startswith($name))) | .failureMessages' "$RUNNER_TEMP/red.json"
+          done
+          git restore --source=HEAD --worktree -- "${files[@]}"
+          mapfile -t callers < <(git grep -lE 'JsonAdapter|toEntry\(|entriesMatch\(|applyUpdate\(|applyEntryUpdate|extractServersFromJson|discoverServers\(|discoverMcpServers|getAdapter\(|probeMcpServer|probeAllServers|normalizeMcpProbe|buildMcpProbeSurfaces|runMcpHealCycle|runProbe\(' -- '*.test.ts' '*.test.tsx')
+          npx vitest run "${callers[@]}"

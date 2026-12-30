@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INSTALLED_SKILLS_DIR } from "../paths.js";
@@ -10,8 +10,8 @@ import { expandHome } from "../utils.js";
 import { findInAllSources, install } from "./install.js";
 
 /** A local git repo that stands in for a team overlay skill source (no network). */
-function makeTeamSkillRepo(): string {
-  const repo = mkdtempSync(join(tmpdir(), "agentbrew-team-url-"));
+function makeTeamSkillRepo(scout?: string): string {
+  const repo = mkdtempSync(join(homedir(), "agentbrew-team-url-"));
   const skill = (name: string, extra: string) => {
     mkdirSync(join(repo, "skills", name), { recursive: true });
     writeFileSync(
@@ -21,6 +21,7 @@ function makeTeamSkillRepo(): string {
   };
   skill("team-alpha", "recommended: true\n");
   skill("team-beta", "");
+  if (scout) skill("scout", `version: ${scout}\n`);
   const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env, stdio: "pipe" });
   git("init", "-q", "-b", "main");
@@ -58,5 +59,33 @@ describe("agentbrew install <git-url-of-team-source> (follow-up to #295)", () =>
     expect(findInAllSources(after, "team-beta")).toHaveLength(1);
     expect(existsSync(join(expandHome(INSTALLED_SKILLS_DIR), "team-alpha", "SKILL.md"))).toBe(true);
     expect(existsSync(join(expandHome(INSTALLED_SKILLS_DIR), "team-beta"))).toBe(false);
+  });
+
+  it("keeps scout from the later source and refreshes the first source's own skill", async () => {
+    const first = makeTeamSkillRepo("first");
+    const later = makeTeamSkillRepo("later");
+    const sources = [first, later].map((repo) => ({
+      url: `file://${repo}`,
+      type: "url" as const,
+      skillsInstalled: repo === first ? ["scout", "team-beta"] : ["scout"],
+      availableItems: [],
+      addedAt: "2026-01-01T00:00:00.000Z",
+      indexedAt: new Date().toISOString(),
+      origin: "user" as const,
+    }));
+    saveState({ agents: [], mcpServers: [], catalogVersion: "0.1.0", sources } as AgentBrewState);
+    const installed = expandHome(INSTALLED_SKILLS_DIR);
+    const scout = join(installed, "scout", "SKILL.md");
+    const own = join(installed, "team-beta", "SKILL.md");
+    mkdirSync(join(installed, "scout"), { recursive: true });
+    mkdirSync(join(installed, "team-beta"), { recursive: true });
+    copyFileSync(join(later, "skills", "scout", "SKILL.md"), scout);
+    writeFileSync(own, "stale");
+    const before = readFileSync(scout, "utf8");
+
+    await install(sources[0].url);
+
+    expect(readFileSync(own, "utf8")).toBe(readFileSync(join(first, "skills", "team-beta", "SKILL.md"), "utf8"));
+    expect(readFileSync(scout, "utf8")).toBe(before);
   });
 });

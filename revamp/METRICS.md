@@ -438,6 +438,19 @@ Add each once. The agent and model totals are separate views of that sum.
 Mean context estimates input per tool call by dividing the first three kinds
 by the stats report's tool count. It is a ratio, not a per-request trace.
 
+S29 still compares all tokens per merged PR with 13 million. The daily
+report adds the following figures for context. They never change the verdict.
+
+- `planTokensPerPR` divides tokens from the selected repositories by the
+  same merge count. Use the launch folder, falling back to the recorded
+  working folder. Match checkout names and worker paths even after removal.
+- `otherShare` is the fraction of all tokens from other identified projects.
+  The daily report shows it as a percentage.
+- `notKnownTokens` includes unmatched folders and any shortfall against
+  the daily total. Above 10% for a week, the plan figure is unknown.
+  The command explains why. If the archive exceeds the daily total, the
+  breakdown is unavailable. Only counts and shares leave the reader.
+
 `meanInputPerTurn` reports the mean recorded input context per assistant
 turn for each agent in each week. It reads positive context counts from
 the local AgentsView archive in read-only mode. Claude can split a turn

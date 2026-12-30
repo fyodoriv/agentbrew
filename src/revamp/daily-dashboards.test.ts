@@ -277,6 +277,18 @@ describe("daily report dashboards block", () => {
     expect(listed.stdout).not.toMatch(/Group ID|unlisted-rule|unlisted-agent/);
   });
 
+  it("keeps both S29 counts on the saved line and refuses extra text", () => {
+    const t = setup();
+    writeFileSync(
+      join(t.root, "revamp", "token-usage.mjs"),
+      "console.log(JSON.stringify([{tokensPerPR:56,planTokensPerPR:39.5,otherShare:0.2,notKnownTokens:10,warnings:[]}]))",
+    );
+    const block = t.block();
+    expect(block).toContain("Tokens per merged PR (7 days): 56 (plan 40, other 20.0%, not known 10)");
+    expect(t.save(block.replace("plan 40", "plan hidden")).status).not.toBe(0);
+    expect(t.save(block).status).toBe(0);
+  });
+
   it("prints numbers and rule names only and copies them from the saved page into the receipt", () => {
     const t = setup({ tokens: 12345678.5 });
     t.seed();

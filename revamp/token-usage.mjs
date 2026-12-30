@@ -324,7 +324,24 @@ async function receipt(range) {
 }
 
 function readTurns(ranges, folders) {
-  return read("python3", ["-I", turnReader, JSON.stringify({ ranges, folders }), ...publicNames.agent]);
+  const selected = !folders && allowed ? repos.map((repo) => repo.split("/")[1]) : undefined;
+  return read("python3", ["-I", turnReader, JSON.stringify({ ranges, folders, repos: selected }), ...publicNames.agent]);
+}
+
+function projectCounts({ total, tokensPerPR, merged }, projects) {
+  const missing = { planTokensPerPR: null, otherShare: null, notKnownTokens: null };
+  if (!count(total) || !projects) return missing;
+  const { plan, other, unknown } = projects;
+  if (![plan, other, unknown].every(count) || plan + other + unknown > total) {
+    return { ...missing, planReason: "Project counts disagree with the weekly total." };
+  }
+  // Any daily usage without a matching record is also unassigned.
+  const notKnownTokens = total - plan - other;
+  const shares = { otherShare: total ? other / total : 0, notKnownTokens };
+  if (notKnownTokens * 10 > total) {
+    return { planTokensPerPR: null, ...shares, planReason: "Project not known for more than 10% of tokens." };
+  }
+  return { planTokensPerPR: tokensPerPR === null ? null : plan / merged, ...shares };
 }
 
 function weeklyRanges() {
@@ -346,6 +363,7 @@ async function weekly() {
   const usage = await addEmptyDays(daily);
   const weeks = [week(0, usage, recent, countMerges(counts, 0)), week(7, usage, prior, countMerges(counts, 1))];
   for (const [i, w] of weeks.entries()) {
+    Object.assign(w, projectCounts(w, means?.[i]?.projects));
     w.meanInputPerTurn = w.total === null ? null : (means?.[i]?.meanInputPerTurn ?? null);
     w.warnings.push(...mergeReasons(counts));
   }

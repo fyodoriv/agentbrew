@@ -2,8 +2,59 @@
 from datetime import date, timedelta
 import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
+
+
+def project(folder, repos):
+    # G05 worker names survive checkout removal. Never probe a launch path.
+    if not folder or not folder.startswith("/") or ".." in folder.split("/"):
+        return "unknown"
+    worker = re.search(r"/orca/workspaces/([^/]+)/(?:sprint|finish|fin[0-9]+|audit|review)-[^/]+", folder)
+    checkout = re.search(r"/apps/(?:tooling/)?([^/]+)", folder)
+    if worker:
+        name = worker[1]
+    elif checkout and checkout[1] == "wt":
+        leaf = folder[checkout.end() + 1:].split("/")[0]
+        return "plan" if any(leaf == r or leaf.startswith(r + "-") for r in repos) else "unknown"
+    elif checkout:
+        name = checkout[1]
+    else:
+        return "unknown"
+    return "plan" if name in repos else "other"
+
+
+def attribution(db, period, repos):
+    bounds = (period["from"], (date.fromisoformat(period["through"]) + timedelta(days=1)).isoformat())
+    totals = dict(plan=0, other=0, unknown=0)
+    # Match session-cost.py's message identity and the daily report's token kinds.
+    seen = set()
+    fields = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+    if any(row[1] == "token_usage" for row in db.execute("pragma table_info(messages)")):
+        for folder, message, request, raw in db.execute("""
+            select coalesce(nullif(s.start_cwd,''),s.cwd), m.claude_message_id,
+                   m.claude_request_id, m.token_usage
+            from messages m join sessions s on s.id=m.session_id
+            where m.timestamp >= ? and m.timestamp < ? and s.deleted_at is null
+              and m.token_usage != '' and m.model != '' and m.model != '<synthetic>'
+        """, bounds):
+            usage = json.loads(raw)
+            if not usage or (message and (message, request) in seen):
+                continue
+            if message:
+                seen.add((message, request))
+            totals[project(folder, repos)] += sum(usage.get(k, 0) for k in fields)
+    if db.execute("select 1 from sqlite_master where name='usage_events'").fetchone():
+        for folder, tokens in db.execute("""
+            select coalesce(nullif(s.start_cwd,''),s.cwd),
+                   sum(e.input_tokens + e.cache_creation_input_tokens + e.cache_read_input_tokens + e.output_tokens)
+            from usage_events e join sessions s on s.id=e.session_id
+            where e.occurred_at >= ? and e.occurred_at < ? and s.deleted_at is null
+            group by s.id
+        """, bounds):
+            totals[project(folder, repos)] += tokens
+    return totals
 
 
 def readings(db, period, folders, agents):
@@ -50,4 +101,15 @@ if __name__ == "__main__":
     request = json.loads(sys.argv[1])
     with sqlite3.connect(archive.as_uri() + "?mode=ro", uri=True) as db:
         db.execute("begin")
-        print(json.dumps([readings(db, r, request.get("folders"), sys.argv[2:]) for r in request["ranges"]]))
+        results = []
+        for period in request["ranges"]:
+            row = readings(db, period, request.get("folders"), sys.argv[2:])
+            if request.get("repos"):
+                row = row or {}
+                try:
+                    row["projects"] = attribution(db, period, request["repos"])
+                except (sqlite3.Error, TypeError, ValueError, AttributeError):
+                    # Optional evidence must not invalidate the original turn means.
+                    row["projects"] = None
+            results.append(row)
+        print(json.dumps(results))

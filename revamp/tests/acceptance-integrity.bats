@@ -9029,6 +9029,18 @@ SH
   [ "$status" -eq 2 ]
 }
 
+@test "S29 shows plan cost but only the original number sets the verdict" {
+  export REVAMP_TOKEN_SCRIPT="$T/token-usage.mjs"
+  echo 'console.log(JSON.stringify([{tokensPerPR:13000001,planTokensPerPR:40,warnings:[]}]))' > "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"13000001 tokens per merged PR"*'plan 40'* ]]
+  echo 'console.log(JSON.stringify([{tokensPerPR:13000000,planTokensPerPR:null,warnings:[]}]))' > "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"13000000 tokens per merged PR"*'plan unknown'* ]]
+}
+
 @test "S29 yesterday alone cannot hide an earlier missing active day" {
   export HOME="$T/home"
   export REVAMP_TOKEN_REPOS=fyodoriv/agentbrew REVAMP_TOKEN_SCRIPT="$REAL_DIR/token-usage.mjs"

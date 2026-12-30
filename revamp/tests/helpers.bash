@@ -2833,12 +2833,17 @@ skill_gain_points() {
 }
 
 story_S29() {
-  local report n
+  local report n plan
   report="$(node "${REVAMP_TOKEN_SCRIPT:-$REVAMP_DIR/token-usage.mjs}" --json 2>/dev/null)" || {
     incomplete "cannot read weekly token use"; return
   }
   n="$(jq -er '.[0] | select(.warnings == []) | .tokensPerPR | numbers | select(. >= 0) | ceil' <<<"$report" 2>/dev/null)" || {
     incomplete "weekly evidence missing or stale. Check node revamp/token-usage.mjs"; return
   }
-  [ "$n" -le 13000000 ] || red "$n tokens per merged PR in the last week (limit 13000000)"
+  plan="$(jq -r '.[0].planTokensPerPR | if type == "number" and . >= 0 then ceil else "unknown" end' <<<"$report")"
+  if [ "$n" -gt 13000000 ]; then
+    red "$n tokens per merged PR in the last week (limit 13000000, plan $plan)"
+  else
+    echo "$n tokens per merged PR in the last week (plan $plan)"
+  fi
 }

@@ -340,7 +340,7 @@ folder.mkdir()
 db = sqlite3.connect(folder/"sessions.db")
 db.executescript("""
 create table sessions(id,agent,deleted_at,start_cwd,cwd);
-create table messages(id,session_id,role,timestamp,context_tokens,claude_message_id);
+create table messages(id,session_id,role,timestamp,context_tokens,claude_message_id,claude_request_id,model,token_usage);
 create table usage_events(session_id,occurred_at,input_tokens,cache_creation_input_tokens,cache_read_input_tokens,output_tokens);
 insert into sessions values
  (1,'codex',null,'/fixture/apps/tooling/agentbrew/src','/fixture/changed'),
@@ -348,8 +348,12 @@ insert into sessions values
  (3,'codex',null,'/fixture/apps/agentbrew-extra',null),
  (4,'codex',null,'/fixture/vanished',null),
  (5,'codex','deleted','/fixture/apps/agentbrew',null);
+insert into messages values
+ (1,1,'assistant','${date(7)}',40,'a','b','hidden',
+ '{"input_tokens":20,"cache_creation_input_tokens":10,"cache_read_input_tokens":10,"output_tokens":10}');
+insert into messages select 2,session_id,role,timestamp,context_tokens,claude_message_id,claude_request_id,model,token_usage from messages;
 insert into usage_events values
- (1,'${date(7)}',20,10,10,10),(2,'${date(1)}',6,4,12,8),
+ (2,'${date(1)}',6,4,12,8),
  (3,'${date(1)}',2,0,12,8),(4,'${date(1)}',0,0,8,2),
  (5,'${date(1)}',99,0,0,0),(1,'${date(0)}',99,0,0,0),
  (4,'${date(8)}',77,14,42,28);

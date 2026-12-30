@@ -1,6 +1,6 @@
 /** Issue 2682: the pickup of from-work-machine issues, with stub gh and orca. */
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -63,11 +63,17 @@ if (verb === "account list") ok({ rateLimits: {
   claude: { ...meter(process.env.STUB_USED || 10), extraUsage: process.env.STUB_EXTRA ? {} : undefined },
   codex: meter(process.env.STUB_CODEX_USED || 10) } });
 else if (verb === "agent models") ok({ models: [{ id: "claude-sonnet-5-6" }] });
-else if (verb === "agent list") ok({ agents: [{ state: process.env.STUB_AGENT_STATE || "working" }] });
+else if (verb === "agent list") ok({ agents: process.env.STUB_MISSING ? [] : [{
+  worktreeId: "r0::" + process.env.HOME + "/pickup-me-demo-4", state: process.env.STUB_AGENT_STATE || "working" }] });
 else if (verb === "repo list") ok({ repos: ["me/demo", "someone/tool"].map((repo, i) =>
   ({ id: "r" + i, gitRemoteIdentity: { canonicalKey: "github.com/" + repo } })) });
 else { fs.appendFileSync(${JSON.stringify(started)}, a.join(" ") + "\\n");
-  const tree = ${JSON.stringify(home)} + "/wt-" + a[a.indexOf("--issue") + 1];
+  const tree = ${JSON.stringify(home)} + "/" + a[a.indexOf("--name") + 1].replace(/[^A-Za-z0-9._-]+/g, "-");
+  if (tree.endsWith("-4") && process.env.STUB_REPLY) {
+    if (process.env.STUB_REPLY === "refused") { console.log('{"ok":false}'); process.exitCode = 1; }
+    else { fs.mkdirSync(tree); if (process.env.STUB_REPLY === "cut") console.log('{"ok":false,'); }
+    return;
+  }
   fs.mkdirSync(tree); ok({ worktree: { path: tree } }); }`,
   );
   stub(bin, "claude", "");
@@ -79,6 +85,7 @@ else { fs.appendFileSync(${JSON.stringify(started)}, a.join(" ") + "\\n");
   { key: "implementerModel", value: "claude-sonnet-5-6" }, { key: "implementerEffort", value: "medium" }] }));`,
   );
   vi.stubEnv("HOME", home);
+  vi.stubEnv("PICKUP_STATE_DIR", join(home, ".local/state/agentbrew/work-machine-pickup"));
   vi.stubEnv("XDG_CONFIG_HOME", join(home, ".config"));
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   vi.stubEnv("BASH_ENV", undefined);
@@ -119,6 +126,47 @@ describe("work-machine pickup", () => {
     expect(lines.at(-1)).toBe("Work-machine pickup: started 0, running 2/2");
     expect(run({ workMachinePickup: "on", workMachinePickupWorkers: "3" })).toBe("ran");
     expect(launched()).toEqual([4, 5, 6]);
+  });
+
+  it("counts a late start for three runs and releases it on idle", { timeout: stubbedPickupTimeoutMs }, () => {
+    const { run, launched, lines, home, calls } = fixture();
+    const one = { workMachinePickup: "on", workMachinePickupWorkers: "1" } as const;
+    vi.stubEnv("STUB_REPLY", "late");
+    for (let pass = 0; pass < 3; pass++) {
+      expect(run(one)).toBe("ran");
+      expect(launched()).toEqual([4]);
+      expect(lines.at(-1)).toContain("running 1/1");
+    }
+    expect(lines).toContain("Start not confirmed for me/demo#4");
+    expect(readFileSync(join(process.env.PICKUP_STATE_DIR!, "me@demo-4/path"), "utf8")).toBe(
+      join(home, "pickup-me-demo-4"),
+    );
+    expect(calls()).toContain("--name pickup-me-demo-4 ");
+    vi.stubEnv("STUB_AGENT_STATE", "idle");
+    expect(run(one)).toBe("ran");
+    expect(launched()).toEqual([4, 5]);
+  });
+
+  it("expires an unresolved cut reply after six hours without retrying", { timeout: stubbedPickupTimeoutMs }, () => {
+    const { run, launched } = fixture();
+    const one = { workMachinePickup: "on", workMachinePickupWorkers: "1" } as const;
+    vi.stubEnv("STUB_REPLY", "cut");
+    vi.stubEnv("STUB_MISSING", "1");
+    run(one);
+    run(one);
+    expect(launched()).toEqual([4]);
+    const past = Date.now() / 1000 - 21601;
+    utimesSync(join(process.env.PICKUP_STATE_DIR!, "me@demo-4"), past, past);
+    expect(run(one)).toBe("ran");
+    expect(launched()).toEqual([4, 5]);
+  });
+
+  it("reuses a clearly refused slot immediately", { timeout: stubbedPickupTimeoutMs }, () => {
+    const { run, launched } = fixture();
+    vi.stubEnv("STUB_REPLY", "refused");
+    expect(run({ workMachinePickup: "on", workMachinePickupWorkers: "1" })).toBe("ran");
+    expect(launched()).toEqual([4, 5]);
+    expect(existsSync(join(process.env.PICKUP_STATE_DIR!, "me@demo-4"))).toBe(false);
   });
 
   it("starts nothing without usage room", { timeout: stubbedPickupTimeoutMs }, () => {

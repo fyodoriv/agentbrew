@@ -152,6 +152,11 @@ workMachinePickup on` is set. It uses this skill's usage readers and starts no
 worker at 95% of a window or with an unreadable meter. Codex and Kimi also get
 no worker at their [stop line](#stop-lines-outside-a-sprint).
 
+A refused start frees its slot. A missing or unreadable reply reserves the
+slot. The next pickup looks for the named worktree in the Orca agent list.
+An idle or done worker frees the slot. If pickup cannot identify the worker
+within six hours, it frees the slot and keeps the issue marked as attempted.
+
 ## Manual weekly sprint
 
 Run these steps as the coordinator. Use the scripts relative to this skill. Start about 90 minutes before the weekly reset. Keep a single coordinator for the run.
@@ -194,6 +199,11 @@ Tick answers waiting chats once per full question hash with a fixed scope policy
 At the checkpoint, pause requests a draft PR with exact remaining steps under `## Pending`. Workers end with STOPPED for unfinished work or WRAPPED for completed work. A refused send never skips later workers: pause and broadcast finish the whole loop, then exit 1 and name each failed worker. Rerun pause to retry only those. Pace logs `Pause incomplete` and keeps pausing the other runs. Inspect acknowledgments and run `bash scripts/sprint.sh collect` for branch, dirty files and PR state. Report missing worktrees, local changes and blocked gates to the coordinator.
 
 Effort is fixed at launch. After reset, leave workers paused or run `RESUME_EFFORT=low bash scripts/sprint.sh resume`. It sends a CONTINUATION brief in a fresh chat in each confirmed unfinished worktree. The brief points to git status, git log and the PR's pending steps. If Orca still shows working after STOPPED, wait briefly for the checkpoint turn receipt. Leave an unconfirmed worker paused. Closing a terminal cannot stop a chat.
+
+If pause or resume reports `Pause not confirmed`, inspect the chat before
+repairing `paused.tmp` or an unreadable `paused` receipt. Both commands skip
+that worker and exit with status 1. They do not repeat the checkpoint.
+Both `STOPPED` and `WRAPPED` end the need to pause, and `resume` continues a `STOPPED` worker once it is idle, waiting or done, even with a damaged receipt.
 
 An uncertain answer in answers/ needs manual reconciliation before retry. A lost create or resume receipt leaves a reservation under workers/. Inspect the worktree and chat in Orca before repairing it. Automatic pacing gives each sprint call 180 seconds. On a timeout it sends SIGTERM, then SIGKILL after 10 seconds, and removes the `lock/` the call left, and a failed run never stops the pause or reap of the other runs: pacing reports the failed run names and ends with "Quota check incomplete" after the other runs are handled. If a coordinator dies holding lock/, verify its command and child sends have ended before removing that empty directory. Keep the sprint directory until every PR and local change has a recorded disposition. Report results with the quota samples, PR links, CI state and first remaining step.
 

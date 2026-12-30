@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { extractServersFromJson } from "./mcp.js";
 import { probeAllServers, probeMcpServer } from "./probe.js";
 import { normalizeMcpProbeServerMap } from "./probe-spec.js";
@@ -107,4 +107,64 @@ it("keeps a Gemini authentication challenge without falling back", async () => {
   });
   expect(result.status).toBe("needs_auth");
   expect(methods).toEqual(["POST"]);
+});
+
+it.each(["405", "timeout"])("keeps HTTP 500 when Gemini SSE fallback ends in %s", async (failure) => {
+  const { s } = normalizeMcpProbeServerMap({ s: { url } }, "gemini-cli");
+  const methods: string[] = [];
+  vi.useFakeTimers();
+  try {
+    const pending = probeMcpServer("s", "gemini-cli", s, {
+      timeoutMs: 100,
+      fetchImpl: async (_, init) => {
+        methods.push(init?.method ?? "GET");
+        if (init?.method === "POST") {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          return new Response(null, { status: 500 });
+        }
+        if (failure === "405") return new Response(null, { status: 405 });
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    const result = await pending;
+    expect(methods).toEqual(["POST", "GET"]);
+    expect(result.latencyMs).toBeLessThanOrEqual(100);
+    expect(result.error).toBe("MCP initialize returned HTTP 500");
+    expect(result.status).toBe("init_error");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([{}, { type: "sse" }])("shows the local restart hint for Gemini %j", async (fields) => {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  const { s } = normalizeMcpProbeServerMap({ s: { url: `http://${host}/events`, ...fields } }, "gemini-cli");
+  const result = await probeMcpServer("s", "gemini-cli", s, { timeoutMs: 1500 });
+  expect(result.status).toBe("skipped_local_app_offline");
+  expect(result.error).toBe(`nothing is listening on ${host} — start the app that serves this MCP`);
+});
+
+it.each([
+  ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "request failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE)"],
+  [url, "request failed"],
+])("limits SSE diagnostics to safe error codes (%s)", async (code, expected) => {
+  const result = await probeMcpServer(
+    "s",
+    "cline",
+    { url, transport: "sse" },
+    {
+      fetchImpl: async () => {
+        throw new TypeError(url, { cause: { code } });
+      },
+    },
+  );
+  expect(result.error).toBe(`SSE initialize: ${expected}`);
+  expect(result.error).not.toContain(url);
 });

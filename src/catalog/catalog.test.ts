@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MEMORY_DAEMON_ENVIRONMENT,
   MEMORY_PINNED_SPEC,
@@ -15,8 +15,7 @@ vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>();
   return {
     ...original,
-    cpSync: vi.fn(),
-    rmSync: vi.fn(),
+    cpSync: vi.fn(original.cpSync),
   };
 });
 
@@ -63,18 +62,21 @@ vi.mock("../add-source.js", () => ({
   registerSkillSourceDir: vi.fn(),
 }));
 
-import { cpSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { registerSkillSourceDir } from "../add-source.js";
 import { buildSchedulerDeepSmokeMap } from "../mcp/catalog-smoke.js";
+import { INSTALLED_SKILLS_DIR } from "../paths.js";
 import { loadState, saveState } from "../state.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
 import { loadSharedRules, saveSharedRules } from "../sync/rules-sync.js";
 import { getSkillSources } from "../sync/skills-sync.js";
+import { expandHome } from "../utils.js";
 import { catalogToJson, catalogToMarkdown, getCatalogData, showCatalog } from "./browse.js";
 import { getSourceCachePath, scanDirectoryForSkills } from "./index-source.js";
 import { findInAllSources, flushInstallSummary, install } from "./install.js";
 import { resetSourceFallbackAnnounced } from "./install-skill.js";
-import { mockSkillCacheExists } from "./mock-skill-cache-exists.js";
 import { showCatalogItem } from "./show.js";
 import { getSourceSkills, loadCatalog } from "./types.js";
 
@@ -101,6 +103,25 @@ beforeEach(() => {
   // "also selected" line.
   resetSourceFallbackAnnounced();
 });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function prepareSkillCache(name: string): string {
+  const cache = mkdtempSync(join(homedir(), "catalog-cache-"));
+  const skill = join(cache, name);
+  mkdirSync(skill);
+  writeFileSync(join(skill, "SKILL.md"), `# ${name}`);
+  writeFileSync(join(skill, "run.js"), "export default true;");
+  mockGetSourceCachePath.mockReturnValue(cache);
+  return join(expandHome(INSTALLED_SKILLS_DIR), name);
+}
+
+function expectInstalledFiles(destination: string, name: string): void {
+  expect(readFileSync(join(destination, "SKILL.md"), "utf8")).toBe(`# ${name}`);
+  expect(readFileSync(join(destination, "run.js"), "utf8")).toBe("export default true;");
+}
 
 function makeState(overrides: Record<string, unknown> = {}) {
   return {
@@ -201,14 +222,12 @@ describe("install", () => {
       addedAt: "2026-01-01",
     };
     mockLoadState.mockReturnValue(makeState({ sources: [source] }));
-    mockGetSourceCachePath.mockReturnValue("/cache/my-org_skills");
-    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync");
-    mockSkillCacheExists(existsSpy, "/cache/my-org_skills", "my-custom-skill");
+    const destination = prepareSkillCache("my-custom-skill");
     await install("my-custom-skill");
     expect(mockGetSourceCachePath).toHaveBeenCalled();
     expect(mockCpSync).toHaveBeenCalled();
     expect(mockSaveState).toHaveBeenCalled();
-    existsSpy.mockRestore();
+    expectInstalledFiles(destination, "my-custom-skill");
   });
 
   it("skips install and reports already-installed when skill dir exists", async () => {
@@ -221,7 +240,7 @@ describe("install", () => {
     };
     mockLoadState.mockReturnValue(makeState({ sources: [source] }));
     // Skill already in installed-skills dir
-    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync").mockReturnValue(true);
+    vi.spyOn(await import("node:fs"), "existsSync").mockReturnValue(true);
     await install("my-custom-skill");
     expect(mockCpSync).not.toHaveBeenCalled();
     expect(mockSaveState).not.toHaveBeenCalled();
@@ -234,7 +253,6 @@ describe("install", () => {
       .flat()
       .join(" ");
     expect(allOutput).toContain("already installed");
-    existsSpy.mockRestore();
   });
 
   it("reports failure when source cache is unavailable", async () => {
@@ -264,12 +282,11 @@ describe("install", () => {
     mockLoadState.mockReturnValue(makeState({ sources: [source] }));
     mockGetSourceCachePath.mockReturnValue("/cache/my-org_skills");
     // existsSync returns false — SKILL.md not found in any candidate dir
-    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync").mockReturnValue(false);
+    vi.spyOn(await import("node:fs"), "existsSync").mockReturnValue(false);
     await install("ghost-skill");
     expect(mockCpSync).not.toHaveBeenCalled();
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("not found in"));
-    existsSpy.mockRestore();
   });
 
   it("registers source dir when skill not found but source contains skills", async () => {
@@ -283,7 +300,7 @@ describe("install", () => {
     mockLoadState.mockReturnValue(makeState({ sources: [source] }));
     mockGetSourceCachePath.mockReturnValue("/cache/my-org_skill-registry");
     // existsSync returns false — no individual skill found in cache
-    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync").mockReturnValue(false);
+    vi.spyOn(await import("node:fs"), "existsSync").mockReturnValue(false);
     // scanDirectoryForSkills returns skills found in the source root
     mockScanDirectoryForSkills.mockReturnValue([
       { name: "skill-a", description: "Skill A", type: "skill" },
@@ -303,7 +320,6 @@ describe("install", () => {
     // `sync-source-install-dedup-and-messaging`). Match the banner + count.
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Registered source my-org/skill-registry"));
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("2 skills available"));
-    existsSpy.mockRestore();
     mockScanDirectoryForSkills.mockReturnValue([]);
   });
 
@@ -1031,13 +1047,11 @@ describe("install --from", () => {
       },
     ];
     mockLoadState.mockReturnValue(state);
-    mockGetSourceCachePath.mockReturnValue("/cache/a_repo");
-    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync");
-    mockSkillCacheExists(existsSpy, "/cache/a_repo", "debug");
+    const destination = prepareSkillCache("debug");
     await install("debug", { from: "a/repo" });
     expect(mockGetSourceCachePath).toHaveBeenCalled();
     expect(mockCpSync).toHaveBeenCalled();
-    existsSpy.mockRestore();
+    expectInstalledFiles(destination, "debug");
   });
 });
 
@@ -1114,12 +1128,7 @@ describe("showCatalogItem", () => {
   });
 
   it("shows SKILL.md content when locally available", async () => {
-    const { mkdirSync, writeFileSync } = await import("node:fs");
-    const { mkdtempSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
-
-    const testDir = mkdtempSync(join(tmpdir(), "catalog-show-"));
+    const testDir = mkdtempSync(join(homedir(), "catalog-show-"));
     const skillDir = join(testDir, "my-local-skill");
     mkdirSync(skillDir, { recursive: true });
     writeFileSync(join(skillDir, "SKILL.md"), "---\nname: my-local-skill\n---\n\n## Steps\n\n1. Do the thing");
@@ -1167,15 +1176,13 @@ describe("showCatalogItem", () => {
 describe("install — catalog skills use native cache", () => {
   it("copies skill files via cpSync for catalog skills", async () => {
     mockLoadState.mockReturnValue(makeState());
-    mockGetSourceCachePath.mockReturnValue("/cache/obra_superpowers");
-    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync");
-    mockSkillCacheExists(existsSpy, "/cache/obra_superpowers", "test-driven-development");
+    const destination = prepareSkillCache("test-driven-development");
 
     await install("test-driven-development");
 
     expect(mockGetSourceCachePath).toHaveBeenCalled();
     expect(mockCpSync).toHaveBeenCalled();
-    existsSpy.mockRestore();
+    expectInstalledFiles(destination, "test-driven-development");
   });
 });
 

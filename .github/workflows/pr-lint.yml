@@ -59,27 +59,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Confirm drift regressions and repairs on the draft
-        if: github.event.pull_request.draft
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          files=(src/drift.test.ts src/sync/builtin-commands.test.ts)
-          for file in src/drift-checks/{agents,commands}.ts; do
-            git show "$BASE_SHA:$file" > "$file"
-          done
-          if npx vitest run "${files[@]}" -t 'definition for excluded Codex|checks a deleted command once' --reporter=json --outputFile="$RUNNER_TEMP/drift.json"; then
-            exit 1
-          fi
-          node -e '
-            const results = require(process.env.RUNNER_TEMP + "/drift.json");
-            const failed = results.testResults.flatMap(t => t.assertionResults).filter(t => t.status === "failed");
-            for (const t of failed) console.log(t.title, t.failureMessages);
-            if (failed.length !== 4 || failed.some(t => !/excluded Codex|empty|absent/.test(t.title))) process.exit(1);
-          '
-          git restore src/drift-checks/{agents,commands}.ts
-          npx vitest run "${files[@]}"
-
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
 

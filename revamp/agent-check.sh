@@ -451,7 +451,7 @@ mcp_memory_on() { # cli
   else
     # Whole words only: "disconnected" and "not connected" stay red.
     grep -iE '(^|[^[:alpha:]])(connected|enabled)([^[:alpha:]]|$)' <<<"$row" \
-      | grep -qviE 'not (connected|enabled)' && return 0
+      | grep -viE 'not (connected|enabled)' >/dev/null && return 0
   fi
   echo "\`$1 mcp list\` shows the memory server not connected or enabled"; return 1
 }

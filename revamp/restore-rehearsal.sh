@@ -64,7 +64,10 @@ clone_target() { # target dest-root log
   mkdir -p "$2/$(dirname "$1")" || return 2
   err="$(cp -cRp "$HOME_DIR/$1" "$2/$1" 2>&1)" && return 0
   printf '%s\n' "$err" >>"$3"
-  ! grep -vE 'is a socket \(not copied\)|No such file or directory' <<<"$err" | grep -q . || return 2
+  awk '
+    length($0) && !/is a socket \(not copied\)|No such file or directory/ { failed = 1 }
+    END { exit failed }
+  ' <<<"$err" || return 2
 }
 
 # Use the same winner per target as S23, including targets deferred today.

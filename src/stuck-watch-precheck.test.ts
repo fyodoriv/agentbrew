@@ -146,6 +146,36 @@ describe("stuck watch precheck", () => {
     expect(result.stderr.trim()).toBe("Cannot read state.yaml. Using the default stuck watch limits.");
   });
 
+  it.each([
+    ["stuckWorkingMinutes: null\n", "stuckWorkingMinutes", 15],
+    ["'stuckBackgroundMinutes': null\n", "stuckBackgroundMinutes", 180],
+    ['"stuckWorkingMinutes": null\n', "stuckWorkingMinutes", 15],
+  ])("warns only for the explicit null in %j", (state, key, fallback) => {
+    mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+    writeFileSync(join(dir, ".config", "agentbrew", "state.yaml"), state);
+    const result = spawnSync(process.execPath, [script, "--scheduled", "--dry-run"], {
+      env: checkEnv(1, {}),
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(SKIP);
+    expect(result.stderr.trim()).toBe(`${key} must be 5 to 720 minutes. Using the default of ${fallback} minutes.`);
+  });
+
+  it("warns once for malformed YAML without printing its content", () => {
+    mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+    writeFileSync(join(dir, ".config", "agentbrew", "state.yaml"), "agents: [ # fixture-content-marker\n");
+    seed([agent("working", 20)], []);
+    const result = spawnSync(process.execPath, [script, "--scheduled", "--dry-run"], {
+      env: checkEnv(1, {}),
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(RUN);
+    expect(result.stderr.trim()).toBe(
+      "Cannot parse state.yaml as a YAML mapping. Using the default stuck watch limits.",
+    );
+    expect(existsSync(logPath())).toBe(false);
+  });
+
   it.each(["0", "4", "721", "9".repeat(400), "text", ""])("falls back for out-of-range limits", (value) => {
     mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
     writeFileSync(

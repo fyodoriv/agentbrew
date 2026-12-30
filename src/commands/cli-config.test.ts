@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getStatePath, invalidateState } from "../state.js";
@@ -59,6 +59,27 @@ describe("agentbrew config", () => {
     expect(out).toMatch(/claudePermissions\s+manage \(default\)\s+manage \| keep/);
     expect(out).toMatch(/skillInstallMode\s+auto \(default\)\s+auto \| delegate \| native/);
     expect(out).toContain("agentbrew config set <key> <value>");
+  });
+
+  it.each([
+    ["stuckWorkingMinutes: null\n", "stuckWorkingMinutes", 15],
+    ["'stuckBackgroundMinutes': null\n", "stuckBackgroundMinutes", 180],
+    ['"stuckWorkingMinutes": null\n', "stuckWorkingMinutes", 15],
+  ])("warns only for the explicit null in %j", async (state, key, fallback) => {
+    mkdirSync(dirname(getStatePath()), { recursive: true });
+    writeFileSync(getStatePath(), state);
+    const { err, exitCode } = await run("config");
+    expect(exitCode).toBe(0);
+    expect(err.trim()).toBe(`${key} must be 5 to 720 minutes. Using the default of ${fallback} minutes.`);
+  });
+
+  it("reports malformed YAML without printing its content", async () => {
+    mkdirSync(dirname(getStatePath()), { recursive: true });
+    writeFileSync(getStatePath(), "agents: [ # fixture-content-marker\n");
+    const { err, exitCode } = await run("config");
+    expect(exitCode).toBe(1);
+    expect(err).toContain("state.yaml");
+    expect(err).not.toContain("fixture-content-marker");
   });
 
   it("set validates, saves, and the next show reports the state.yaml source", async () => {

@@ -26,6 +26,7 @@ import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
 import { boardSandboxTargets, syncBoardSandbox } from "./board-sandbox.js";
 import { syncAgentBoard } from "./board-sync.js";
+import { checkCodexHookApprovals } from "./codex-hook-approvals.js";
 import { findOrcaHookIssues, isOrcaHookItem } from "./orca-hooks.js";
 import { migrateLegacyShellPermissionSettings } from "./permission-patterns.js";
 import { syncSandboxSockets } from "./sandbox-sync.js";
@@ -175,6 +176,7 @@ function hasHookId(ids: Set<string>, event: string, matcher: string | undefined,
 }
 
 interface OwnershipOptions {
+  codex?: boolean;
   previousManagedIds?: Set<string>;
   deployDir?: string;
 }
@@ -269,6 +271,27 @@ function desiredTargets(existingGroups: ClaudeHookGroup[], owners: HookOwner[][]
   return targets;
 }
 
+// Codex keys approvals by array index. Reserve surviving slots first, then
+// fill holes from the truncated tail or new definitions. Never add no-op hooks.
+function placeCodexHooks(items: ClaudeHookItem[], owners: HookOwner[], desired: ClaudeHookItem[]): ClaudeHookItem[] {
+  const remaining = [...desired];
+  const length = owners.filter((owner) => owner !== "agentbrew").length + desired.length;
+  const slots = items.map((item, index) => {
+    if (owners[index] !== "agentbrew") return item;
+    if (index >= length) return undefined;
+    const match = remaining.findIndex(
+      (candidate) => candidate.command === item.command && candidate.prompt === item.prompt,
+    );
+    return match < 0 ? undefined : remaining.splice(match, 1)[0];
+  });
+  const result: ClaudeHookItem[] = [];
+  for (const slot of slots) {
+    const item = slot ?? remaining.shift();
+    if (item) result.push(item);
+  }
+  return result.concat(remaining);
+}
+
 /**
  * Put desired hooks into one group. Desired hooks reuse agentbrew's handler
  * positions one by one, so other hooks keep their index. Extra desired hooks
@@ -309,6 +332,7 @@ function planEvent(
   const owners = existingGroups.map((group) =>
     group.hooks.map((item) => hookOwner(event, group, item, { desiredIds, previousManagedKeys, options, exactKeys })),
   );
+  const place = options.codex ? placeCodexHooks : placeDesiredHooks;
   const targets = desiredTargets(existingGroups, owners, desiredGroups);
   const groups: ClaudeHookGroup[] = [];
   const placements: DesiredPlacement[] = [];
@@ -317,7 +341,7 @@ function planEvent(
     const target = targets.get(i);
     if (!target && owners[i].includes("agentbrew")) strayKeys.add(hookKey(event, group.matcher));
     const hooks = target
-      ? placeDesiredHooks(group.hooks, owners[i], target.desired.hooks)
+      ? place(group.hooks, owners[i], target.desired.hooks)
       : group.hooks.filter((_, j) => owners[i][j] !== "agentbrew");
     const placed = target !== undefined;
     const next = { ...group, hooks };
@@ -632,8 +656,11 @@ function syncSingleTarget(
   const filePath = resolveHooksFilePath(target);
   const { raw: settings, hooks: currentConfig } = readHooksFile(filePath, target);
   if (run.orcaNotes) noteOrcaIssues(run.orcaNotes, filePath, currentConfig);
-  const previousManagedIds = previousManagedIdsForTarget(manifest, target);
-  const diff = computeHooksDiff(currentConfig, desiredConfig, previousManagedKeys, { previousManagedIds });
+  const ownership = {
+    previousManagedIds: previousManagedIdsForTarget(manifest, target),
+    codex: target.format === "codex",
+  };
+  const diff = computeHooksDiff(currentConfig, desiredConfig, previousManagedKeys, ownership);
   const settingsChanged =
     target.agentName === "claude-code"
       ? applyClaudeCodePermissionDefaults(settings, { keepMode: keepsClaudePermissions(loadState()) })
@@ -642,7 +669,7 @@ function syncSingleTarget(
   const actions = settingsChanged ? [...diff, permissionAction] : diff;
   if (actions.length === 0 || dryRun) return { actions, managedKeys, managedIds };
 
-  const { merged } = mergeHooksConfig(currentConfig, desiredConfig, previousManagedKeys, { previousManagedIds });
+  const { merged } = mergeHooksConfig(currentConfig, desiredConfig, previousManagedKeys, ownership);
   writeSettingsFile(filePath, hooksFileContent(settings, merged, target));
   return { actions, managedKeys, managedIds };
 }
@@ -717,8 +744,24 @@ function logTargetResult(diff: HooksDiffAction[], agentName: string, ctx: SyncHo
   }
 }
 
+async function logCodexApprovals(sctx: SyncHooksContext): Promise<void> {
+  if (sctx.dryRun || sctx.quiet) return;
+  const check = await checkCodexHookApprovals();
+  if (check.count === null) {
+    sctx.log.log(
+      "  Codex hooks are configured; new or changed definitions need review and trust in /hooks before they run.",
+    );
+  } else if (check.count > 0) {
+    sctx.log.log(`  ${check.detail}`);
+  }
+}
+
 /** Process all hook targets and return total number of changes. */
-function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx: SyncHooksContext): number {
+async function processHooksTargets(
+  targets: HooksTarget[],
+  hooks: ManagedHook[],
+  sctx: SyncHooksContext,
+): Promise<number> {
   let total = 0;
   const orcaNotes: OrcaNotes = { missingScripts: new Set(), uncheckedScripts: new Set(), duplicates: new Set() };
   const legacyKeys = carryClaudeRecord(sctx.manifest, sctx.dryRun);
@@ -737,11 +780,7 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
       setManagedIdsForTarget(sctx.manifest, target, result.managedIds);
     }
     logTargetResult(result.actions, target.agentName, sctx);
-    if (target.agentName === "codex" && result.managedIds.length > 0 && !sctx.quiet) {
-      sctx.log.log(
-        "  Codex hooks are configured; new or changed definitions need review and trust in /hooks before they run.",
-      );
-    }
+    if (target.agentName === "codex" && result.managedIds.length > 0) await logCodexApprovals(sctx);
     total += result.actions.length;
   }
   logOrcaNotes(orcaNotes, sctx);
@@ -892,7 +931,7 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
     log.log(log.bold(`\n${label}\n`));
   }
 
-  const totalChanges = processHooksTargets(targets, hooks, sctx);
+  const totalChanges = await processHooksTargets(targets, hooks, sctx);
   finalizeSyncManifest(sctx, hooks, previousManagedKeys.size);
   throwConfigErrors(sctx.configErrors);
 

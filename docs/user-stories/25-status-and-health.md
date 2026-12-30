@@ -16,6 +16,13 @@ agentbrew status --fix           # detect drift and auto-repair
 agentbrew status --ci            # no color, exit 1 on drift — safe for CI gates
 ```
 
+## Which Codex hooks need review?
+
+Run `agentbrew doctor` in the folder you plan to use. It names pending hooks
+and tells you how to review them in Codex. In `agentbrew doctor --json`,
+check `codexHookApprovals.count`. A null count means the check could not run.
+Read `detail` for the reason. See [Codex hooks](../hook-protocol.md#codex-hooks).
+
 ## Why status matters
 
 Users can't trust a tool they can't inspect. AgentBrew syncs config across many agents with its own state file, a declarative Agentfile, a curated catalog, and a background auto-repair scheduler — status is the single surface that answers "is my setup healthy, and if not, what's wrong?" Without it, users can't adopt the tool, can't debug problems, and can't gate CI on config correctness.

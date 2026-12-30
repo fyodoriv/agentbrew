@@ -67,7 +67,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if ! git diff --quiet "$BASE_SHA" HEAD -- src/sync/hooks-sync*.ts src/sync/codex-hook-approvals*.ts src/commands/cli-ops*.ts; then
-            npx vitest run src/sync/hooks-sync.test.ts src/commands/cli-ops.test.ts
+            npx vitest run src/sync/codex-hook-approvals.test.ts src/sync/hooks-sync.test.ts src/commands/cli-ops.test.ts
           fi
 
       - name: Check the prediction workflow on changes

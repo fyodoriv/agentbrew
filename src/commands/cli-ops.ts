@@ -56,7 +56,8 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
     .command("doctor")
     .description("Check hook safety, native hook pins and the combined Codex startup skill list")
     .option("--find <name>", "Locate an installed Codex skill by exact name")
-    .action(async ({ find }: { find?: string }) => {
+    .option("--json", "Print doctor results as JSON")
+    .action(async ({ find, json }: { find?: string; json?: boolean }) => {
       const { nativePinWarning } = await import("../hooks/native-pins.js");
       const { defaultDeployDir } = await import("../hooks/deploy.js");
       const warning = nativePinWarning(defaultDeployDir(), "doctor");
@@ -64,7 +65,13 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
       await warnAboutHookOverlay();
       const { doctorCodexSkills } = await import("../measure/codex-skills.js");
       const result = await doctorCodexSkills(find);
-      console.log(result.message);
+      const { checkCodexHookApprovals } = await import("../sync/codex-hook-approvals.js");
+      const codexHookApprovals = find === undefined ? await checkCodexHookApprovals() : undefined;
+      if (json) console.log(JSON.stringify({ codexSkills: result, codexHookApprovals }));
+      else {
+        console.log(result.message);
+        if (codexHookApprovals) console.log(codexHookApprovals.detail);
+      }
       if (!result.ok) reportFinding();
     });
 

@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const approvals = vi.hoisted(() =>
+  vi.fn(async (): Promise<{ count: number | null; detail: string }> => ({ count: null, detail: "not checked" })),
+);
+vi.mock("./codex-hook-approvals.js", () => ({ checkCodexHookApprovals: approvals }));
+
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
   spawnSync: vi.fn(() => ({ status: 0, stdout: "agentbrew-hook run-dotfiles <id>" })),
@@ -654,6 +659,29 @@ describe("syncHooks", () => {
     const options = mockDeployHookScripts.mock.calls[0]?.[0];
     expect(options?.referenceTexts).toEqual(readable ? expect.arrayContaining([undetected, local]) : undefined);
     mockReadFileSync.mockReset();
+  });
+
+  it.each([
+    [0, false],
+    [14, false],
+    [14, true],
+  ] as const)("checks Codex approvals once except in previews (%i, %s)", async (count, dryRun) => {
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "codex", detected: true }],
+      hooks: [{ event: "Stop", type: "command", command: "managed-check", source: "agentfile" }],
+    } as never);
+    mockLoadManifest.mockReturnValue({ hashes: {} } as never);
+    mockExistsSync.mockReturnValue(false);
+    approvals.mockClear();
+    approvals.mockResolvedValue({ count, detail: "Codex hooks need review: 14" });
+    try {
+      await syncHooks({ dryRun });
+      expect(approvals).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+      if (count && !dryRun) expect(console.log).toHaveBeenCalledWith(expect.stringContaining("review: 14"));
+      else expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("review"));
+    } finally {
+      approvals.mockResolvedValue({ count: null, detail: "not checked" });
+    }
   });
 
   it("merges Codex hooks without dropping the existing endpoint hook or metadata", async () => {

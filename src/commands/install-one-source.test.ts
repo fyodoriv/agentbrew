@@ -143,7 +143,10 @@ describe("an install that names one source changes only that source", () => {
   it("records the linked skill when a catalog skill registers the folder", async () => {
     symlinkSync(join(folder, "beta"), linkPath("beta"));
 
-    await installSkill({ name: "alpha", source: folder, description: "A test skill." }, installSummary);
+    await installSkill(
+      { name: "alpha", source: folder, description: "A test skill.", category: "dev", recommended: false },
+      installSummary,
+    );
 
     expect(state().sources?.find((source) => source.url === folder)?.skillsInstalled).toEqual(["alpha", "beta"]);
   });

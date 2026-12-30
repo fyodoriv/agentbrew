@@ -59,7 +59,7 @@ export function wrapperEntry(agent: string, name: string, env: McpServer["env"] 
 
 /** What an entry runs, whatever the placeholder spelling. */
 export function launchOf(entry: Entry): string {
-  return spelled([entry.command ?? null, entry.args ?? [], entry.url ?? null]);
+  return spelled([entry.command ?? null, entry.args ?? [], entry.httpUrl ?? entry.url ?? null]);
 }
 
 function isRecord(value: unknown): value is Entry {
@@ -126,9 +126,17 @@ export function mayUpdateMcpEntry(manifest: Manifest, key: string, entry: Entry,
   if (record !== undefined) return record === entryRecord(entry);
   if (isDeepStrictEqual(entry, desired)) return true;
   const receipt = manifest.directMcpLaunches?.[key];
-  if (!receipt || receipt !== contentHash(launchOf(entry))) return false;
-  const { command, args, url } = entry;
-  return spelled(entry) === spelled({ ...desired, command, args, url });
+  if (!receipt) {
+    // Older Gemini writes had only a URL. Extra fields may belong to the user.
+    return (
+      key.startsWith("gemini-cli/") &&
+      typeof desired.httpUrl === "string" &&
+      isDeepStrictEqual(entry, { url: desired.httpUrl })
+    );
+  }
+  if (receipt !== contentHash(launchOf(entry))) return false;
+  const { command, args, url, httpUrl } = entry;
+  return spelled(entry) === spelled({ ...desired, command, args, url, httpUrl });
 }
 
 /** An absent name retires a record. File contents never supply a new hash at commit. */

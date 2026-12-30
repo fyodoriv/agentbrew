@@ -83,7 +83,7 @@ function readMcpServersForAgent(agentName: string): {
   try {
     const raw = JSON.parse(readFileSync(expanded, "utf8")) as Record<string, unknown>;
     const key = def.mcpKey ?? "mcpServers";
-    const servers = normalizeMcpProbeServerMap(raw[key]);
+    const servers = normalizeMcpProbeServerMap(raw[key], agentName);
     return {
       agent: agentName,
       servers,

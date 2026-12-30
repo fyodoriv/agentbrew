@@ -489,7 +489,9 @@ agentbrew agentfile merge base.yaml overlay.yaml --output ~/.config/agentbrew/Ag
 
 `agentbrew init` keeps your own settings. It writes a server by its catalog name only while the settings equal the catalog's, and in full otherwise. A server with a literal secret stays out of the file it writes: your agents and the saved state keep it, and `init` names the server and the fields, never the value. To list it, write it under `mcp:` with a `${NAME}` reference for each value. `init` and `import` show secret-looking arguments as `***`. When a short name under `mcp:` is no longer in the catalog, sync keeps your saved server and prints a warning with the next step.
 
-A `--url` server is an HTTP server unless you add `--transport sse` (`install` and `mcp add`; `streamable-http` means HTTP). Without `--url`, `mcp add` passes `--transport` to the server. agentbrew never guesses the form from the address and never calls the server to find out. A server found in the MCP registry, an app config or an Agentfile (`transport: sse`) keeps its form. Claude Code, VS Code (Copilot), Cline, Roo Code, Kimi CLI and Gemini CLI get an SSE entry. Sync skips every other app for that server and prints one line that names the app. An entry that such an app already has under the same name stays. To change an SSE server back to HTTP on the same address, remove it and add it again.
+`install` and `mcp add` default to HTTP (`streamable-http`) with `--url`. Use `--transport sse` for SSE. Without `--url`, `mcp add` forwards `--transport`. Imports use app, registry or Agentfile settings (`transport: sse`), never URL guesses or probes. Sync writes SSE for Claude Code, VS Code (Copilot), Cline, Roo Code, Kimi CLI and Gemini CLI. It lists skipped apps and keeps their entries. To restore HTTP, remove and re-add the server.
+
+Gemini CLI gets `httpUrl` for HTTP and `url` with `type: "sse"` for SSE. Import reads bare `url`, `url` with `type: "http"` and `httpUrl` as HTTP. Sync migrates owned entries and matching bare URLs. It leaves personal entries with extra fields unchanged.
 
 A server you add stays through the next sync. `install` and `mcp add` write its command, args, env, url, and headers to the global Agentfile, and a second add of the same name replaces that entry. `mcp add` writes to a global Agentfile only when there is one, and `mcp update` creates none. With `--local`, a header such as `Authorization` must be a `${NAME}` reference, not a literal value. After a server is removed and no agent file still has it, sync stops managing the name, so an entry you add by hand under that name stays. Sync changes or removes an entry only when the hash it saved for that app still matches it. It keeps any other entry, such as one you wrote or edited, and names it once per sync. To give the name to agentbrew, rename or delete your entry, then run `agentbrew sync`. An entry that holds nothing beyond what sync would write is taken over silently.
 
@@ -853,8 +855,8 @@ On macOS, `agentbrew fix` also rewrites a stale agentbrew LaunchAgent and reload
 
 A background scheduler (LaunchAgent / systemd / cron) runs `agentbrew fix` every 30 minutes. If an agent update or manual edit breaks your config, it auto-repairs. The same tick does these MCP checks:
 
-- It probes stdio and URL MCP servers through initialization plus `tools/list`. Each distinct server spec starts once, however many agents list it.
-  The stdio probe replies to `roots/list` with an empty list and answers `ping`.
+- Each distinct stdio or URL server gets one initialization and `tools/list` probe. Stdio answers `ping` and returns empty roots for `roots/list`.
+- SSE requires a same-origin stream endpoint and a nonempty tool list. Only bare Gemini URLs retry with SSE after HTTP initialization fails, except on 401.
 - It uses catalog-defined read-only `smokeCall` metadata, except for entries marked `probe: fast`, to avoid side-effectful scheduler probes.
 - It attempts registered heal actions for common failures.
 - It does not try futile heals on catalog-documented known-broken failures, but keeps them visible in `~/.cache/agentbrew/mcp-health.json`.

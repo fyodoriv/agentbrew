@@ -14,6 +14,7 @@ import type { McpJsonConfig, McpServer, McpServerEntry } from "../types.js";
 import { parseJsonc } from "../utils.js";
 import type { SweepGate } from "./catalog-pin-sweep.js";
 import { makeResilient } from "./env-vars.js";
+import { readRemoteEntry } from "./remote-entry.js";
 
 /**
  * Goose extension entry in config.yaml.
@@ -129,15 +130,12 @@ export function setServers(
   raw[mcpKey] = servers;
 }
 
-/** True for an app entry, or a source entry, that names the SSE form. */
-export function isSseEntry(entry: object): boolean {
-  const { type, transport } = entry as { type?: unknown; transport?: unknown };
-  return type === "sse" || transport === "sse";
-}
+export { isSseEntry } from "./remote-entry.js";
 
 export function extractServersFromJson(
   config: McpJsonConfig | Record<string, unknown> | undefined,
   mcpKey = "mcpServers",
+  agentName?: string,
 ): McpServer[] {
   if (!config) return [];
   const servers = getServers(config, mcpKey);
@@ -151,8 +149,9 @@ export function extractServersFromJson(
       env: server.env ?? {},
       source: "discovered" as const,
     };
-    if (server.url) mcpServer.url = server.url;
-    if (server.url && isSseEntry(server)) mcpServer.transport = "sse";
+    const remote = readRemoteEntry(server, agentName);
+    if (remote?.url) mcpServer.url = remote.url;
+    if (remote?.transport === "sse") mcpServer.transport = "sse";
     if (server.headers && Object.keys(server.headers).length > 0) mcpServer.headers = server.headers;
     return mcpServer;
   });

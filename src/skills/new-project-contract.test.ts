@@ -937,22 +937,26 @@ describe("new-project skill", () => {
     });
 
     // Issue 3240: the scaffold replaced a person's own CLAUDE.md link with one to AGENTS.md.
-    it("keeps a CLAUDE.md link that was there before, and names one whose target is missing", async () => {
-      for (const target of ["docs/guide.md", "docs/missing.md"]) {
-        const repo = join(scratch, `own-link-${target.replace(/\W/g, "-")}`);
-        mkdirSync(join(repo, "docs"), { recursive: true });
-        writeFileSync(join(repo, "docs", "guide.md"), "own guide\n");
-        symlinkSync(target, join(repo, "CLAUDE.md"));
-        const out = await execAsync("/bin/bash", scaffoldArgs(repo, "tool", "none"), { env });
-        expect(out).toContain("kept    CLAUDE.md");
-        expect(out).not.toContain("fixed   CLAUDE.md");
-        expect(readlinkSync(join(repo, "CLAUDE.md"))).toBe(target);
-        const named = out.split("\n").filter((line) => line.includes("missing file"));
-        expect(named).toEqual(
-          target === "docs/missing.md" ? [expect.stringContaining("CLAUDE.md -> docs/missing.md")] : [],
-        );
-      }
-    }, 240_000);
+    it(
+      "keeps a CLAUDE.md link that was there before, and names one whose target is missing",
+      async () => {
+        for (const target of ["docs/guide.md", "docs/missing.md"]) {
+          const repo = join(scratch, `own-link-${target.replace(/\W/g, "-")}`);
+          mkdirSync(join(repo, "docs"), { recursive: true });
+          writeFileSync(join(repo, "docs", "guide.md"), "own guide\n");
+          symlinkSync(target, join(repo, "CLAUDE.md"));
+          const out = await execAsync("/bin/bash", scaffoldArgs(repo, "tool", "none"), { env });
+          expect(out).toContain("kept    CLAUDE.md");
+          expect(out).not.toContain("fixed   CLAUDE.md");
+          expect(readlinkSync(join(repo, "CLAUDE.md"))).toBe(target);
+          const named = out.split("\n").filter((line) => line.includes("missing file"));
+          expect(named).toEqual(
+            target === "docs/missing.md" ? [expect.stringContaining("CLAUDE.md -> docs/missing.md")] : [],
+          );
+        }
+      },
+      CHILD_TIMEOUT,
+    );
 
     it("brings a template fix into an older repo and keeps the repo's own edits", () => {
       const { repo, out, answers, update } = unwrap(copier.upgrade);

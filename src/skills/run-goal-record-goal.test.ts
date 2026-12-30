@@ -61,44 +61,56 @@ print("held", flush=True)
 sys.stdin.read()
 `;
 
+// Twenty rounds of two processes, and one wait of 10 seconds for the lock.
+const RACE_TIMEOUT = 120_000;
+const LOCK_TIMEOUT = 60_000;
+
 describe("run-goal record-goal.py", () => {
   // Issue 3240: two goals that ended at the same time both said success, and one record was lost.
-  it("keeps both records when two processes write at the same time, 20 rounds", async () => {
-    const d = dir();
-    // Many earlier lines make the read and the change slow enough to overlap.
-    const earlier = Array.from({ length: 4000 }, (_, i) => `{"goal":"old${i}","finished":"2026-01-01"}`);
-    for (let round = 0; round < 20; round++) {
-      const log = join(d, `round-${round}.jsonl`);
-      writeFileSync(log, `${earlier.join("\n")}\n`);
-      const writers = await Promise.all(
-        ["aaaaaaaa", "bbbbbbbb"].map((goal) =>
-          waiting(WRITER, script, "--goal", goal, "--outcome", "success", "--skill-edits", "0", "--log", log),
-        ),
-      );
-      const codes = writers.map(exit);
-      for (const w of writers) w.stdin.end();
-      expect(await Promise.all(codes)).toEqual([0, 0]);
-      const goals = lines(log).map((l) => l.goal);
-      expect(goals.slice(-2).sort(), `round ${round}`).toEqual(["aaaaaaaa", "bbbbbbbb"]);
-      expect(goals).toHaveLength(earlier.length + 2);
-    }
-  }, 120_000);
+  it(
+    "keeps both records when two processes write at the same time, 20 rounds",
+    async () => {
+      const d = dir();
+      // Many earlier lines make the read and the change slow enough to overlap.
+      const earlier = Array.from({ length: 4000 }, (_, i) => `{"goal":"old${i}","finished":"2026-01-01"}`);
+      for (let round = 0; round < 20; round++) {
+        const log = join(d, `round-${round}.jsonl`);
+        writeFileSync(log, `${earlier.join("\n")}\n`);
+        const writers = await Promise.all(
+          ["aaaaaaaa", "bbbbbbbb"].map((goal) =>
+            waiting(WRITER, script, "--goal", goal, "--outcome", "success", "--skill-edits", "0", "--log", log),
+          ),
+        );
+        const codes = writers.map(exit);
+        for (const w of writers) w.stdin.end();
+        expect(await Promise.all(codes)).toEqual([0, 0]);
+        const goals = lines(log).map((l) => l.goal);
+        expect(goals.slice(-2).sort(), `round ${round}`).toEqual(["aaaaaaaa", "bbbbbbbb"]);
+        expect(goals).toHaveLength(earlier.length + 2);
+      }
+    },
+    RACE_TIMEOUT,
+  );
 
-  it("writes nothing and exits 1 when the lock cannot be had within 10 seconds", async () => {
-    const log = join(dir(), "goal-retros.jsonl");
-    const holder = await waiting(HOLDER, `${log}.lock`);
-    const released = exit(holder);
-    try {
-      const r = run("--goal", "abcd1234", "--outcome", "success", "--skill-edits", "0", "--log", log);
-      expect(r.status).toBe(1);
-      expect(r.stderr).toMatch(/record-goal: .*lock.*10 s.*nothing written/);
-      expect(existsSync(log)).toBe(false);
-    } finally {
-      holder.stdin.end();
-      await released;
-    }
-    expect(run("--goal", "abcd1234", "--outcome", "success", "--skill-edits", "0", "--log", log).status).toBe(0);
-  }, 60_000);
+  it(
+    "writes nothing and exits 1 when the lock cannot be had within 10 seconds",
+    async () => {
+      const log = join(dir(), "goal-retros.jsonl");
+      const holder = await waiting(HOLDER, `${log}.lock`);
+      const released = exit(holder);
+      try {
+        const r = run("--goal", "abcd1234", "--outcome", "success", "--skill-edits", "0", "--log", log);
+        expect(r.status).toBe(1);
+        expect(r.stderr).toMatch(/record-goal: .*lock.*10 s.*nothing written/);
+        expect(existsSync(log)).toBe(false);
+      } finally {
+        holder.stdin.end();
+        await released;
+      }
+      expect(run("--goal", "abcd1234", "--outcome", "success", "--skill-edits", "0", "--log", log).status).toBe(0);
+    },
+    LOCK_TIMEOUT,
+  );
 
   it("writes one line from a met retro: short id, date, success, edit count, no goal text", () => {
     const d = dir();

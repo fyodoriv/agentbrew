@@ -31,6 +31,7 @@ it.each([
     expect(output).toBe("agentbrew not initialized. Run `agentbrew init` first.");
     expect(output).not.toMatch(/Syncing|Synced/);
     const config = join(home, ".config", "agentbrew");
+    expect(existsSync(join(config, "mcp-builds"))).toBe(false);
     expect(existsSync(join(config, "mcp-repos"))).toBe(false);
     expect(existsSync(join(config, "state.yaml"))).toBe(false);
     expect(existsSync(join(config, "Agentfile.yaml"))).toBe(false);

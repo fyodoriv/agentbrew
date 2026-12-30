@@ -2,6 +2,7 @@ import chalk from "chalk";
 import type { Command } from "commander";
 import { addToAgentfile, globalAgentfileDir } from "../agentfile.js";
 import { assertAgentfileReadable } from "../agentfile-readable.js";
+import { transportOption, URL_OPTION_HELP } from "../cli-helpers.js";
 import { cliError, cliMissingArg } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { installMcpFromGit, updateMcpFromGit } from "../mcp/mcp-git.js";
@@ -18,6 +19,7 @@ interface McpAddOptions {
   args?: string[];
   env?: string[];
   url?: string;
+  transport?: string;
   headers?: string[];
   git?: string;
   ref?: string;
@@ -95,6 +97,11 @@ async function addMcpServerFromFlags(
     );
     return;
   }
+  if (options.transport && !options.url) {
+    cliError("--transport names the form of a --url address. Add --url, or remove --transport.");
+    return;
+  }
+  const form = options.transport === "sse" ? ({ transport: "sse" } as const) : {};
   const env = options.env ? parseKeyValuePairs(options.env) : {};
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   // Collect args passed after `--` to support flag-like server args (e.g. -y, --registry).
@@ -104,25 +111,28 @@ async function addMcpServerFromFlags(
   assertAgentfileReadable(globalAgentfileDir());
   const adding = addMcpServer(name, options.command ?? "", allArgs, env, {
     url: options.url,
+    ...form,
     headers,
   });
   // The next sync reads the Agentfile and drops what it does not list. Without
   // one nothing is dropped, so none is created here.
-  const server = { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers };
+  const server = { name, command: options.command ?? "", args: allArgs, env, url: options.url, ...form, headers };
   await listRecordedServer(adding, () =>
     addToAgentfile(globalAgentfileDir(), { ...server, source: "user" }, { replace: true }),
   );
 
   // Bridge to mcpm for the MCP_INTERSECTION_AGENTS mcpm intersection (best-effort).
   // Slice 3 of `bridge-mcp-sync-to-mcpm-for-intersection`.
-  bridgeCustomAddToMcpm({
-    serverName: name,
-    command: options.command ?? "",
-    args: allArgs,
-    env,
-    url: options.url,
-    headers,
-  });
+  // MCPM has no SSE form, so sync writes such a server into each agent.
+  if (!form.transport)
+    bridgeCustomAddToMcpm({
+      serverName: name,
+      command: options.command ?? "",
+      args: allArgs,
+      env,
+      url: options.url,
+      headers,
+    });
 
   await autoSync();
 }
@@ -150,7 +160,8 @@ export function registerMcpCommands(program: Command, autoSync: () => Promise<un
       "-e, --env <pairs...>",
       "Environment variables (KEY=VALUE; with --git, KEY alone reads $KEY from the environment)",
     )
-    .option("-u, --url <url>", "Server URL (for SSE/HTTP transport)")
+    .option("-u, --url <url>", URL_OPTION_HELP)
+    .addOption(transportOption())
     // biome-ignore lint/suspicious/noTemplateCurlyInString: intentional shell variable example in help text
     .option("-H, --headers <pairs...>", "HTTP headers for auth (KEY=VALUE, e.g. Authorization='Bearer ${TOKEN}')")
     .option("--git <url>", "Install from a git repo URL (clones, builds, and auto-detects entrypoint)")

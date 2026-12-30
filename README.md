@@ -256,7 +256,8 @@ agentbrew install sourced-calculations    # every computed number shows its inpu
 agentbrew install --refresh-rules --dry-run   # preview catalog rule text updates (rules only); drop --dry-run to apply
 agentbrew install @anthropic/mcp-proxy    # any npm package (auto-detected as MCP)
 agentbrew install sqlite -- uvx mcp-server-sqlite   # any command as an MCP server
-agentbrew install api --url https://api.example.com/mcp   # SSE/HTTP transport
+agentbrew install api --url https://api.example.com/mcp   # HTTP server
+agentbrew install old --url https://api.example.com/sse --transport sse   # SSE server
 agentbrew install --git https://github.com/org/mcp-server  # clone, build, auto-detect entrypoint
 agentbrew install vercel-labs/skills      # add a GitHub skill repo as a source
 agentbrew remove context7                 # auto-detects type, keeps personal MCP entries
@@ -483,6 +484,8 @@ agentbrew agentfile merge base.yaml overlay.yaml --output ~/.config/agentbrew/Ag
 **Global vs. project.** The global Agentfile (`~/.config/agentbrew/Agentfile.yaml`) is authoritative — items you remove from it are removed from state on next sync. MCP servers that `agentbrew init` found already set up in your agents stay, unless the Agentfile listed them and later dropped them. When `install` creates the global Agentfile, the new file also lists the servers you added earlier, with their `env` and `headers` values, and only you can read that new file (mode 600). The project Agentfile (`./Agentfile.yaml`) is additive — it can add items for that repo but never removes the global config. `agentbrew sync` and `agentbrew init` apply it. The sync that follows `install`, `add`, `remove`, `import`, or an `mcp` change does not apply the current folder's `./Agentfile.yaml`. It still applies the global Agentfile. A skill of a local folder that an agent already links by name is selected when you add that folder, so its link stays unless `skillsOff:` lists the skill. A project MCP server stays across syncs in other folders until its last declaring Agentfile drops it or its project folder disappears. When projects declare the same server name, the last project applied supplies its settings until it releases the name or another project declares it again. Even a single `sync --agentfile team.yaml` keeps that file as an owner until you apply it without the server or delete the file and sync. `install` and `remove` always update the global file (like `npm install` updating `package.json`); pass `--project` for project scope. `agentbrew remove <name> --project` takes an MCP server or a skill off the project Agentfile. For a skill it also deletes the copy in `.agentbrew/skills/`, after a question (`--yes` skips it). `--dry-run` writes nothing, and a name the file does not list ends with exit code 1. When a server and a skill share the name, one run takes off the server and the next one the skill. If a link redirects the copy or its parent folders, removal keeps the link and its target, even inside the project.
 
 `agentbrew init` keeps your own settings. It writes a server by its catalog name only while the settings equal the catalog's, and in full otherwise. A server with a literal secret stays out of the file it writes: your agents and the saved state keep it, and `init` names the server and the fields, never the value. To list it, write it under `mcp:` with a `${NAME}` reference for each value. `init` and `import` show secret-looking arguments as `***`. When a short name under `mcp:` is no longer in the catalog, sync keeps your saved server and prints a warning with the next step.
+
+A `--url` server is an HTTP server unless you add `--transport sse` (`install` and `mcp add`; `streamable-http` means HTTP). agentbrew never guesses the form from the address and never calls the server to find out. A server found in the MCP registry, an app config or an Agentfile (`transport: sse`) keeps its form. Claude Code, VS Code (Copilot), Cline, Roo Code, Kimi CLI and Gemini CLI get an SSE entry. Sync skips every other app for that server and prints one line that names the app. An entry that such an app already has under the same name stays. To change an SSE server back to HTTP on the same address, remove it and add it again.
 
 A server you add stays through the next sync. `install` and `mcp add` write its command, args, env, url, and headers to the global Agentfile, and a second add of the same name replaces that entry. `mcp add` writes to a global Agentfile only when there is one, and `mcp update` creates none. With `--local`, a header such as `Authorization` must be a `${NAME}` reference, not a literal value. After a server is removed and no agent file still has it, sync stops managing the name, so an entry you add by hand under that name stays. Sync changes or removes an entry only when the hash it saved for that app still matches it. It keeps any other entry, such as one you wrote or edited, and names it once per sync. To give the name to agentbrew, rename or delete your entry, then run `agentbrew sync`. An entry that holds nothing beyond what sync would write is taken over silently.
 
@@ -1248,7 +1251,9 @@ agentbrew install @scope/pkg           npm package (auto-detected as MCP)
 agentbrew install srv -- <cmd> <args>  Any command as an MCP server
 agentbrew install srv -c <cmd> -a <args...>
                                        Same, with flags; a -y after -a stays in the MCP args
-agentbrew install srv --url <url>      SSE/HTTP server
+agentbrew install srv --url <url>      HTTP server
+agentbrew install srv --url <url> --transport sse
+                                       SSE server, for apps that accept SSE
 agentbrew install --git <url>          MCP server from a git repo
 agentbrew install user/repo            GitHub skill repo (adds as a source)
 agentbrew bootstrap <source>           Run a source-declared bootstrap script

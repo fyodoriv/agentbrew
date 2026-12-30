@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { getConfigServers, getStateServers } from "../agentfile.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import { logSkipped } from "../core/logger.js";
-import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
+import { lacksSse, MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
 import { loadManifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
@@ -322,7 +322,14 @@ export function checkMcpDrift(): DriftItem[] {
 
   return [
     ...memoryDrift,
-    ...mcpAgents.map((agent) => checkMcpDriftForAgent(agent, servers)).filter((d): d is DriftItem => d !== undefined),
+    ...mcpAgents
+      .map((agent) =>
+        checkMcpDriftForAgent(
+          agent,
+          servers.filter((server) => !lacksSse(server, agent.name)),
+        ),
+      )
+      .filter((d): d is DriftItem => d !== undefined),
   ];
 }
 

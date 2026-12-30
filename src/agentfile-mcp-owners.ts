@@ -2,8 +2,8 @@ import { isDeepStrictEqual } from "node:util";
 import { agentfileOwners } from "./agentfile-owners.js";
 import type { McpServer, McpServerSettings } from "./types.js";
 
-export function serverSettings({ command, args, env, url, headers }: McpServerSettings): McpServerSettings {
-  return { command, args, env, url, headers };
+export function serverSettings({ command, args, env, url, headers, transport }: McpServerSettings): McpServerSettings {
+  return { command, args, env, url, headers, ...(transport && { transport }) };
 }
 
 /** Ordered by priority within one saved server. The last owner supplies the active settings. */

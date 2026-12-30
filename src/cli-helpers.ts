@@ -1,5 +1,6 @@
 import chalk from "chalk";
 import type { Command } from "commander";
+import { Option } from "commander";
 
 import { cliError } from "./core/cli-error.js";
 
@@ -163,4 +164,14 @@ export function isSourceRepoPath(name: string): boolean {
 /** Test whether a name looks like a local folder path. */
 export function isLocalFolderPath(name: string): boolean {
   return name.startsWith("./") || name.startsWith("/") || name.startsWith("~");
+}
+
+export const URL_OPTION_HELP = "Server URL; written as an HTTP server unless --transport sse";
+
+/** The `--transport` option of the commands that take `--url`. */
+export function transportOption(): Option {
+  return new Option(
+    "--transport <form>",
+    "Form of the --url server; apps that do not accept sse are skipped and named",
+  ).choices(["http", "sse", "streamable-http"]);
 }

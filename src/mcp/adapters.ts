@@ -10,8 +10,8 @@ import { MEMORY_MCP_URL } from "../memory/constants.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import type { AgentConfig, CodexHeaderReceipts, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
 import { expandHome } from "../utils.js";
-import { isSameNameReference } from "./direct-setup.js";
-import { applyEntryUpdate, containsPlaceholder, convertArgs, convertEnvVars, toCanonical } from "./env-vars.js";
+import { codexHeaderField, isSameNameReference } from "./direct-setup.js";
+import { applyEntryUpdate, containsPlaceholder, convertArgs, convertEnvVars } from "./env-vars.js";
 import {
   type CodexEnvVar,
   envVarName,
@@ -385,9 +385,6 @@ function missingCodexRemoteDefaults(existing: JsonEntry, desired: JsonEntry) {
       (key !== "startup_timeout_sec" || !Object.hasOwn(existing, "startup_timeout_ms")),
   );
 }
-const PLACEHOLDER = /\$\{[A-Z_][A-Z0-9_]*(?::-[^}]*)?\}/;
-const ENV_ONLY_VALUE = /^\$\{([A-Z_][A-Z0-9_]*)(?::-[^}]*)?\}$/;
-const BEARER_ENV_VALUE = /^Bearer \$\{([A-Z_][A-Z0-9_]*)(?::-[^}]*)?\}$/;
 
 function codexAuthorizationChanged(existing: JsonEntry, desired: JsonEntry): boolean {
   if (existing.bearer_token_env_var !== desired.bearer_token_env_var) return true;
@@ -569,17 +566,15 @@ function toCodexRemoteEntry(server: McpServer, url: string): Record<string, unkn
   const httpHeaders: Record<string, string> = {};
   const envHttpHeaders: Record<string, string> = {};
   for (const [header, raw] of Object.entries(server.headers ?? {})) {
-    const value = toCanonical(raw);
-    const bearer = header.toLowerCase() === "authorization" ? BEARER_ENV_VALUE.exec(value) : null;
-    const envOnly = ENV_ONLY_VALUE.exec(value);
-    if (bearer) entry.bearer_token_env_var = bearer[1];
-    else if (envOnly) envHttpHeaders[header] = envOnly[1];
-    else if (!PLACEHOLDER.test(value)) httpHeaders[header] = value;
-    else {
+    const held = codexHeaderField(header, raw);
+    if (!held) {
       throw new Error(
         `Codex cannot express header "${header}" of MCP server "${server.name}": it mixes literal text with an env var`,
       );
     }
+    if (held.field === "bearer") entry.bearer_token_env_var = held.value;
+    else if (held.field === "env") envHttpHeaders[header] = held.value;
+    else httpHeaders[header] = held.value;
   }
   if (Object.keys(httpHeaders).length > 0) entry.http_headers = httpHeaders;
   if (Object.keys(envHttpHeaders).length > 0) entry.env_http_headers = envHttpHeaders;

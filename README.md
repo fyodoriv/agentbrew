@@ -281,6 +281,14 @@ To inspect a skip or verify the match, run
 See the [browser routing rule](templates/AGENTS.md#browser-work) for which
 skill to use in each session.
 
+When one app file does not parse, `mcp add` and `install` still save the server
+and write the other apps. The command exits 1 and names the file. Repair it, then
+run `agentbrew sync`.
+
+Codex takes a variable in a header only alone (`Header=${NAME}`) or as
+`Authorization=Bearer ${NAME}`. For a header that mixes it with other text, sync
+skips that server for Codex, says so in one line and leaves an existing entry.
+
 `agentbrew catalog show <name>` previews a skill. The preview skips a
 `SKILL.md` that links outside its skill folder.
 

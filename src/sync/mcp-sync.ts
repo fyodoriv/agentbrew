@@ -9,7 +9,7 @@ import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { ConfigError, errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
-import { logSkipped } from "../core/logger.js";
+import { createLogger, logSkipped } from "../core/logger.js";
 import { buildMcpmClientList, MCP_INTERSECTION_AGENTS, STDIO_ONLY_MCP_AGENTS } from "../core/mcp-agent-map.js";
 import type { SecretFinding } from "../core/secret-detector.js";
 import { detectSecretsInServers } from "../core/secret-detector.js";
@@ -17,7 +17,7 @@ import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter, planCodexRemoteUpdate } from "../mcp/adapters.js";
 import { type CatalogPinSweepOptions, type SweepGate, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
-import { canSetUpDirectly, mcpSetupRoute } from "../mcp/direct-setup.js";
+import { canSetUpDirectly, codexCannotHold, mcpSetupRoute } from "../mcp/direct-setup.js";
 import {
   type EndpointRepairFileResult,
   type EndpointRepairKind,
@@ -63,6 +63,7 @@ import {
 } from "./mcp-delegate.js";
 import {
   blockedForNativeSync,
+  CODEX_HEADER_REASON,
   handOverDirectServers,
   mcpmDefinitionHint,
   skippedMcpLine,
@@ -649,11 +650,19 @@ function writeSyncDiff(
   return entries;
 }
 
+/** A server that Codex cannot hold is left out: its entry there is not written and not pruned. */
+function holdBackFromCodex(agentName: string, desired: McpServer[], canPrune?: McpFormatAdapter["isPrunable"]) {
+  const heldBack = new Set(agentName === "codex" ? desired.filter(codexCannotHold).map((server) => server.name) : []);
+  const allowed: McpFormatAdapter["isPrunable"] = (name, entry) =>
+    !heldBack.has(name) && (canPrune?.(name, entry) ?? true);
+  return { servers: desired.filter((server) => !heldBack.has(server.name)), canPrune: allowed };
+}
+
 /** Carve-out: shared (every carve-out's per-agent native write goes through this). */
 export function syncWithAdapter(
   adapter: McpFormatAdapter,
   configPath: string,
-  servers: McpServer[],
+  desired: McpServer[],
   agentName: string,
   options?: {
     dryRun?: boolean;
@@ -685,7 +694,8 @@ export function syncWithAdapter(
     };
   }
 
-  const canPrune = removalCheck(adapter, servers, agentName, options);
+  const { servers, canPrune: mayPrune } = holdBackFromCodex(agentName, desired, options?.canPrune);
+  const canPrune = removalCheck(adapter, servers, agentName, { ...options, canPrune: mayPrune });
   let kept: Set<string>;
   let diff: McpAgentDiff;
   let headerReceipts: CodexHeaderReceipts | undefined;
@@ -1281,6 +1291,18 @@ function logPreSyncHeader(
   warnHardcodedSecrets(servers, log);
 }
 
+/** One line for each sync names every server with a header that Codex cannot hold. */
+function warnCodexHeaderFaults(
+  agents: AgentConfig[],
+  servers: McpServer[],
+  orcaTargets: readonly unknown[],
+  warn: Logger["warn"],
+): void {
+  const heldBack = servers.filter(codexCannotHold);
+  const usesCodex = orcaTargets.length > 0 || agents.some((agent) => agent.name === "codex" && agent.detected);
+  if (usesCodex && heldBack.length > 0) warn(skippedMcpLine("codex", heldBack, CODEX_HEADER_REASON));
+}
+
 /**
  * Carve-out: shared (top-level entry point; orchestrates every carve-out + the mcpm bridge).
  *
@@ -1450,7 +1472,8 @@ function planOrcaMcpSync(
   const compatible = servers.filter((server) => {
     if (canSetUpDirectly(server, "codex")) return true;
     writableNames.delete(server.name);
-    if (!quiet) blocked.push(server);
+    // A header that Codex cannot hold has its own line.
+    if (!quiet && !codexCannotHold(server)) blocked.push(server);
     return false;
   });
   const { eligible, skippedServers } = selectOrcaMcpServers(compatible, tools.urlNames);
@@ -1517,6 +1540,8 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     log,
     quiet,
   });
+  const warnHeldBack = options?.reportHeldBack ? createLogger().warn : log.warn;
+  warnCodexHeaderFaults(state.agents, servers, orca.targets, warnHeldBack);
 
   // Remote HTTPS servers are withheld from mcpm and written natively to every
   // client instead — see `requiresNativeHttpTransport`.

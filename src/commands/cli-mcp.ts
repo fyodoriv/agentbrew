@@ -7,6 +7,7 @@ import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { installMcpFromGit, updateMcpFromGit } from "../mcp/mcp-git.js";
 import { runMcpSetup, showMcpStatus } from "../mcp/mcp-setup.js";
 import { runProbe } from "../mcp/probe-cli.js";
+import { listRecordedServer } from "../mcp/recorded-server.js";
 import { requireState } from "../state.js";
 import { delegateMcpClientEdit, delegateMcpNew } from "../sync/mcp-delegate.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
@@ -101,14 +102,16 @@ async function addMcpServerFromFlags(
   const passthroughArgs = cmdArgs.slice(1);
   const allArgs = [...(options.args ?? []), ...passthroughArgs];
   assertAgentfileReadable(globalAgentfileDir());
-  await addMcpServer(name, options.command ?? "", allArgs, env, {
+  const adding = addMcpServer(name, options.command ?? "", allArgs, env, {
     url: options.url,
     headers,
   });
   // The next sync reads the Agentfile and drops what it does not list. Without
   // one nothing is dropped, so none is created here.
   const server = { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers };
-  addToAgentfile(globalAgentfileDir(), { ...server, source: "user" }, { replace: true });
+  await listRecordedServer(adding, () =>
+    addToAgentfile(globalAgentfileDir(), { ...server, source: "user" }, { replace: true }),
+  );
 
   // Bridge to mcpm for the MCP_INTERSECTION_AGENTS mcpm intersection (best-effort).
   // Slice 3 of `bridge-mcp-sync-to-mcpm-for-intersection`.

@@ -13,7 +13,7 @@ import { logSkipped } from "../core/logger.js";
 import type { Manifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { matchesCatalogPinnedLaunch } from "../mcp/catalog-pin-sweep.js";
-import { canSetUpDirectly } from "../mcp/direct-setup.js";
+import { canSetUpDirectly, codexCannotHold } from "../mcp/direct-setup.js";
 import { applyResilientToValue } from "../mcp/env-vars.js";
 import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
 import type { AgentConfig, McpServer } from "../types.js";
@@ -120,6 +120,10 @@ export function mcpmDefinitionHint(name: string): string {
   return `  The definition stays in mcpm. Run \`mcpm uninstall ${name}\` when no app uses it.`;
 }
 
+export const CODEX_HEADER_REASON =
+  "a header mixes text with a variable, so an entry that is already there stays. " +
+  `Codex takes Header=\${NAME} or Authorization=Bearer \${NAME}`;
+
 export const VARIABLE_SKIP_REASON =
   "this app cannot fill their variable references. Next step: add them in the app's MCP settings";
 
@@ -132,6 +136,8 @@ export function skippedMcpLine(client: string, servers: McpServer[], reason: str
 type Blocked = Map<string, McpServer[]>;
 
 function noteBlocked(blocked: Blocked, server: McpServer, agent: AgentConfig, warn: HandoverOptions["warn"]): void {
+  // The sync names a header that Codex cannot hold, once.
+  if (agent.name === "codex" && codexCannotHold(server)) return;
   if (isSetUpByUser(agent, server.name, warn)) return;
   const servers = blocked.get(agent.name) ?? [];
   servers.push(server);

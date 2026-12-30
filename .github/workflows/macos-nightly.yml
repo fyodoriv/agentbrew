@@ -36,11 +36,27 @@ env:
 
 jobs:
   revamp-controls:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
+          ref: 1ca74beba2eb57a5f43f33e8724ff67f58ba9db2
       - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install bats-core ripgrep
-      - run: bats --print-output-on-failure -f 'later attempt replaces|S02 counts two' revamp/tests/acceptance-integrity.bats
+      - name: Reproduce both failures on the test commit
+        run: |
+          git checkout f042ba63c -- revamp/metrics.sh revamp/tests/acceptance-integrity.bats
+          rc=0
+          bats --formatter tap --print-output-on-failure -f 'later attempt replaces|S02 counts two' revamp/tests/acceptance-integrity.bats > red.tap || rc=$?
+          cat red.tap
+          test "$rc" = 1
+          test "$(grep -c '^not ok' red.tap)" = 2
+          grep -F '.value == 15' red.tap
+          grep -F '.value == 2' red.tap
+      - name: Check the PR revision
+        if: always()
+        run: |
+          git checkout HEAD -- revamp/metrics.sh revamp/tests/acceptance-integrity.bats
+          bats --print-output-on-failure -f 'CI runner minutes|collector evidence parity|^S02 ' revamp/tests/acceptance-integrity.bats

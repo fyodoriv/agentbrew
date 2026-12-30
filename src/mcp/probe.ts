@@ -221,8 +221,11 @@ async function probeRemote(
     if (timeoutMs <= 0) throw error;
     try {
       return await performSseHandshake({ ...options, timeoutMs });
-    } catch {
-      // A failed fallback says nothing about the original HTTP failure.
+    } catch (fallback) {
+      // A login challenge or a completed initialization makes the SSE diagnosis useful.
+      if (fallback instanceof StreamableHttpError && (fallback.status === 401 || fallback.stage !== "initialize")) {
+        throw fallback;
+      }
       throw error;
     }
   }

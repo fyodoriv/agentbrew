@@ -44,9 +44,34 @@ export function isSameNameReference(key: string, value: string): boolean {
   return canonical === `\${${key}}` || canonical === `\${${key}:-}`;
 }
 
+const ENV_ONLY_VALUE = /^\$\{([A-Z_][A-Z0-9_]*)(?::-[^}]*)?\}$/;
+const BEARER_ENV_VALUE = /^Bearer \$\{([A-Z_][A-Z0-9_]*)(?::-[^}]*)?\}$/;
+
+/**
+ * The Codex field that can carry one header of a URL server. Codex expands no
+ * `${VAR}` inside a value, so text mixed with a variable has no field.
+ */
+export function codexHeaderField(
+  header: string,
+  raw: string,
+): { field: "bearer" | "env" | "literal"; value: string } | undefined {
+  const value = toCanonical(raw);
+  const bearer = header.toLowerCase() === "authorization" ? BEARER_ENV_VALUE.exec(value) : null;
+  if (bearer) return { field: "bearer", value: bearer[1] };
+  const envOnly = ENV_ONLY_VALUE.exec(value);
+  if (envOnly) return { field: "env", value: envOnly[1] };
+  return hasPlaceholder(value) ? undefined : { field: "literal", value };
+}
+
+/** True for a URL server with a header that Codex cannot hold. */
+export function codexCannotHold(server: McpServer): boolean {
+  if (!server.url) return false;
+  return Object.entries(server.headers ?? {}).some(([header, value]) => !codexHeaderField(header, value));
+}
+
 function codexCanExpress(server: McpServer): boolean {
-  // A URL server maps to header fields; `toCodexRemoteEntry` rejects the rest.
-  if (server.url) return true;
+  // A URL server maps to header fields.
+  if (server.url) return !codexCannotHold(server);
   if ([server.command, ...server.args].some(hasPlaceholder)) return false;
   return Object.entries(server.env).every(([key, value]) => !hasPlaceholder(value) || isSameNameReference(key, value));
 }

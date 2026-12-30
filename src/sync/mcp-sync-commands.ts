@@ -9,6 +9,7 @@ import { getAdapter } from "../mcp/adapters.js";
 import { mcpSetupRoute } from "../mcp/direct-setup.js";
 import { lazyCatalogLaunches } from "../mcp/lazy-launch.js";
 import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
+import { afterRecord } from "../mcp/recorded-server.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import { requireState, saveState } from "../state.js";
 import { AGENT_DEFINITIONS, type AgentConfig, type McpServer } from "../types.js";
@@ -124,10 +125,16 @@ export async function addMcpServer(
     state.declinedMcpServers = state.declinedMcpServers.filter((declined) => declined !== name);
   }
 
-  await syncMcpServers(undefined, ctx);
-
+  // Saved before the apps are written: one app that fails must not lose the server.
   if (ctx) ctx.state.save(state);
   else saveState(state);
+
+  try {
+    await syncMcpServers(undefined, ctx);
+  } catch (error) {
+    log.warn(`MCP server '${name}' is saved. Repair what the error names, then run agentbrew sync.`);
+    throw afterRecord(error);
+  }
   if (options?.reportSuccess !== false) log.success("✓", `MCP server '${name}' registered.`);
 }
 

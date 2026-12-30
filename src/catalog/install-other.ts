@@ -8,6 +8,7 @@ import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { mcpSetupRoute } from "../mcp/direct-setup.js";
 import { extractEnvVars, isEnvVarResolved } from "../mcp/mcp-setup.js";
 import { getSetupInstructions } from "../mcp/mcp-status.js";
+import { listRecordedServer } from "../mcp/recorded-server.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_STDIO_SPEC } from "../memory/constants.js";
 import { COMMANDS_DIR } from "../paths.js";
 import { requireState } from "../state.js";
@@ -165,24 +166,26 @@ export async function installMcpServer(server: CatalogMcpServer): Promise<void> 
   // "MCP server has an empty command. Stdio servers require a non-empty
   // command." despite the catalog entry having a valid `url:` field).
   assertAgentfileReadable(globalAgentfileDir());
-  await addMcpServer(server.name, server.command ?? "", server.args ?? [], server.env ?? {}, {
+  const adding = addMcpServer(server.name, server.command ?? "", server.args ?? [], server.env ?? {}, {
     ...(server.url ? { url: server.url } : {}),
     ...(server.headers ? { headers: server.headers } : {}),
   });
 
   // Persist to global Agentfile so authoritative sync doesn't remove it
-  addToAgentfile(
-    globalAgentfileDir(),
-    {
-      name: server.name,
-      command: server.command ?? "",
-      args: server.args ?? [],
-      env: server.env ?? {},
-      source: "catalog",
-      ...(server.url ? { url: server.url } : {}),
-      ...(server.headers ? { headers: server.headers } : {}),
-    },
-    { create: true },
+  await listRecordedServer(adding, () =>
+    addToAgentfile(
+      globalAgentfileDir(),
+      {
+        name: server.name,
+        command: server.command ?? "",
+        args: server.args ?? [],
+        env: server.env ?? {},
+        source: "catalog",
+        ...(server.url ? { url: server.url } : {}),
+        ...(server.headers ? { headers: server.headers } : {}),
+      },
+      { create: true },
+    ),
   );
 
   // Bridge to mcpm for the MCP_INTERSECTION_AGENTS mcpm intersection (best-effort).

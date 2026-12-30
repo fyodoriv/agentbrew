@@ -10,6 +10,7 @@ import { cliMissingArg } from "../core/cli-error.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { literalSensitiveHeaders } from "../core/secret-detector.js";
 import type { DriftItem } from "../drift.js";
+import { listRecordedServer } from "../mcp/recorded-server.js";
 import { syncRules } from "../sync/rules-sync.js";
 import { autoSync } from "../sync-runner.js";
 import { parseKeyValuePairs } from "../utils.js";
@@ -140,14 +141,16 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
     return true;
   }
   assertAgentfileReadable(globalAgentfileDir());
-  await addMcpServer(name, serverCommand, serverArgs, env, {
+  const adding = addMcpServer(name, serverCommand, serverArgs, env, {
     url: options.url,
     headers: Object.keys(headers).length > 0 ? headers : undefined,
   });
-  addToAgentfile(
-    globalAgentfileDir(),
-    { name, command: serverCommand, args: serverArgs, env, url: options.url, headers, source: "user" },
-    { create: true, replace: true },
+  await listRecordedServer(adding, () =>
+    addToAgentfile(
+      globalAgentfileDir(),
+      { name, command: serverCommand, args: serverArgs, env, url: options.url, headers, source: "user" },
+      { create: true, replace: true },
+    ),
   );
   await autoSync();
   return true;
@@ -172,11 +175,12 @@ async function handleNpxShorthand(name: string, options: InstallOptions): Promis
   }
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
   assertAgentfileReadable(globalAgentfileDir());
-  await addMcpServer(shortName, "npx", ["-y", name], {});
-  addToAgentfile(
-    globalAgentfileDir(),
-    { name: shortName, command: "npx", args: ["-y", name], env: {}, source: "user" },
-    { create: true, replace: true },
+  await listRecordedServer(addMcpServer(shortName, "npx", ["-y", name], {}), () =>
+    addToAgentfile(
+      globalAgentfileDir(),
+      { name: shortName, command: "npx", args: ["-y", name], env: {}, source: "user" },
+      { create: true, replace: true },
+    ),
   );
   await autoSync();
   return true;
@@ -257,11 +261,13 @@ async function executeLegacyInstall(name: string, options: InstallOptions, allAr
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
   assertAgentfileReadable(globalAgentfileDir());
-  await addMcpServer(name, options.command ?? "", allArgs, env, { url: options.url, headers });
-  addToAgentfile(
-    globalAgentfileDir(),
-    { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers, source: "user" },
-    { create: true, replace: true },
+  const adding = addMcpServer(name, options.command ?? "", allArgs, env, { url: options.url, headers });
+  await listRecordedServer(adding, () =>
+    addToAgentfile(
+      globalAgentfileDir(),
+      { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers, source: "user" },
+      { create: true, replace: true },
+    ),
   );
   await autoSync();
 }

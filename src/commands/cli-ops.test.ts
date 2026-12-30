@@ -1,6 +1,10 @@
 import type { Command } from "commander";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../sync/codex-hook-approvals.js", () => ({
+  checkCodexHookApprovals: async () => ({ ok: false, severity: "advisory", count: 1, detail: "review test.sh" }),
+}));
+
 vi.mock("../measure/codex-skills.js", () => ({
   doctorCodexSkills: vi.fn(() => ({ ok: true, message: "skills ready" })),
 }));
@@ -116,6 +120,20 @@ describe("registerOpsCommands", () => {
     } finally {
       check.mockRestore();
       warn.mockRestore();
+    }
+  });
+
+  it("includes approval advice in doctor JSON without failing the command", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      takeFinding();
+      await buildProgram().parseAsync(["node", "test", "doctor", "--json"]);
+      expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
+        codexHookApprovals: { severity: "advisory", count: 1 },
+      });
+      expect(takeFinding()).toBeFalsy();
+    } finally {
+      log.mockRestore();
     }
   });
 

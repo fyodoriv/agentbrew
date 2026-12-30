@@ -3007,8 +3007,25 @@ Codex skills do not gain Claude skill-frontmatter `allowed-tools`, `hooks`,
 or `context: fork` behavior from this runtime hook support.
 
 New or changed Codex hook definitions require review and trust through
-`/hooks` before Codex runs them. Sync reports that requirement and does not
-change the trust store. See [official Codex hooks documentation](https://learn.chatgpt.com/docs/hooks).
+`/hooks` before Codex runs them. Open `codex`, type `/hooks` and choose
+"Review hooks". Only you can approve a hook.
+
+`agentbrew doctor` asks Codex for the current folder's hooks. It lists the
+filenames of enabled hooks that are neither trusted nor managed. This advice
+does not change the exit code. In `doctor --json`, `codexHookApprovals.count`
+is zero when none need review. A missing or incompatible Codex, an error or
+a timeout gives a null count and a "not checked" reason.
+
+Sync prints the warning only for a positive count. If the check fails, sync
+keeps the general reminder. A dry run prints that reminder without asking Codex. The whole request to
+`codex app-server` has a three-second limit. Agentbrew never changes the trust store.
+
+Codex ties approvals to the file, event, group index and handler index.
+Within a group, sync fills holes from the end, regardless of who owns the
+hook. Only a surviving hook past the new end moves. An emptied group keeps
+its place while a later group has hooks. Sync removes trailing empty groups
+and puts a new group in the first empty slot before appending it.
+See [official Codex hooks documentation](https://learn.chatgpt.com/docs/hooks).
 
 Codex stores individual hook enable/disable preferences separately from the
 generated hook definitions. Sync must preserve these preferences and existing

@@ -61,7 +61,8 @@ jobs:
 
       - name: Exercise remote skill refresh
         run: |
-          git grep -El 'from "(.*/)?status.js"|\b(syncSkills|replaceCachedSkill|findSkillCopies|findRuleSkillsNotDeployed|findRequestedSkillsNotDeployed|copySkillFromCache|syncSkillsOrThrow|collectStatusData)\b' -- 'src/*.test.ts' > "$RUNNER_TEMP/refresh-tests"
+          command -v rg || (sudo apt-get update && sudo apt-get install -y ripgrep)
+          git grep -El 'from "(.*/)?status.js"|\b(addSource|syncSkills|replaceCachedSkill|findSkillCopies|findRuleSkillsNotDeployed|findRequestedSkillsNotDeployed|copySkillFromCache|syncSkillsOrThrow|collectStatusData)\b' -- 'src/*.test.ts' > "$RUNNER_TEMP/refresh-tests"
           npx vitest run $(cat "$RUNNER_TEMP/refresh-tests") src/catalog/skill-owners.test.ts src/catalog/catalog.test.ts
 
       - name: Check document and skill budgets and volatile counts

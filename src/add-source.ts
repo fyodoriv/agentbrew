@@ -16,7 +16,8 @@ import { isOwnTestFixture } from "./core/repo-root.js";
 import { detectSourceType } from "./git-source-url.js";
 import { lockSource, readLock } from "./lock.js";
 import { isSseEntry } from "./mcp/mcp.js";
-import { COMMANDS_DIR } from "./paths.js";
+import { COMMANDS_DIR, INSTALLED_SKILLS_DIR } from "./paths.js";
+import { sameSkillTree } from "./skills/same-skill-tree.js";
 import { recordSourceSha } from "./skills/skill-versions.js";
 import { requireState, saveState } from "./state.js";
 import { writeOwnedCommand } from "./sync/command-source-files.js";
@@ -594,7 +595,21 @@ export async function addSource(source: string, options: AddSourceOptions): Prom
 
 /** Keep skills linked from a local folder or a Git cache after tracking resumes. */
 function keepLinkedSkills(state: AgentBrewState, source: Source, root: string): void {
-  const linked = linkedSkillNames(root, state.agents ?? []).filter((name) => !source.skillsInstalled.includes(name));
+  const names = new Set(linkedSkillNames(root, state.agents ?? []));
+  // Re-adding a URL can recover links to the installed copy. A name alone
+  // cannot identify the source: require a previously registered matching tree.
+  if (source.type !== "local") {
+    const dirs = (state.skillSourceDirs ?? [])
+      .map((dir) => expandHome(dir.path))
+      .filter((path) => path === root || path.startsWith(root + sep));
+    const installed = expandHome(INSTALLED_SKILLS_DIR);
+    if (dirs.length) {
+      for (const name of linkedSkillNames(installed, state.agents ?? [])) {
+        if (dirs.some((dir) => sameSkillTree(join(dir, name), join(installed, name)))) names.add(name);
+      }
+    }
+  }
+  const linked = [...names].filter((name) => !source.skillsInstalled.includes(name));
   if (linked.length === 0) return;
   source.skillsInstalled.push(...linked);
   console.log(chalk.dim(`  Kept linked skill(s): ${linked.join(", ")}`));

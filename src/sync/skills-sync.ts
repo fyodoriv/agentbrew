@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import yaml from "js-yaml";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js";
 import { undetectedAgentNames } from "../agents.js";
-import { getSourceCacheDir } from "../catalog/index-source.js";
+import { getSourceCacheDir, sourceCacheRoot } from "../catalog/index-source.js";
 import { ORCA_SKILL_SOURCE, orcaSkillPath, refreshOrcaSkills } from "../catalog/orca-skills.js";
 import { conversionPluginFor, recordedSkillConversion } from "../catalog/skill-conversions.js";
 import { installedSkillOwners } from "../catalog/skill-owners.js";
@@ -37,6 +37,7 @@ import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
 import { pluginSkillDirs } from "../plugins/contributions.js";
 import { replaceCachedSkill } from "../skills/copy-skill-directory.js";
+import { sameSkillTree } from "../skills/same-skill-tree.js";
 import { matchOffNames, offSkillKeys } from "../skills-off.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, SkillFeature, SkillSourceDir, Source, SyncOptions } from "../types.js";
@@ -1065,25 +1066,35 @@ interface SkillsPlan {
 function planRemoteCopies(sources: Source[], scanned: { root: string; skillPaths: string[] }[]): Map<string, string> {
   const initial = new Map<string, string>();
   const remotes = sources.filter((source) => source.type !== "local");
-  if (!remotes.length) return initial;
+  const cache = sourceCacheRoot();
   const roots = remotes.map((source) => ({ root: getSourceCacheDir(source), source }));
   const folders = scanned
     .map((folder) => ({
       folder,
       remote: roots.find((entry) => isWithinPath(folder.root, entry.root))?.source,
     }))
-    .filter((entry) => entry.remote);
+    .filter((entry) => entry.remote || isWithinPath(entry.folder.root, cache));
   const owners = installedSkillOwners(remotes, (source, name) =>
     folders.some(
       ({ folder, remote }) => remote === source && folder.skillPaths.some((path) => basename(path) === name),
     ),
   );
+  const installedRoot = expandHome(INSTALLED_SKILLS_DIR);
   for (const { folder, remote } of folders) {
+    if (!remote) {
+      // Removing tracking leaves the folder opted in. Keep the installed
+      // copy only when the checkout still matches it.
+      folder.skillPaths = folder.skillPaths.map((path) => {
+        const installed = join(installedRoot, basename(path));
+        return sameSkillTree(path, installed) ? installed : path;
+      });
+      continue;
+    }
     folder.skillPaths = folder.skillPaths.flatMap((path) => {
       const name = basename(path);
-      if (!remote?.skillsInstalled.includes(name)) return [path];
+      if (!remote.skillsInstalled.includes(name)) return [path];
       if (owners.get(name) !== remote.url) return [];
-      const installed = join(expandHome(INSTALLED_SKILLS_DIR), name);
+      const installed = join(installedRoot, name);
       if (isSkillEntry(installed)) return [installed];
       if (!initial.has(installed)) initial.set(installed, path);
       return [path];
@@ -1442,6 +1453,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
         ([dest, source]) =>
           ownerPreservingDirs.has(dirname(dest)) ||
           preservedCatalogPaths.has(source) ||
+          (manifest.localSkillLinks?.[dest] === source && isWithinPath(source, INSTALLED_SKILLS_DIR)) ||
           declaredRoots.some((root) => isWithinPath(source, root)),
       )
       .map(([dest]) => dest),

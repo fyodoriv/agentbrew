@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { checkCommandsDrift } from "../drift-checks/commands.js";
 import { contentHash } from "../manifest.js";
 import { setSetting } from "../settings.js";
 import { defaultState, invalidateState, saveState } from "../state.js";
@@ -22,6 +23,50 @@ describe("built-in commands", () => {
 
   const userDir = (): string => join(homedir(), ".config", "agentbrew", "commands");
   const opencodeCopy = (): string => join(homedir(), ".config", "opencode", "commands", "agentbrew.md");
+
+  describe("command drift", () => {
+    const deployed = () => join(homedir(), ".claude", "commands", "agentbrew.md");
+
+    beforeEach(() => {
+      saveState({ ...defaultState(), agents: [{ name: "claude-code", detected: true, skillsDir: "skills" }] });
+      invalidateState();
+      mkdirSync(join(homedir(), ".claude", "commands"), { recursive: true });
+    });
+
+    it.each(["empty", "absent", "override"])("checks a deleted command once with an %s user folder", async (folder) => {
+      mkdirSync(userDir(), { recursive: true });
+      if (folder === "override") writeFileSync(join(userDir(), "agentbrew.md"), "# my command\n");
+      await syncCommands({ quiet: true });
+      if (folder === "absent") rmdirSync(userDir());
+      if (folder === "override") expect(readFileSync(deployed(), "utf-8")).toBe("# my command\n");
+      expect(checkCommandsDrift()).toEqual([]);
+
+      rmSync(deployed());
+      expect(checkCommandsDrift()).toEqual([
+        {
+          agent: "claude-code",
+          type: "commands",
+          detail: "missing command: agentbrew.md",
+          diff: { added: ["agentbrew.md"] },
+        },
+      ]);
+      if (folder === "absent") expect(existsSync(userDir())).toBe(false);
+      if (folder === "empty") expect(readdirSync(userDir())).toEqual([]);
+    });
+
+    it("leaves a locally edited command alone", async () => {
+      await syncCommands({ quiet: true });
+      writeFileSync(deployed(), "# my edit\n");
+      expect(checkCommandsDrift()).toEqual([]);
+      expect(readFileSync(deployed(), "utf-8")).toBe("# my edit\n");
+    });
+
+    it("ignores disabled built-ins", () => {
+      expect(setSetting("builtinCommands", "off").ok).toBe(true);
+      invalidateState();
+      expect(checkCommandsDrift()).toEqual([]);
+    });
+  });
 
   it("finds /agentbrew inside the agentbrew package", () => {
     expect(builtinCommandsDir()).toBe(join(repoRoot, "commands"));

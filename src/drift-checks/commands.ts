@@ -12,7 +12,10 @@ import { expandHome } from "../utils.js";
 import type { DriftItem } from "./types.js";
 
 /** Check commands drift for a single agent target. */
-function checkCommandsDriftForAgent(agent: (typeof AGENT_DEFINITIONS)[number], sourceFiles: string[]): DriftItem[] {
+function checkCommandsDriftForAgent(
+  agent: (typeof AGENT_DEFINITIONS)[number],
+  sourceFiles: ReadonlySet<string>,
+): DriftItem[] {
   const drift: DriftItem[] = [];
   const targetDir = expandHome(agent.commandsDir ?? "");
   if (!existsSync(targetDir)) {
@@ -98,16 +101,19 @@ export function checkCommandsDrift(): DriftItem[] {
       }),
     ),
   );
-  if (!existsSync(commandsDir)) return drift;
-
-  let sourceFiles: string[];
+  let sharedFiles: string[];
   try {
-    sourceFiles = readdirSync(commandsDir).filter((f) => f.endsWith(".md") && !failedNames.has(f));
+    sharedFiles = existsSync(commandsDir) ? readdirSync(commandsDir) : [];
   } catch (e) {
     logSkipped("drift/readdirSync", e);
     return drift;
   }
-  if (sourceFiles.length === 0) return drift;
+  const sourceFiles = new Set(sharedFiles.filter((name) => name.endsWith(".md") && !failedNames.has(name)));
+  // Sync deploys built-ins directly, without a copy in the user's commands folder.
+  for (const { filename, builtinName } of sources) {
+    if (builtinName) sourceFiles.add(filename);
+  }
+  if (sourceFiles.size === 0) return drift;
 
   const kept = checkMirrors ? keptCommandDrift(commandsDir, sources) : [];
   const detectedNames = new Set(state.agents.filter((a) => a.detected).map((a) => a.name));

@@ -87,6 +87,7 @@ vi.mock("./sync/agents-sync.js", async (importOriginal) => ({
 }));
 
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { detectAgents } from "./agents.js";
 import {
   checkAgentDefsDrift,
   checkBrokenSymlinks,
@@ -1664,6 +1665,28 @@ describe("checkUserAddedMcpServers — partial failure across agents", () => {
 // ── checkAgentDefsDrift ─────────────────────────────────────────────────────
 
 describe("checkAgentDefsDrift", () => {
+  it.each(["missing", "stale"])("ignores a %s definition for excluded Codex", async (kind) => {
+    const dir = `${homedir()}/.codex/agents`;
+    const target = `${dir}/reviewer.toml`;
+    const sourcePath = `${homedir()}/shared/reviewer.md`;
+    mockExistsSync.mockImplementation(
+      (path) =>
+        [`${homedir()}/.codex`, dir, sourcePath].includes(String(path)) || (kind === "stale" && path === target),
+    );
+    mockLoadState.mockReturnValue(makeState({ agents: detectAgents(new Set(["codex"])) }));
+    const real = await vi.importActual<typeof import("./sync/agents-sync.js")>("./sync/agents-sync.js");
+    mockGetAgentDefTargets.mockImplementationOnce(real.getAgentDefTargets);
+    mockCollectAgentDefs.mockReturnValue({
+      agents: new Map([["reviewer", { name: "reviewer", fileName: "reviewer.md", sourcePath, sourceLabel: "shared" }]]),
+      bySource: { shared: 1 },
+    });
+    mockLoadManifest.mockReturnValue({ hashes: kind === "stale" ? { [target]: "tracked" } : {} });
+    mockReadFileSync.mockImplementation((path) => (path === sourcePath ? "Find bugs." : "old"));
+
+    expect(checkAgentDefsDrift()).toEqual([]);
+    expect(mockExistsSync).not.toHaveBeenCalledWith(dir);
+  });
+
   it("compares Codex agents against their native TOML output", () => {
     mockCollectAgentDefs.mockReturnValue({
       agents: new Map([

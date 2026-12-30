@@ -18,9 +18,11 @@ import {
   globalAgentfileDir,
   loadAgentfileFromPath,
   mergeAgentfiles,
+  parseAgentfile,
 } from "../agentfile.js";
 import { loadState } from "../state.js";
 import { expandHome } from "../utils.js";
+import { AgentBrewError } from "./errors.js";
 
 export interface WorkspaceRoot {
   name: string;
@@ -185,10 +187,13 @@ export function writeWorkspaceAgentfile(
   outputPath: string,
   inputs?: string[],
 ): string {
-  const repoPaths = workspaces.flatMap((workspace) => workspace.repos.map((repo) => repo.agentfilePath));
-  const paths = basePath ? [...repoPaths, basePath] : repoPaths;
-  inputs?.push(...paths);
-  const merged = (paths.length ? yaml.load(mergeAgentfiles(paths)) : {}) as Record<string, unknown> | undefined;
+  // Merge the declarations validated during this discovery, even if a file changes on disk.
+  const repos = workspaces.flatMap((workspace) => workspace.repos);
+  inputs?.push(...repos.map((repo) => repo.agentfilePath));
+  if (basePath) inputs?.push(basePath);
+  const merged = yaml.load(mergeAgentfiles(basePath ? [...repos, basePath] : repos)) as
+    | Record<string, unknown>
+    | undefined;
   const output = merged ?? {};
   const base = basePath ? loadAgentfileFromPath(basePath) : undefined;
   for (const field of REPO_SCOPED_FIELDS) {
@@ -237,7 +242,16 @@ export function prepareWorkspaceAgentfile(
   const base = basePath ? loadAgentfileFromPath(basePath) : undefined;
   const roots = resolveWorkspaceRoots(options, base);
   if (!roots) return undefined;
-  const workspaces = discoverWorkspaces(roots);
+  const workspaces = discoverWorkspaces(roots, (path) => {
+    try {
+      return parseAgentfile(readFileSync(path, "utf-8"), "workspace");
+    } catch {
+      throw new AgentBrewError(
+        "WORKSPACE_AGENTFILE",
+        `Workspace sync stopped. Fix ${path}. Installed skills were kept.`,
+      );
+    }
+  });
   for (const workspace of workspaces) {
     const repos = workspace.repos.map((repo) => repo.id.split("::")[1]).join(", ") || "no Agentfiles";
     console.log(chalk.dim(`  Workspace ${workspace.name} (${workspace.root}): ${repos}`));

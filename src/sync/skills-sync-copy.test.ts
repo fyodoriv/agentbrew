@@ -265,6 +265,43 @@ describe("first remote copy", () => {
     expect(manifest.localSkillLinks?.[join(claudeSkillsDir(), "resume")]).toBe(installed("resume"));
   });
 
+  it("repairs a checkout receipt after relinking and removes the link when turned off", async () => {
+    const name = "upgraded";
+    const root = remote(name);
+    const dest = join(claudeSkillsDir(), name);
+    writeSkill(installed(name), name);
+    mkdirSync(claudeSkillsDir(), { recursive: true });
+    symlinkSync(installed(name), dest);
+    const manifest: Manifest = { hashes: {}, localSkillLinks: { [dest]: join(root, name) } };
+
+    await syncSkills({ verbose: true }, { manifest });
+
+    expect(output()).toContain("Deployed 2 skill links");
+    expect(manifest.localSkillConflicts ?? []).toEqual([]);
+    expect(manifest.localSkillLinks?.[dest]).toBe(installed(name));
+    mockLoadState.mockReturnValue({ ...loadState()!, skillsOff: { [name]: "disabled" } });
+    await syncSkills({ quiet: true }, { manifest });
+    expect(lstatSync(dest, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  it("protects a personal link when the receipt names the old checkout", async () => {
+    const name = "redirected";
+    const root = remote(name);
+    const dest = join(claudeSkillsDir(), name);
+    const personal = join(homedir(), "personal", name);
+    writeSkill(installed(name), name);
+    writeSkill(personal, "personal");
+    mkdirSync(claudeSkillsDir(), { recursive: true });
+    symlinkSync(personal, dest);
+    const manifest: Manifest = { hashes: {}, localSkillLinks: { [dest]: join(root, name) } };
+
+    await syncSkills({ quiet: true }, { manifest });
+
+    expect(readlinkSync(dest)).toBe(personal);
+    expect(manifest.localSkillConflicts).toContain(dest);
+    expect(manifest.localSkillLinks?.[dest]).toBeUndefined();
+  });
+
   it("keeps a broken install's old link and deploys its neighbor", async () => {
     const root = remote("broken", "healthy");
     const old = join(root, "broken");

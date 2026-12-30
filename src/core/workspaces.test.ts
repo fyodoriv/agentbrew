@@ -1,17 +1,45 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildProgram } from "../cli.js";
+import { applyAgentfileAndInstall } from "../commands/cli-install.js";
+import { pruneDroppedAgentfileSkills } from "../source-skill-prune.js";
+import { defaultState, loadState } from "../state.js";
+import { snapshotBeforeSync } from "../sync-snapshot.js";
+import type { AgentBrewState } from "../types.js";
+import { readUpdateSkillRequests } from "../update-skill-policy.js";
 import {
   discoverWorkspaces,
   findWorkspaceCollisions,
   formatCollision,
   loadTasksMdWorkspaces,
   prepareWorkspaceAgentfile,
+  printWorkspaceStatus,
   resolveWorkspaceRoots,
+  workspaceAgentfilePath,
   writeWorkspaceAgentfile,
 } from "./workspaces.js";
+
+vi.mock("../state.js", async (original) => ({
+  ...(await original<typeof import("../state.js")>()),
+  loadState: vi.fn(),
+}));
+vi.mock("../commands/cli-install.js", async (original) => ({
+  ...(await original<typeof import("../commands/cli-install.js")>()),
+  applyAgentfileAndInstall: vi.fn(),
+}));
+vi.mock("../sync-snapshot.js", () => ({ snapshotBeforeSync: vi.fn() }));
+vi.mock("../plugins/claude-native.js", () => ({ emitClaudeNative: vi.fn() }));
+vi.mock("../plugins/store.js", async (original) => ({
+  ...(await original<typeof import("../plugins/store.js")>()),
+  recoverPluginsForSync: vi.fn(),
+}));
+vi.mock("../sync-runner.js", () => ({ buildSyncModules: () => [], runSyncParallel: vi.fn() }));
+vi.mock("../old-skill-copies.js", () => ({ handleOldCopies: vi.fn() }));
+vi.mock("../sync-recommended.js", () => ({ shouldInstallRecommendedOnSync: () => false }));
+vi.mock("../motd.js", () => ({ printMotd: vi.fn() }));
 
 let scratch: string;
 
@@ -166,6 +194,75 @@ describe("cross-workspace merge conflicts", () => {
 });
 
 describe("prepareWorkspaceAgentfile", () => {
+  afterEach(() => {
+    process.exitCode = undefined;
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    ["b", "skills: ["],
+    ["a", "skills: ["],
+    ["b", ""],
+    ["b", "skills: frontend-design"],
+    ["b", "skills: [false]"],
+    ["b", null],
+  ] as const)("keeps both installs when %s has invalid content %j", async (repo, content) => {
+    const skills = ["brainstorming", "frontend-design"];
+    const paths = {
+      a: writeRepo("work", "a", "skills: [brainstorming]"),
+      b: writeRepo("work", "b", "skills: [frontend-design]"),
+    };
+    const state: AgentBrewState = {
+      ...defaultState(),
+      agents: [{ name: "codex", detected: true } as AgentBrewState["agents"][number]],
+      sources: [{ url: "owner/repo", type: "github", skillsInstalled: [], availableItems: [], addedAt: "x" }],
+    };
+    vi.mocked(loadState).mockReturnValue(state);
+    const staged = new Set<string>();
+    vi.mocked(applyAgentfileAndInstall).mockImplementation(async (path) => {
+      const requested = readYaml(path).skills as string[];
+      pruneDroppedAgentfileSkills({ skills: requested }, state, { removeStaging: (name) => staged.delete(name) });
+      for (const name of requested) {
+        if (!staged.has(name)) state.sources?.[0].skillsInstalled.push(name);
+        staged.add(name);
+      }
+      return requested;
+    });
+    const root = join(scratch, "work");
+    const sync = () => buildProgram().parseAsync(["node", "test", "sync", "--workspaces", root]);
+    await sync();
+    expect([...staged]).toEqual(skills);
+    const before = structuredClone(state);
+    const merged = readFileSync(workspaceAgentfilePath(), "utf8");
+    const path = paths[repo];
+    if (content === null) chmodSync(path, 0);
+    else writeFileSync(path, content);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await sync();
+    expect(process.exitCode).toBe(1);
+    expect(error).toHaveBeenCalledWith(`Workspace sync stopped. Fix ${path}. Installed skills were kept.`);
+    expect(snapshotBeforeSync).toHaveBeenCalledTimes(1);
+    expect(applyAgentfileAndInstall).toHaveBeenCalledTimes(1);
+    expect(readFileSync(workspaceAgentfilePath(), "utf8")).toBe(merged);
+    expect([...staged]).toEqual(skills);
+    expect(state).toEqual(before);
+    expect(state.agentfileSkills).toEqual(skills);
+    expect(state.sources?.[0].skillsInstalled).toEqual(skills);
+    if (content === "skills: [") {
+      vi.mocked(console.log).mockClear();
+      printWorkspaceStatus({ workspaces: root });
+      const output = vi.mocked(console.log).mock.calls.flat().join("\n");
+      expect(output).toContain(repo === "a" ? "work::b" : "work::a");
+      expect(output).not.toContain(`work::${repo}`);
+    }
+  });
+
+  it("does not let an empty workspace policy drop update protection", () => {
+    writeRepo("work", "b", "");
+    expect(readUpdateSkillRequests({ workspaces: join(scratch, "work") })).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+  });
+
   it("returns undefined with no workspaces declared", () => {
     const base = join(scratch, "Agentfile.yaml");
     writeFileSync(base, "skills: [a]\n");

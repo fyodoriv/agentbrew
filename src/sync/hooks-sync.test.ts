@@ -363,15 +363,18 @@ it.each(["throw", "no stdout"])("reports Codex startup failure as advice: %s", a
   const { checkCodexHookApprovals } =
     await vi.importActual<typeof import("./codex-hook-approvals.js")>("./codex-hook-approvals.js");
   const child = new EventEmitter();
-  const kill = vi.fn(() => child.emit("close"));
+  const kill = vi.fn();
   spawn.mockImplementationOnce(() => {
     if (mode === "throw") throw new Error("startup failed");
+    process.nextTick(() => {
+      child.emit("error", Object.assign(new Error("too many open files"), { code: "EMFILE" }));
+      process.nextTick(() => child.emit("close"));
+    });
     return Object.assign(child, { stdout: null, kill });
   });
   const result = await checkCodexHookApprovals("fixture-codex");
-  expect(result).toMatchObject({ count: null, ok: false, detail: expect.stringContaining("not checked") });
-  expect(result.detail).toContain(mode === "throw" ? "cannot start" : "stdout");
-  if (mode === "no stdout") expect(kill).toHaveBeenCalled();
+  expect(kill).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ count: null, ok: false, detail: "Codex hooks not checked: cannot start Codex." });
 });
 
 describe("mergeHooksConfig", () => {

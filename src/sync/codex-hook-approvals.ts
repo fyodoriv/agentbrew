@@ -54,7 +54,7 @@ function startServer(executable: string, detached: boolean) {
   }
 }
 
-/** One read-only request per invocation. Reap the launcher and its server before returning. */
+/** One read-only request per invocation. Wait for close even when startup fails. */
 export async function checkCodexHookApprovals(
   executable = process.env.VITEST ? "" : "codex",
   timeoutMs = 3000,
@@ -73,7 +73,9 @@ export async function checkCodexHookApprovals(
       outcome = result;
       lines?.off("line", handleLine);
       lines?.close();
-      if (grouped && child.pid) {
+      // A failed spawn can leave no PID. Never signal the caller's process group.
+      if (!child.pid) return;
+      if (grouped) {
         try {
           process.kill(-child.pid, "SIGKILL");
           return;
@@ -90,7 +92,7 @@ export async function checkCodexHookApprovals(
     child.on("error", (error: NodeJS.ErrnoException) =>
       finish(unavailable(error.code === "ENOENT" ? "codex not found" : "cannot start Codex")),
     );
-    if (!lines) return finish(unavailable("Codex stdout unavailable"));
+    if (!lines) return finish(unavailable(child.pid ? "Codex stdout unavailable" : "cannot start Codex"));
     child.stdin.on("error", () => finish(unavailable("Codex closed its input")));
     const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
     let id = 1;

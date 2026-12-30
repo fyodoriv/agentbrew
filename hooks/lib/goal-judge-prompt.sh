@@ -162,7 +162,8 @@ if [ "$PATHS_FILE" != "$CONTRACT" ]; then
   new_ids="$ids"
   while IFS= read -r p; do
     p="${p#- }"; p="${p%/}"
-    [ -n "$p" ] && [[ "$new_ids"$'\n' != *$'\t'"$p"$'\n'* ]] || continue
+    # Only a folder with .git can be the top of a work tree; skip the child for the rest.
+    [ -d "$p" ] && [ ! -L "$p" ] && [ -e "$p/.git" ] && [[ "$new_ids"$'\n' != *$'\t'"$p"$'\n'* ]] || continue
     line="$(bash "$LIB/goal-state.sh" --proof "$p")" || continue
     new_ids="${new_ids:+$new_ids$'\n'}$line"
   done <<<"$PATHS"

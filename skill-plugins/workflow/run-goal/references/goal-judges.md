@@ -228,11 +228,13 @@ the panel cannot finish. Never lower the vendor requirement to pass.
    `Judged path moved: <old> -> <new>`, with full paths. Leave the
    `Judged paths:` line as it is. The line is accepted only when `<old>` is
    gone and `<new>` is the same folder (moved, not copied or cloned), the top
-   of the same git repository, with the commit it had in round 1. Round 1
-   saves those facts in `<state dir>/<session id>.pathids`. A goal with no
-   saved proof, a folder that is not the top of a git repository, or a move to
-   another disk stays blocked: move the folder back, or write
-   `Goal result: partly met (<why>)`. A different goal condition starts
+   of the same git repository, with the commit saved in its proof. Each
+   prompt run adds any missing proof to `<state dir>/<session id>.pathids`,
+   also for a goal older than this rule. Only a listed top folder of a
+   repository can be declared: a judged file or subfolder inside a renamed
+   repository stays blocked. So do a folder with no saved proof and a move to
+   another disk. Then remove the `Judged path moved:` line and move the folder
+   back, or write `Goal result: partly met (<why>)`. A different goal condition starts
    a new list. Repeating the same condition keeps the saved contract and list. Any run of `goal-judge-prompt.sh` counts, even one to
    preview a rubric: finish the `Judged paths:` line (code files included)
    before the first run, because round-1 judges see only the paths listed

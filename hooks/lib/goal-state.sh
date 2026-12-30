@@ -173,7 +173,9 @@ proof() { # folder -> "dev:ino<TAB>roots<TAB>head<TAB>folder"
 }
 
 refuse() { # old, new, why
-  printf "goal-state: cannot accept 'Judged path moved: %s -> %s': %s; move the folder back to %s, or write Goal result: partly met (<why>) in the retro\n" "$1" "$2" "$3" "$1" >&2
+  local undo="remove the 'Judged path moved:' line"
+  [ -e "$1" ] || undo="$undo and move the folder back to $1"
+  printf "goal-state: cannot accept 'Judged path moved: %s -> %s': %s; %s, or write Goal result: partly met (<why>) in the retro\n" "$1" "$2" "$3" "$undo" >&2
   return 2
 }
 
@@ -327,7 +329,7 @@ if grep -qiE "$STEER|scored [0-9]|[0-9]+/[0-9]+/[0-9]+|(lowest|judge|round [0-9]
   exit 2
 fi
 while IFS= read -r p; do
-  [ -e "${p/#\~/$HOME}" ] || { echo "goal-state: judged path missing: ${p/#\~/$HOME}. Judged paths must be a comma-separated list of file paths" >&2; exit 2; }
+  [ -e "${p/#\~/$HOME}" ] || { echo "goal-state: judged path missing: ${p/#\~/$HOME}. Judged paths must be a comma-separated list of file paths. A renamed repository folder can be declared with 'Judged path moved: <old> -> <new>' (see goal-judges.md)" >&2; exit 2; }
 done <<<"$PATHS"
 
 # Hash cache (issue #1409): one file per judged path beside the contract

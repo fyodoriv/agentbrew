@@ -66,6 +66,7 @@ check "the last path is judged" judged "$W/third app"
 start silent
 mv "$A" "$B"
 blocked "no declaration" "judged path missing: $A"
+check "no declaration: the message names the new line" grep -qF "Judged path moved: <old> -> <new>" <<<"$ERR"
 
 start other
 mv "$A" "$W/kept"; new_repo "$B" unrelated; declare_move "$A" "$B"
@@ -99,6 +100,28 @@ blocked "two declarations for one old path" "two declarations"
 start linked
 mv "$A" "$W/kept"; ln -s "$W/kept" "$B"; declare_move "$A" "$B"
 blocked "a symlink as the new path" "not the top of a git repository"
+
+# The way out the message gives must work: line removed, folder back.
+start back
+token="$(bash "$LIB/goal-state.sh" "$C")"
+mv "$A" "$B"; declare_move "$A" "$B"; mv "$B" "$A"
+blocked "moved back, line kept" "remove the 'Judged path moved:' line"
+grep -v '^Judged path moved:' "$C" >"$C.new" && mv "$C.new" "$C"
+run
+check "moved back, line removed: exit 0" test "$RC" = 0
+check "moved back: the state token is the one from before the rename" test "$(bash "$LIB/goal-state.sh" "$C")" = "$token"
+
+# A proof child starts only for a folder that can be the top of a repository.
+start starts
+for f in one two three; do echo "$f" >"$W/$f.md"; done
+printf 'Judges: ja\nJudged paths: %s, %s, %s, %s, %s\n' "$A" "$W/one.md" "$W/two.md" "$W/three.md" "$A/part" >"$C"
+mkdir -p "$T/bin"
+printf '#!%s\ncase "$*" in *" --proof "*) echo x >>"%s" ;; esac\nexec "%s" "$@"\n' "$BASH" "$T/proofs" "$BASH" >"$T/bin/bash"
+chmod +x "$T/bin/bash"
+counted() { : >"$T/proofs"; PATH="$T/bin:$PATH" "$BASH" "$LIB/goal-judge-prompt.sh" "$C" ja >/dev/null 2>&1 && wc -l <"$T/proofs" | tr -d ' '; }
+rm -f "$RUN_GOAL_STATE_DIR/starts.paths" "$RUN_GOAL_STATE_DIR/starts.pathids"
+check "the first run starts one proof child" test "$(counted)" = 1
+check "a later run starts none" test "$(counted)" = 0
 
 start older
 rm -f "$RUN_GOAL_STATE_DIR/older.pathids"

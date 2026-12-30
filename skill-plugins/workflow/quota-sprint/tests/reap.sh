@@ -11,7 +11,7 @@ record="$SPRINT_DIR/workers/example@project-1"
 mkdir -p "$temp/bin" "$record"
 git init -q -b master "$temp/repo"
 echo baseline > "$temp/repo/package-lock.json"
-echo node_modules/ > "$temp/repo/.gitignore"
+printf 'node_modules/\n.env.local\n' > "$temp/repo/.gitignore"
 git -C "$temp/repo" add -f package-lock.json .gitignore
 git -C "$temp/repo" -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm baseline
 git -C "$temp/repo" worktree add -qb worker "$WT"
@@ -127,6 +127,29 @@ echo staged > "$WT/package-lock.json"
 git -C "$WT" add package-lock.json
 PR=CLOSED; reaped
 PR=none; reaped
+# An ignored file exists only in this workspace, so it stays. A rebuildable one goes.
+build
+echo TOKEN=placeholder > "$WT/.env.local"
+PR=MERGED
+output=$(run)
+[[ $output == *'ignored files present'* && ! -s $CALLS && ! -e $record/reaped && -f $WT/.env.local ]]
+rm "$WT/.env.local"
+build
+reaped
+# Each skill installs on its own: without wrap-up the shared rule still loads.
+real=$here
+mkdir -p "$temp/skills/quota-sprint" "$temp/skills/run-goal"
+cp -R "$real" "$temp/skills/quota-sprint/scripts"
+cp -R "$real/../../run-goal/scripts" "$temp/skills/run-goal/scripts"
+here=$temp/skills/quota-sprint/scripts
+build
+reaped
+# Without run-goal there is no rule, so any ignored file keeps the workspace.
+rm -rf "$temp/skills/run-goal"
+build
+output=$(run)
+[[ $output == *'ignored files present'* && ! -s $CALLS && ! -e $record/reaped ]]
+here=$real
 export FILE_TASK=1
 echo task-fix-example > "$record/task"
 printf 'example/project\trepo-id\ttask-fix-example\n' > "$SPRINT_DIR/queue"

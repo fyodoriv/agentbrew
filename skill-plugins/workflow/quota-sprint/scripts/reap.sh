@@ -12,6 +12,12 @@ selector="path:$path"
 timer=$(command -v timeout || command -v gtimeout)
 trim=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../wrap-up/scripts/trim-build-output.sh
 ended_seen=0
+# Without the run-goal skill, no ignored file counts as rebuildable.
+# Not through the wrap-up folder: it can be missing when run-goal is not.
+rules=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../run-goal/scripts/rebuildable.sh
+rebuildable() { return 1; }
+# shellcheck source=../../run-goal/scripts/rebuildable.sh
+[[ ! -f $rules ]] || . "$rules"
 # A kept worker whose agents have ended loses only its rebuildable build output.
 keep() {
   printf 'Keep %s: %s\n' "$worker" "$*"
@@ -66,6 +72,14 @@ case "$closed" in
   unknown) keep "PR head or state changed" ;;
 esac
 status() { git -C "$path" status --porcelain=v1 --untracked-files=all --ignore-submodules=none; }
+# `status` hides ignored files, but removal deletes them too.
+keep_ignored() {
+  local list line
+  list=$(git -C "$path" status --porcelain=v1 --untracked-files=normal --ignored=matching --ignore-submodules=none) || keep "worktree status unknown"
+  while IFS= read -r line; do
+    [[ $line != '!! '* ]] || rebuildable "${line:3}" || keep "ignored files present"
+  done <<< "$list"
+}
 dirty=$(status) || keep "worktree status unknown"
 if [[ -n $dirty ]]; then
   case "$closed:$dirty" in
@@ -73,6 +87,7 @@ if [[ -n $dirty ]]; then
     *) keep "dirty worktree" ;;
   esac
 fi
+keep_ignored
 
 # Repeat live guards immediately before changing files or stopping sessions.
 ended || keep "agent state changed"
@@ -80,6 +95,7 @@ no_open_pr || keep "PR state changed"
 [[ $(git -C "$path" branch --show-current) == "$branch" && $(git -C "$path" rev-parse HEAD) == "$head" ]] || keep "branch changed"
 current=$(status) || keep "worktree status unknown"
 [[ $current == "$dirty" ]] || keep "worktree changed"
+keep_ignored
 if [[ -n $dirty ]]; then
   git -C "$path" restore --source=HEAD --staged --worktree -- package-lock.json
 fi

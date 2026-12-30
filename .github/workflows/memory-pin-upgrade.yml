@@ -7,6 +7,8 @@ on:
       - '.github/workflows/memory-pin-upgrade.yml'
       - 'scripts/test-memory-pin-upgrade.sh'
       - 'src/memory/constants.ts'
+      - 'src/memory/db-guard.ts'
+      - 'src/memory/db-guard.test.ts'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}

@@ -134,6 +134,9 @@ add the corresponding rules using the table. Restart Codex and run `agentbrew me
 
 ### The job after an update or a reboot
 
+- A reboot can change the disk's device number. Completed and pending upgrade
+  receipts still match the same database by inode and birth time. The package
+  pin must match. Older receipts work without another upgrade.
 - `sync`, `memory fix` and `memory upgrade` rewrite agentbrew's own job when
   Node or agentbrew moved. The job must have the shape
   `<path>/node <path>/dist/cli.js memory serve-managed --`, then the `uvx`

@@ -1037,7 +1037,10 @@ describe("G01 reads the queue log in local time (#3163)", () => {
 
   // The percentile needs several rows: 20 inside the window, one before it.
   function read(tz: string, [before, inside]: string[]) {
-    const lines = [before, ...Array<string>(20).fill(inside)];
+    return readWaits(tz, [before, ...Array<string>(20).fill(inside)]);
+  }
+
+  function readWaits(tz: string, lines: string[]) {
     const home = mkdtempSync(join(scratch, "g01-"));
     put(join(home, ".local/state/dotfiles/heavy-run-waits.log"), lines.join("\n") + "\n");
     const bin = toolBin(home, {});
@@ -1054,6 +1057,19 @@ describe("G01 reads the queue log in local time (#3163)", () => {
     const cut = Date.now() - 14 * DAY;
     const lines = [`${stamp(cut - 30 * MINUTE, offset)} waited=900`, `${stamp(cut + 30 * MINUTE, offset)} waited=7`];
     expect(read(tz, lines)).toBe("7 20");
+  });
+
+  it.each([
+    [2000, 1900],
+    [2001, 1901],
+    [2002, 1902],
+    [2020, 1919],
+  ])("selects the first wait covering 95 percent of %i runs at rank %i", (count, rank) => {
+    const now = stamp(Date.now(), 0);
+    const lines = Array.from({ length: count }, (_, i) => `${now} waited=${i < rank - 1 ? 7 : 900}`);
+    expect(readWaits("UTC", lines)).toBe(`900 ${count}`);
+    lines[rank - 1] = `${now} waited=7`;
+    expect(readWaits("UTC", lines)).toBe(`7 ${count}`);
   });
 
   it("uses the offset at the cut when daylight saving began inside the window", () => {

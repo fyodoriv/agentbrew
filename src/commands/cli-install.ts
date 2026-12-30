@@ -16,7 +16,7 @@ import { cliError, cliMissingArg } from "../core/cli-error.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { literalSensitiveHeaders } from "../core/secret-detector.js";
 import type { DriftItem } from "../drift.js";
-import { listRecordedServer } from "../mcp/recorded-server.js";
+import { listRecordedServer, requireMcpState } from "../mcp/recorded-server.js";
 import { syncRules } from "../sync/rules-sync.js";
 import { autoSync } from "../sync-runner.js";
 import { parseKeyValuePairs } from "../utils.js";
@@ -159,6 +159,7 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
     installToProject(process.cwd(), { ...server, source: "user" }, { replace: true });
     return true;
   }
+  if (!requireMcpState()) return true;
   assertAgentfileReadable(globalAgentfileDir());
   const adding = addMcpServer(name, serverCommand, serverArgs, env, {
     url: options.url,
@@ -203,6 +204,7 @@ async function handleNpxShorthand(name: string, options: InstallOptions): Promis
     return true;
   }
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
+  if (!requireMcpState()) return true;
   assertAgentfileReadable(globalAgentfileDir());
   await listRecordedServer(addMcpServer(shortName, "npx", ["-y", name], {}), () =>
     addToAgentfile(
@@ -289,6 +291,7 @@ async function executeLegacyInstall(name: string, options: InstallOptions, allAr
   const env = options.env ? parseKeyValuePairs(options.env) : {};
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
+  if (!requireMcpState()) return;
   assertAgentfileReadable(globalAgentfileDir());
   const form = sseForm(options);
   const adding = addMcpServer(name, options.command ?? "", allArgs, env, { url: options.url, ...form, headers });

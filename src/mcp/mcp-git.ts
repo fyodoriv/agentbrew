@@ -41,6 +41,7 @@ import {
 } from "./git-ref.js";
 import { extractEnvVars, isEnvVarResolved } from "./mcp-setup.js";
 import { appendToShellConfig, getShellConfigPath } from "./mcp-wizard.js";
+import { requireMcpState } from "./recorded-server.js";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -664,6 +665,7 @@ function keepInAgentfile(server: McpServer): boolean {
 
 /** Build in a fresh directory, then publish only its validated runtime identity. */
 export async function installMcpFromGit(gitUrl: string, options?: GitInstallOptions): Promise<void> {
+  if (!requireMcpState()) return;
   assertAgentfileReadable(globalAgentfileDir());
   if (!checkGitAvailable()) {
     process.exitCode = 1;

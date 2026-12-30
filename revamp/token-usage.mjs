@@ -327,6 +327,30 @@ function readTurns(ranges, folders) {
   return read("python3", ["-I", turnReader, JSON.stringify({ ranges, folders }), ...publicNames.agent]);
 }
 
+// Give attribution its own timeout so a slow scan cannot discard turn means.
+function readProjects(ranges) {
+  if (!allowed) return null;
+  const selected = repos.map((repo) => repo.split("/")[1]);
+  return read("python3", ["-I", turnReader, JSON.stringify({ ranges, repos: selected })]);
+}
+
+function projectCounts({ total, tokensPerPR, merged }, projects) {
+  const missing = { planTokensPerPR: null, otherShare: null, notKnownTokens: null };
+  if (!projects) return { ...missing, planReason: "Project counts unavailable." };
+  if (!count(total)) return missing;
+  const { plan, other, unknown } = projects;
+  if (![plan, other, unknown].every(count) || (plan + other + unknown - total) * 1000 > total) {
+    return { ...missing, planReason: "Project counts disagree with the weekly total." };
+  }
+  // Any daily usage without a matching record is also unassigned.
+  const notKnownTokens = Math.max(unknown, total - plan - other);
+  const shares = { otherShare: total ? Math.min(other / total, 1) : 0, notKnownTokens };
+  if (notKnownTokens * 10 > total) {
+    return { planTokensPerPR: null, ...shares, planReason: "Project not known for more than 10% of tokens." };
+  }
+  return { planTokensPerPR: tokensPerPR === null ? null : Math.min(plan, total) / merged, ...shares };
+}
+
 function weeklyRanges() {
   return [
     { from: date(7), through: date(1) },
@@ -336,16 +360,18 @@ function weeklyRanges() {
 
 async function weekly() {
   const ranges = weeklyRanges();
-  const [daily, recent, prior, counts, means] = await Promise.all([
+  const [daily, recent, prior, counts, means, projects] = await Promise.all([
     archive(["usage", "daily"], "14d", 0, "--breakdown", "--offline", "--no-sync"),
     archive(["stats"], "7d", 0),
     archive(["stats"], "7d", 7),
     mergeCounts(ranges),
     readTurns(ranges),
+    readProjects(ranges),
   ]);
   const usage = await addEmptyDays(daily);
   const weeks = [week(0, usage, recent, countMerges(counts, 0)), week(7, usage, prior, countMerges(counts, 1))];
   for (const [i, w] of weeks.entries()) {
+    Object.assign(w, projectCounts(w, projects?.[i]));
     w.meanInputPerTurn = w.total === null ? null : (means?.[i]?.meanInputPerTurn ?? null);
     w.warnings.push(...mergeReasons(counts));
   }

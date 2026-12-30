@@ -84,7 +84,8 @@ function report(
     .filter((n) => mode !== "gap" || n !== 1)
     .filter((n) => mode !== "earlier-gap" || n !== 4)
     .map((n) => {
-      const counts = { inputTokens: n || 999, cacheCreationTokens: 2, cacheReadTokens: 6, outputTokens: 4 };
+      const inputTokens = mode === "rounding" && n === 1 ? 889 : n || 999;
+      const counts = { inputTokens, cacheCreationTokens: 2, cacheReadTokens: 6, outputTokens: 4 };
       return {
         ...counts,
         date: date(n),
@@ -325,6 +326,118 @@ insert into messages values
   expect(prior.meanInputPerTurn).toEqual({ codex: 40 });
   expect(report("", false)).toContain("meanInputPerTurn");
   expect(JSON.parse(report("earlier-gap"))[0].meanInputPerTurn).toBeNull();
+});
+
+test("S29 recognizes removed worktrees and only the coordinator roots", () => {
+  const labels = execFileSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      `
+import json, pathlib, runpy
+project = runpy.run_path("revamp/turn-input.py")["project"]
+paths = ["apps", "apps/tooling", "apps/tooling/wt/ab-river", "apps/tooling/wt.noindex/df-moon/src",
+         "apps/tooling/wt/cb-sun", "apps/tooling/wt.noindex/tasks.md-lake",
+         "orca/workspaces/agentbrew/free-name/docs", "apps/tooling/wt.noindex/unmatched",
+         "apps/tooling/wt/unmatched", "vanished", "apps/tooling/elsewhere", "orca/workspaces/elsewhere/free-name"]
+print(json.dumps([project(str(pathlib.Path.home()/p), ["agentbrew","dotfiles","careerbrew","tasks.md"]) for p in paths]))
+`,
+    ],
+    { encoding: "utf8", env: { HOME: dir, PATH: "/usr/bin:/bin" } },
+  );
+  expect(JSON.parse(labels)).toEqual([...Array(7).fill("plan"), "unknown", "unknown", "unknown", "other", "other"]);
+});
+
+test("S29 explains a failed project read without changing the verdict", () => {
+  execFileSync("python3", [
+    "-I",
+    "-c",
+    `import pathlib, sqlite3, sys
+folder = pathlib.Path(sys.argv[1])/".agentsview"
+folder.mkdir()
+sqlite3.connect(folder/"sessions.db").executescript("""
+create table sessions(id,agent,deleted_at);
+create table messages(id,session_id,role,timestamp,context_tokens,claude_message_id);
+insert into sessions values (1,'codex',null);
+insert into messages values (1,1,'assistant','${date(1)}',75,null);
+create table usage_events(unreadable);
+""")`,
+    dir,
+  ]);
+  expect(JSON.parse(report())[0]).toMatchObject({
+    meanInputPerTurn: { codex: 75 },
+    tokensPerPR: 56,
+    planTokensPerPR: null,
+    planReason: "Project counts unavailable.",
+    warnings: [],
+  });
+});
+
+test("S29 separates plan worktrees, other projects and unknown folders without printing names", () => {
+  execFileSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      `
+import sqlite3, pathlib
+folder = pathlib.Path.home()/".agentsview"
+folder.mkdir()
+db = sqlite3.connect(folder/"sessions.db")
+db.executescript("""
+create table sessions(id,agent,deleted_at,start_cwd,cwd);
+create table messages(id,session_id,role,timestamp,context_tokens,claude_message_id,claude_request_id,model,token_usage);
+create table usage_events(session_id,occurred_at,input_tokens,cache_creation_input_tokens,cache_read_input_tokens,output_tokens);
+insert into sessions values
+ (1,'codex',null,'/fixture/apps/tooling/agentbrew/src','/fixture/changed'),
+ (2,'codex',null,'','/fixture/orca/workspaces/dotfiles/sprint-dotfiles-gone/sub'),
+ (3,'codex',null,'/fixture/apps/agentbrew-extra',null),
+ (4,'codex',null,'/fixture/vanished',null),
+ (5,'codex','deleted','/fixture/apps/agentbrew',null);
+insert into messages values
+ (1,1,'assistant','${date(7)}',40,'a','b','hidden',
+ '{"input_tokens":20,"cache_creation_input_tokens":10,"cache_read_input_tokens":10,"output_tokens":10}');
+insert into messages select 2,session_id,role,timestamp,context_tokens,claude_message_id,claude_request_id,model,token_usage from messages;
+insert into usage_events values
+ (2,'${date(1)}',6,4,12,8),
+ (3,'${date(1)}',2,0,12,8),(4,'${date(1)}',0,0,8,2),
+ (5,'${date(1)}',99,0,0,0),(1,'${date(0)}',99,0,0,0),
+ (4,'${date(8)}',77,14,42,28);
+""")
+`,
+    ],
+    { env: { HOME: dir, PATH: "/usr/bin:/bin" } },
+  );
+  const json = report();
+  const [week, prior] = JSON.parse(json);
+  expect(week).toMatchObject({
+    tokensPerPR: 56,
+    planTokensPerPR: 40,
+    otherShare: 22 / 112,
+    notKnownTokens: 10,
+    warnings: [],
+  });
+  expect(prior).toMatchObject({ tokensPerPR: 40.25, planTokensPerPR: null, notKnownTokens: 161, warnings: [] });
+  const plain = report("", false);
+  expect(plain).toContain("planTokensPerPR unknown");
+  expect(plain).toContain("more than 10%");
+  expect(json + plain).not.toMatch(/fixture|agentbrew|dotfiles|changed|gone|vanished|hidden|sub\b/);
+  execFileSync("python3", [
+    "-I",
+    "-c",
+    `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("insert into usage_events values (1,'${date(1)}',889,0,0,0)")`,
+    join(dir, ".agentsview", "sessions.db"),
+  ]);
+  expect(JSON.parse(report("rounding"))[0]).toMatchObject({
+    tokensPerPR: 500,
+    planTokensPerPR: 484.5,
+    otherShare: 0.022,
+    notKnownTokens: 10,
+  });
+  expect(JSON.parse(report())[0]).toMatchObject({ tokensPerPR: 56, planTokensPerPR: null, warnings: [] });
 });
 
 test("GH_HOST cannot redirect the public search or change its cache key", () => {

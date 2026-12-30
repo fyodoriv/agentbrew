@@ -98,7 +98,11 @@ describe("wrap-up open-work.sh", () => {
     }
     const tip = git(wt, "rev-parse", "HEAD").trim();
     expect(inventory(wt, `case "$*" in *"--state merged"*) echo ${tip} ;; esac`).status).toBe(0);
-    git(wt, "update-ref", "refs/remotes/other/topic", tip);
+    git(wt, "commit", "-q", "--allow-empty", "-m", "later review");
+    const later = git(wt, "rev-parse", "HEAD").trim();
+    git(wt, "checkout", "-q", "--detach", tip);
+    expect(inventory(work, `case "$*" in *"--state merged"*) echo ${later} ;; esac`).status).toBe(0);
+    git(wt, "update-ref", "refs/remotes/other/topic", later);
     expect(run(work).status).toBe(0);
     git(wt, "update-ref", "-d", "refs/remotes/other/topic");
     git(work, "remote", "remove", "origin");
@@ -142,13 +146,12 @@ describe("wrap-up open-work.sh", () => {
     });
   });
 
-  it("reports unknown when git status or the merged PR lookup fails", () => {
+  it("reports unknown when a git inventory read or the merged PR lookup fails", () => {
     const work = repo("unreadable");
-    const stub = 'if [ "$3" = status ]; then exit 1; fi\nPATH=${PATH#*:} exec git "$@"';
-    for (const result of [
-      inventory(work, "exit 0", stub),
-      inventory(work, 'case "$*" in *"--state merged"*) exit 1 ;; esac'),
-    ]) {
+    const failedReads = ["status", "worktree", "rev-list", "for-each-ref", "stash"].map((command) =>
+      inventory(work, "exit 0", `if [ "$3" = ${command} ]; then exit 1; fi\nPATH=\${PATH#*:} exec git "$@"`),
+    );
+    for (const result of [...failedReads, inventory(work, 'case "$*" in *"--state merged"*) exit 1 ;; esac')]) {
       expect(result.status).toBe(1);
       expect(result.stdout).toContain("unknown");
       expect(result.stdout).not.toContain("  none");

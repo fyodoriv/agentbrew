@@ -17,7 +17,7 @@
 #   dirty      uncommitted or untracked files
 #   do-not-stage  an uncommitted path that must never be committed: secrets,
 #              keys, databases, or private/ data
-#   worktree   an extra worktree with commits or uncommitted files
+#   worktree   another dirty checkout or a checkout with outstanding commits
 #   stash      stashed changes
 #   unpushed   commits on the current branch that no remote has
 #   branch     a local branch with commits not on the default branch
@@ -57,14 +57,16 @@ risky() {
 
 # The risky paths among a checkout's uncommitted and untracked files.
 risky_changes() {
-  local line path
+  local line path changes
+  changes="$(git -C "$1" status --porcelain --untracked-files=all 2>/dev/null)" ||
+    { say unknown "git status failed in $1"; return; }
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     path="${line:3}"
     path="${path#\"}"
     path="${path%\"}"
     if risky "$path"; then say do-not-stage "$path${2:+ (in $2)}"; fi
-  done <<<"$(git -C "$1" status --porcelain --untracked-files=all 2>/dev/null)"
+  done <<<"$changes"
 }
 
 default_branch() {
@@ -84,37 +86,69 @@ default_branch() {
       return
     }
   done
+  for b in main master; do
+    if git -C "$1" rev-parse -q --verify "refs/heads/$b" >/dev/null; then
+      echo "$b"
+      return
+    fi
+  done
   git -C "$1" branch --show-current
 }
 
-check_repo() {
-  local top="$1" base current n
-  echo "$top"
-  [ "$NO_FETCH" = 1 ] || [ "$2" = ok ] || say unknown "git fetch failed; results may be stale"
-  base="$(default_branch "$top" "$2")"
-  current="$(git -C "$top" branch --show-current)"
+requested() {
+  local path
+  for path in "${tops[@]}"; do
+    [ "$path" -ef "$1" ] && return 0
+  done
+  return 1
+}
 
-  n="$(git -C "$top" status --porcelain | grep -c .)"
-  [ "$n" -gt 0 ] && say dirty "$n uncommitted or untracked file(s) on ${current:-detached HEAD}"
-  risky_changes "$top"
-  n="$(git -C "$top" stash list | grep -c .)"
-  [ "$n" -gt 0 ] && say stash "$n stash(es)"
+check_repo() {
+  local top="$1" base base_ref current n
+  echo "$top"
+  base="$(default_branch "$top" "$2")"
+  current="$(git -C "$top" branch --show-current)" || say unknown "could not read current branch"
 
   if [ -n "$current" ]; then
+    n="$(git -C "$top" status --porcelain | awk 'END {print NR}')" || say unknown "git status failed in $top"
+    [ "$n" -gt 0 ] && say dirty "$n uncommitted or untracked file(s) on $current"
+    [ "$n" -eq 0 ] || risky_changes "$top"
     if git -C "$top" rev-parse -q --verify "refs/remotes/origin/$current" >/dev/null; then
       n="$(git -C "$top" rev-list --count "origin/$current..$current")"
     else
       n="$(git -C "$top" rev-list --count "$current" --not --remotes)"
-    fi
+    fi || { say unknown "could not count unpushed commits on $current"; n=0; }
     [ "$n" -gt 0 ] && say unpushed "$n commit(s) on $current"
   fi
 
+  # Check shared refs, worktrees and PRs once per repository in this invocation.
+  if [ "${#tops[@]}" -gt 1 ]; then
+    local common seen
+    if common="$(git -C "$top" rev-parse --git-common-dir)"; then
+      case "$common" in /*) ;; *) common="$top/$common" ;; esac
+      for seen in "${checked[@]:-}"; do
+        [ "$common" -ef "$seen" ] && return 0
+      done
+      checked+=("$common")
+    else
+      say unknown "could not identify shared repository"
+    fi
+  fi
+  [ "$NO_FETCH" = 1 ] || [ "$2" = ok ] || say unknown "git fetch failed; results may be stale"
+  [ -n "$base" ] || { say unknown "could not identify base branch"; return 0; }
+  base_ref="origin/$base"
+  git -C "$top" rev-parse -q --verify "refs/remotes/$base_ref" >/dev/null || base_ref="refs/heads/$base"
+  n="$(git -C "$top" stash list | awk 'END {print NR}')" || say unknown "git stash list failed"
+  [ "$n" -gt 0 ] && say stash "$n stash(es)"
+
   local b ahead merged fork pid back base_pids merged_heads=""
   # Patch ids of the base's recent commits: a squash merge is one of them.
-  base_pids="$(git -C "$top" log -p --no-merges --format='commit %H' -n 1000 "origin/$base" 2>/dev/null | git -C "$top" patch-id --stable | cut -d' ' -f1)"
+  base_pids="$(git -C "$top" log -p --no-merges --format='commit %H' -n 1000 "$base_ref" 2>/dev/null | git -C "$top" patch-id --stable | cut -d' ' -f1)" ||
+    say unknown "could not read history of $base"
   # Head commits of PRs merged into the base: a squash that carried a conflict fix matches no patch id.
   if [ "$NO_GH" != 1 ] && command -v gh >/dev/null 2>&1; then
-    merged_heads="$(cd "$top" && gh pr list --state merged --base "$base" --limit 500 --json headRefOid --jq '.[].headRefOid' 2>/dev/null)"
+    merged_heads="$(cd "$top" && gh pr list --state merged --base "$base" --limit 500 --json headRefOid --jq '.[].headRefOid' 2>/dev/null)" ||
+      say unknown "gh pr list failed for merged pull requests"
   fi
   # shipped <branch>: true when the base already has the branch's change.
   # A squash-merged branch keeps its commits: it is shipped when its tip is a
@@ -126,7 +160,7 @@ check_repo() {
     if [ -n "$merged_heads" ] && grep -qx "$(git -C "$top" rev-parse "$b")" <<<"$merged_heads"; then
       return 0
     fi
-    fork="$(git -C "$top" merge-base "origin/$base" "$b" 2>/dev/null)" || fork=""
+    fork="$(git -C "$top" merge-base "$base_ref" "$b" 2>/dev/null)" || fork=""
     pid=""
     back=""
     if [ -n "$fork" ]; then
@@ -137,8 +171,8 @@ check_repo() {
     if [ -n "$pid" ] && [ "$(grep -cx "$pid" <<<"$base_pids")" -gt "$(grep -cx "$back" <<<"$base_pids")" ]; then
       return 0
     fi
-    merged="$(git -C "$top" merge-tree --write-tree "origin/$base" "$b" 2>/dev/null)" &&
-      [ "$merged" = "$(git -C "$top" rev-parse "origin/$base^{tree}")" ]
+    merged="$(git -C "$top" merge-tree --write-tree "$base_ref" "$b" 2>/dev/null)" &&
+      [ "$merged" = "$(git -C "$top" rev-parse "$base_ref^{tree}")" ]
   }
   # landed_pct <branch>: the share of the branch's added non-blank lines that
   # the base gained in the same files since the fork. A branch whose change reached the
@@ -146,8 +180,8 @@ check_repo() {
   # delete it", not "continue it".
   landed_pct() {
     local fork
-    fork="$(git -C "$top" merge-base "origin/$base" "$1" 2>/dev/null)" || return 1
-    git -C "$top" diff --no-color -U0 "$fork" "$1" 2>/dev/null | awk -v top="$top" -v fork="$fork" -v base="origin/$base" '
+    fork="$(git -C "$top" merge-base "$base_ref" "$1" 2>/dev/null)" || return 1
+    git -C "$top" diff --no-color -U0 "$fork" "$1" 2>/dev/null | awk -v top="$top" -v fork="$fork" -v base="$base_ref" '
       # q: one shell word in single quotes, so a file name never runs as code.
       function q(s,   out, i, c) {
         out = "\047"
@@ -171,12 +205,14 @@ check_repo() {
       }
     '
   }
-  local pct landed_min="${OPEN_WORK_LANDED_PCT:-90}"
+  local branches pct landed_min="${OPEN_WORK_LANDED_PCT:-90}"
+  branches="$(git -C "$top" for-each-ref --format='%(refname:short)' refs/heads)" || say unknown "could not list branches"
   while IFS= read -r b; do
     [ -n "$b" ] && [ "$b" != "$base" ] || continue
     # Data and bot branches are not work: the git-native task log, Pages, dependency bots.
     case "$b" in tasks-claims | gh-pages | dependabot/* | renovate/*) continue ;; esac
-    ahead="$(git -C "$top" rev-list --count "origin/$base..$b" 2>/dev/null || echo 0)"
+    ahead="$(git -C "$top" rev-list --count "$base_ref..$b" 2>/dev/null)" ||
+      { say unknown "could not count commits on $b"; continue; }
     [ "$ahead" -gt 0 ] || continue
     shipped "$b" && continue
     pct=""
@@ -190,30 +226,46 @@ check_repo() {
     else
       say branch "$b: $ahead commit(s) not on $base"
     fi
-  done <<<"$(git -C "$top" for-each-ref --format='%(refname:short)' refs/heads)"
+  done <<<"$branches"
 
-  # Extra worktrees (the first entry is the checkout itself).
-  local wt line wb dirty first=1
+  # Git lists the main checkout first, even when called from a linked one.
+  local wt line wb dirty trees merged_refs=""
+  trees="$(git -C "$top" worktree list --porcelain)" || say unknown "git worktree list failed"
+  # A squash can leave a review on an earlier commit of the merged PR.
+  # Only local commit objects can be used as exclusions by rev-list.
+  if [ -n "$merged_heads" ] && [[ "$trees" == *$'\ndetached'* ]]; then
+    merged_refs="$(git -C "$top" cat-file --batch-check <<<"$merged_heads" |
+      awk '$2 == "commit" {print "^" $1}')" || say unknown "could not inspect merged commits"
+  fi
   while IFS= read -r line; do
     case "$line" in
       "worktree "*) wt="${line#worktree }"; wb="" ;;
+      bare) wt="" ;;
       "branch "*) wb="${line#branch refs/heads/}" ;;
-      "" | end-of-list)
-        if [ "$first" = 1 ]; then first=0; continue; fi
-        [ -n "${wt:-}" ] && [ "$wt" != "$top" ] || continue
-        ahead=0
-        [ -n "$wb" ] && ahead="$(git -C "$top" rev-list --count "origin/$base..$wb" 2>/dev/null || echo 0)"
-        dirty="$(git -C "$wt" status --porcelain 2>/dev/null | grep -c .)"
+      "")
+        [ -n "${wt:-}" ] || continue
+        # The per-checkout pass handles requested named branches.
+        if [ -n "$wb" ] && requested "$wt"; then continue; fi
+        dirty="$(git -C "$wt" status --porcelain 2>/dev/null | awk 'END {print NR}')" ||
+          { say unknown "git status failed in $wt"; continue; }
+        if [ -n "$wb" ]; then
+          ahead="$(git -C "$wt" rev-list --count "$base_ref..HEAD")"
+        else
+          # A detached review may still be reachable from another remote.
+          ahead="$(git -C "$wt" rev-list --count HEAD --not "$base_ref" --remotes --stdin <<<"$merged_refs")"
+        fi || { say unknown "could not count commits in $wt"; ahead=0; }
         # A clean worktree of a shipped branch is not work; one with uncommitted files still is.
-        if [ "$dirty" -eq 0 ] && [ "$ahead" -gt 0 ] && shipped "$wb"; then ahead=0; fi
-        if [ "$ahead" -gt 0 ] || [ "$dirty" -gt 0 ]; then
+        if [ -n "$wb" ] && [ "$dirty" -eq 0 ] && [ "$ahead" -gt 0 ] && shipped "$wb"; then ahead=0; fi
+        if [ "$ahead" -eq 0 ] && [ "$dirty" -gt 0 ] && requested "$wt"; then
+          say dirty "$dirty uncommitted or untracked file(s) on detached HEAD"
+          risky_changes "$wt"
+        elif [ "$ahead" -gt 0 ] || [ "$dirty" -gt 0 ]; then
           say worktree "$wt [${wb:-detached}]: $ahead commit(s) not on $base, $dirty uncommitted file(s)"
-          risky_changes "$wt" "worktree ${wb:-detached}"
+          [ "$dirty" -eq 0 ] || risky_changes "$wt" "worktree ${wb:-detached}"
         fi
-        wt="" ;; # the last entry ends with a blank line and the marker: report it once
+        ;;
     esac
-  # $(...) strips the blank line that ends the last entry; the marker ends it.
-  done <<<"$(git -C "$top" worktree list --porcelain; echo end-of-list)"
+  done <<<"$trees"$'\n'
 
   [ "$NO_GH" = 1 ] && return 0
   if ! command -v gh >/dev/null 2>&1; then
@@ -224,8 +276,11 @@ check_repo() {
   if prs="$(cd "$top" && gh pr list --author @me --state open --limit 50 \
     --json number,title,headRefName,isDraft,mergeable,statusCheckRollup \
     --jq '.[] | [.number, (if .isDraft then "draft" else "ready" end), .headRefName, .mergeable,
-      ([.statusCheckRollup[]? | (.conclusion // .state // "")] | if any(. == "FAILURE" or . == "ERROR") then "red"
-        elif any(. == "" or . == "PENDING" or . == "IN_PROGRESS" or . == "QUEUED") then "pending"
+      ([.statusCheckRollup[]? | (.conclusion // .state // "") |
+        if . == "SUCCESS" or . == "NEUTRAL" or . == "SKIPPED" then "green"
+        elif . == "" or . == "PENDING" or . == "IN_PROGRESS" or . == "QUEUED" then "pending"
+        else "red" end] | if any(. == "red") then "red"
+        elif any(. == "pending") then "pending"
         elif length == 0 then "no-checks" else "green" end), .title] | @tsv' 2>/dev/null)"; then
     local number state head mergeable checks title
     while IFS=$'\t' read -r number state head mergeable checks title; do
@@ -268,9 +323,10 @@ unanswered() {
 [ "$#" -gt 0 ] || set -- .
 rc=0
 tops=()
+checked=()
 for repo in "$@"; do
   if top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)"; then
-    tops+=("$top")
+    if [ "${#tops[@]}" -eq 0 ] || ! requested "$top"; then tops+=("$top"); fi
   else
     echo "open-work: not a git checkout: $repo" >&2
     rc=2

@@ -1,5 +1,14 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -306,6 +315,142 @@ describe("cases and summary", () => {
       "with s#2 repeat 1: claude -p failed",
       "without s#2 repeat 1: graded 0 of 1",
     ]);
+  });
+});
+
+describe("reference files of a case", () => {
+  const references = ["references/a.md"];
+  const dir = skillFolder("refs", [
+    { id: 1, prompt: "do it", expectations: ["x"], references },
+    { id: 2, prompt: "do it", expectations: ["x"] },
+  ]);
+  mkdirSync(join(dir, "references", "folder"), { recursive: true });
+  writeFileSync(join(dir, "references", "a.md"), "Always say APPLE.\n");
+  writeFileSync(join(dir, "references", "binary.bin"), Buffer.from([0xff, 0xfe, 0x00]));
+  writeFileSync(join(dir, "references", "mail.md"), ["someone", "mail.invalid-domain.test"].join("@"));
+  writeFileSync(join(scratch, "outside.md"), "secret\n");
+  symlinkSync(join(scratch, "outside.md"), join(dir, "references", "link.md"));
+  const skillOnly = `${FRAME}\n\nFollow this skill:\n\n---\nname: sample\n---\n\nAlways say BANANA.\n`;
+
+  /** The system text that the model gets. */
+  function sentSystem(arm: string, name: string, paths?: string[]) {
+    const fake = fakeClaude(name, { reply: "done" });
+    answer({ arm, skillDir: dir, prompt: "do it", model: "m", bin: fake.bin, references: paths });
+    const { argv } = fake.calls()[0];
+    return argv[argv.indexOf("--append-system-prompt") + 1];
+  }
+
+  it("puts each file after SKILL.md, under its path, in the run with the skill only", () => {
+    expect(loadCases(resolveSkill(dir)).cases.map((c) => c.references)).toEqual([references, undefined]);
+    expect(sentSystem("with", "ref-with", references)).toBe(
+      `${skillOnly}\n\n## references/a.md\n\nAlways say APPLE.\n`,
+    );
+    expect(sentSystem("without", "ref-without", references)).toBe(FRAME);
+  });
+
+  it("leaves the system text of a case without the field byte for byte the same", () => {
+    expect(sentSystem("with", "ref-none")).toBe(skillOnly);
+    expect(systemPrompt("with", dir, [])).toBe(skillOnly);
+  });
+
+  it("does not refuse template or file:// prose, which nothing executes in a reference", () => {
+    writeFileSync(join(dir, "references", "shell.md"), "Run `echo ${#items}` and open file://report.\n");
+    expect(systemPrompt("with", dir, ["references/shell.md"])).toContain("file://report");
+  });
+
+  it.each([
+    ["a path with ..", "references/../SKILL.md", /without \.\./],
+    ["a full path", join(scratch, "outside.md"), /relative path/],
+    ["a link that leaves the folder", "references/link.md", /leaves the skill folder/],
+    ["a missing file", "references/none.md", /does not exist/],
+    ["a folder", "references/folder", /not a file/],
+    ["a file that is not text", "references/binary.bin", /not a text file/],
+    ["a file with an email address", "references/mail.md", /email/],
+    ["no string", 7, /not a path/],
+  ])("refuses %s before any model call", (_name, path, why) => {
+    const bad = skillFolder("bad-ref", [{ id: 7, prompt: "a", expectations: ["x"], references: [path] }]);
+    mkdirSync(join(bad, "references", "folder"), { recursive: true });
+    for (const file of ["binary.bin", "mail.md"]) {
+      writeFileSync(join(bad, "references", file), readFileSync(join(dir, "references", file)));
+    }
+    if (!existsSync(join(bad, "references", "link.md"))) {
+      symlinkSync(join(scratch, "outside.md"), join(bad, "references", "link.md"));
+    }
+    const promptfoo = vi.fn(() => []);
+    expect(() => main(["--skill-dir", bad], { promptfoo })).toThrow(why);
+    expect(() => main(["--skill-dir", bad], { promptfoo })).toThrow(/bad-ref#7: refused/);
+    expect(promptfoo).not.toHaveBeenCalled();
+  });
+
+  it("refuses a field that is not a list", () => {
+    const bad = skillFolder("bad-list", [{ id: 7, prompt: "a", expectations: ["x"], references: "references/a.md" }]);
+    expect(() => loadCases(resolveSkill(bad))).toThrow(/bad-list#7: refused: references must be a list/);
+  });
+
+  it("names the references of each case in the result file, through the real promptfoo", () => {
+    const grader = join(scratch, "yes-grader.mjs");
+    writeFileSync(
+      grader,
+      `export default class {
+  id() { return "yes-grader"; }
+  async callApi() { return { output: JSON.stringify({ reason: "ok", pass: true, score: 1 }) }; }
+}
+`,
+    );
+    const fake = fakeClaude("ref-run");
+    const out = join(scratch, "ref-run.json");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.stubEnv("SKILL_EVAL_CLAUDE", fake.bin);
+    try {
+      expect(main(["--skill-dir", dir, "--grader", `file://${grader}`, "--out", out])).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+      log.mockRestore();
+    }
+    const saved = JSON.parse(readFileSync(out, "utf-8"));
+    const named = saved.answers.map((a: { id: number; references?: string[] }) => [a.id, a.references]);
+    expect(named).toEqual(
+      expect.arrayContaining([
+        [1, references],
+        [2, undefined],
+      ]),
+    );
+    expect(named).toHaveLength(4);
+    const sent = fake.calls().flatMap((call) => call.argv.filter((arg: string) => arg.includes("## references/a.md")));
+    expect(sent).toHaveLength(1);
+  }, 180_000);
+
+  it("never compares results of a case that used other references", () => {
+    const verdicts = (paths?: string[]) =>
+      ["with", "without"].map((arm) => ({
+        arm,
+        skill: "s",
+        id: 1,
+        repeat: 1,
+        prompt: "a",
+        answer: "b",
+        ...(paths ? { references: paths } : {}),
+        grades: [{ expectation: "x", pass: true }],
+      }));
+    const save = (name: string, paths?: string[]) => {
+      const answers = verdicts(paths);
+      const file = join(scratch, name);
+      writeRecord(file, {
+        repeat: 1,
+        answers: answers.map(({ grades, ...kept }) => kept),
+        events: evaluationEvents(answers),
+      });
+      return file;
+    };
+    const older = save("older.json");
+    const newer = save("newer.json", references);
+    expect(() => main(["--compare", older, newer])).toThrow(/references changed/);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(main(["--compare", older, save("older-too.json")])).toBe(0);
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 

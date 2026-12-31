@@ -754,7 +754,7 @@ function backgroundForm(has) {
   if (!detach && !waits) return null;
   const jobs = [detach && "jobs", waits && "waits >60s"].filter(Boolean).join("/");
   return [
-    detach ? "run_in_background, not nohup/&" : "background waits over 60s",
+    detach ? "run_in_background, no nohup/&" : "background waits over 60s",
     `${jobs}: run_in_background${detach ? ", no &" : ""}`,
   ];
 }
@@ -765,11 +765,11 @@ function suiteForms(has, home, hostedTests) {
   const forms = [];
   if (existsSync(join(home, CI_WATCHER))) {
     // Only a run ID writes the pending marker that verify-before-completion reads.
-    const watcher = `bash ~/${CI_WATCHER} <run-id> --repo OWNER/REPO`;
-    forms.push([`CI wait: ${watcher} (background, timeout 2700000)`, `CI: ${watcher}`]);
+    const watcher = `bash ~/${CI_WATCHER} ID --repo O/R`;
+    forms.push([`${watcher} (bg timeout 2700000)`, watcher]);
   }
   // Where tests run on hosted CI, a local test flag contradicts "no local tests".
-  if (!hostedTests) forms.push(["background tests add --bail=50/--maxfail=50", "--bail=50/--maxfail=50"]);
+  if (!hostedTests) forms.push(["bg tests: --bail=50/--maxfail=50", "--bail=50/--maxfail=50"]);
   return forms;
 }
 
@@ -778,12 +778,15 @@ function preflightForms(has, cwd, path, home) {
   const hostedTests = has("block-local-tests") && testsRunOnHostedCi(cwd);
   const destructive = has("no-destructive-commands") || has("bash-hooks");
   return [
-    hasHeavyRun(has, path) && ["heavy-run cargo <clean|check|clippy|test|build>", "heavy-run <cmd>, cargo clean too"],
+    hasHeavyRun(has, path) && [
+      "heavy-run cargo <fmt|clean|check|clippy|test|build>; changed: rustfmt --edition N --config skip_children=true FILE.rs",
+      "heavy-run <cmd> (cargo fmt/clean); rustfmt --edition N F.rs",
+    ],
     hostedTests && ["push for CI tests", "no local tests; push"],
     backgroundForm(has),
     has("no-git-add-all") && ["git add <files>", "git add <files>, no -A"],
     ...suiteForms(has, home, hostedTests),
-    destructive && ["check git status and diff; ask before destructive Git", "ask before destructive Git"],
+    destructive && ["git status/diff; ask before destructive Git", "ask before destructive Git"],
   ].filter(Boolean);
 }
 
@@ -795,8 +798,8 @@ function shellPreflight(cwd, path = "", home = homedir(), startup = false) {
     startup ? short : full,
   );
   if (!forms.length) return "";
-  if (startup) return `Use: ${forms.join("; ")}. Check cwd. Paths: fd, git ls-tree. Session scratch.`;
-  return `Shell preflight: Check cwd and input paths. Use session scratch. ${forms.join("; ")}.`;
+  if (startup) return `Use: ${forms.join("; ")}. Check cwd, fd/git ls-tree. Session tmp.`;
+  return `Shell preflight: Check cwd/paths. Session scratch. ${forms.join("; ")}.`;
 }
 
 /** The startup brief: the guard forms first, then as many report lines as fit 320 characters. */

@@ -200,10 +200,13 @@ describe("attempts and blocked calls", () => {
       "no-git-add-all",
       "no-destructive-commands",
     ];
-    appendFileSync(
-      join(home, ".claude", "settings.json"),
-      JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: guards.join(" ") }] }] } }),
-    );
+    function install(enabled: string[]) {
+      writeFileSync(
+        join(home, ".claude", "settings.json"),
+        JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: enabled.join(" ") }] }] } }),
+      );
+    }
+    install(guards);
     const startup = buildBrief(
       { project: "alpha", startup: true },
       { ...ctx(), cwd: "/nowhere/alpha", home, path: bin },
@@ -213,36 +216,66 @@ describe("attempts and blocked calls", () => {
     expect(startup).toContain("git add <files>, no -A");
     expect(startup).toContain("git ls-tree");
     // agentbrew#2914: "cargo clean" without the queue was the most refused Cargo form.
-    expect(startup).toContain("heavy-run <cmd>, cargo clean too");
+    const queue = "heavy-run <cmd> (cargo fmt/clean); rustfmt --edition N F.rs";
+    expect(startup).toContain(queue);
     expect(startup).not.toContain("waits >60s");
     expect(startup).not.toMatch(/no local tests|ci-watch-fail-fast/);
     const plain = brief();
-    expect(plain).toContain("heavy-run cargo <clean|check|clippy|test|build>");
-    expect(plain).toContain("run_in_background, not nohup/&");
+    expect(plain).toContain("heavy-run cargo <fmt|clean|check|clippy|test|build>");
+    expect(plain).toContain("changed: rustfmt --edition N --config skip_children=true FILE.rs");
+    expect(plain).toContain("run_in_background, no nohup/&");
     expect(plain).toContain("--bail=50/--maxfail=50");
     expect(plain).toContain("git add <files>");
     expect(plain).not.toContain("push for CI tests");
-    expect(plain).not.toContain("CI wait");
+    expect(plain).not.toContain("ci-watch-fail-fast");
 
     appendFileSync(join(lib, "ci-watch-fail-fast.sh"), "");
-    expect(brief()).toContain(
-      "CI wait: bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run-id> --repo OWNER/REPO (background, timeout 2700000)",
-    );
+    const watcher = "bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh ID --repo O/R";
+    const cwd = join(checkout, "src");
+    for (const inside of [brief(), brief(cwd)]) {
+      expect(inside).toContain(`${watcher} (bg timeout 2700000)`);
+      expect(inside.slice(inside.indexOf("Shell preflight:")).length).toBeLessThan(400);
+      expect(inside.split("\n").length).toBeLessThanOrEqual(5);
+    }
+    expect(brief(cwd)).toContain("push for CI tests");
 
-    const inside = brief(join(checkout, "src"));
-    expect(inside).toContain("push for CI tests");
-    expect(inside.slice(inside.indexOf("Shell preflight:")).length).toBeLessThan(400);
-    expect(inside.split("\n").length).toBeLessThanOrEqual(5);
+    const all = [...guards, "poll-loop-hint"];
+    install(all);
+    const start = (path = bin) => buildBrief({ project: "alpha", startup: true }, { ...ctx(), cwd, home, path });
+    const forms = start().split("\n")[0];
+    expect(forms).toContain(queue);
+    expect(forms).toContain("jobs/waits >60s: run_in_background, no &");
+    expect(forms).toContain(watcher);
+    expect(forms).not.toContain("maxfail");
+    const withoutQueue = buildBrief({ project: "alpha" }, { ...ctx(), cwd, home, path: "" });
+    expect(withoutQueue).not.toMatch(/heavy-run|cargo|rustfmt/);
+    expect(start("").split("\n")[0]).toBe(forms.replace(`${queue}; `, ""));
 
-    // The fullest start text still fits its limit, so the blocked count follows it.
-    const hosted = buildBrief(
-      { project: "alpha", startup: true },
-      { ...ctx(), cwd: join(checkout, "src"), home, path: bin },
-    );
-    expect(hosted).toContain("heavy-run <cmd>, cargo clean too");
-    expect(hosted).toContain("Blocked: 1");
-    expect(hosted).not.toContain("maxfail");
-    expect([...hosted].length).toBeLessThanOrEqual(320);
+    for (const [guard, form, replacement] of [
+      ["require-heavy-run", `${queue}; `, ""],
+      ["block-local-tests", "no local tests; push; ", ""],
+      ["detached-start-needs-watch", "jobs/waits >60s: run_in_background, no &", "waits >60s: run_in_background"],
+      ["poll-loop-hint", "jobs/waits >60s", "jobs"],
+      ["no-git-add-all", "git add <files>, no -A; ", ""],
+      ["background-suite-fail-fast", `${watcher}; `, ""],
+      ["no-destructive-commands", "; ask before destructive Git", ""],
+    ]) {
+      install(all.filter((id) => id !== guard));
+      const expected = forms.replace(form, replacement);
+      expect(forms).toContain(form);
+      expect(start().split("\n")[0]).toBe(
+        guard === "block-local-tests" ? expected.replace(watcher, `${watcher}; --bail=50/--maxfail=50`) : expected,
+      );
+    }
+
+    install(all);
+    writeRows(Array.from({ length: 9998 }, (_, i) => attempt("cargo fmt", String(i))));
+    for (const projectDir of [cwd, "/nowhere/alpha"]) {
+      const text = buildBrief({ project: "alpha", startup: true }, { ...ctx(), cwd: projectDir, home, path: bin });
+      expect(text).toContain(queue);
+      expect(text).toContain("Blocked: 9999");
+      expect([...text].length).toBeLessThanOrEqual(320);
+    }
   });
 
   it("gives shell preflight guidance before a project records its first refusal", () => {
@@ -256,9 +289,9 @@ describe("attempts and blocked calls", () => {
 
     const brief = buildBrief({}, { ...ctx(), home });
     expect(brief).toContain("Shell preflight:");
-    expect(brief).toContain("Check cwd and input paths");
+    expect(brief).toContain("Check cwd/paths");
     expect(brief).toContain("run_in_background");
-    expect(brief).toContain("check git status and diff");
+    expect(brief).toContain("git status/diff");
     expect(brief.split("\n")).toHaveLength(1);
   });
 

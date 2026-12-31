@@ -296,6 +296,9 @@ Both hooks are on by default for Claude Code and need `node` on the hook
   The 320-character limit covers the whole message. Installed guard forms
   come first, even without history. For detached jobs and waits over
   60 seconds, the brief recommends the Bash tool's background setting.
+  When the queue guard and `heavy-run` are available, the brief distinguishes
+  whole-crate formatting from formatting changed Rust files directly.
+  The full brief shows how to skip child modules. Use the crate's edition.
   Check the working directory and locate paths before reading them.
   The blocked count comes next, followed
   by complete timing lines. The hook adds the iteration hint only if it fits.

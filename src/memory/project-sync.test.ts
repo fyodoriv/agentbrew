@@ -545,6 +545,138 @@ describe("stale file versions", () => {
 
   const contents = (rows: Map<string, Row>) => [...rows.keys()].sort();
 
+  function httpService(mode: "missing" | "supported" | "rpc" | "partial") {
+    const calls: string[] = [];
+    const writes: { content: string; metadata: { source: string; position: number; tags: string[] } }[] = [];
+    const rows = new Map<string, (typeof writes)[number]>();
+    const memoryClient = createFetchMemoryMcpClient({
+      fetchImpl: async (_, init) => {
+        const { id, method, params } = JSON.parse(String(init?.body));
+        calls.push(params?.name ?? method);
+        const reply = (result: unknown, error?: unknown) => Response.json({ jsonrpc: "2.0", id, result, error });
+        if (method === "initialize") return reply({ serverInfo: { version: "14.1.0" } });
+        if (method === "tools/list") return reply({ tools: mode === "missing" ? [] : [{ name: "memory_store" }] });
+        if (params?.name === "memory_list")
+          return reply({
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  memories: [...rows].map(([content_hash, { content, metadata }]) => ({
+                    content_hash,
+                    content,
+                    tags: metadata.tags,
+                    metadata,
+                  })),
+                }),
+              },
+            ],
+          });
+        if (params?.name === "memory_delete") {
+          rows.delete(params.arguments.content_hash);
+          return reply({ content: [{ type: "text", text: "Memory deleted successfully" }] });
+        }
+        if (params?.name === "memory_store" && mode !== "rpc") {
+          const piece = params.arguments;
+          writes.push(piece);
+          if (mode === "partial" && writes.length === 2)
+            return reply({ isError: true, content: [{ type: "text", text: "write failed" }] });
+          const existing = [...rows].find(([, row]) => row.content === piece.content);
+          const hash = existing?.[0] ?? String(rows.size + 1).padStart(64, "a");
+          if (existing)
+            return reply({
+              isError: true,
+              content: [{ type: "text", text: "Duplicate content detected (exact match)" }],
+            });
+          rows.set(hash, piece);
+          return reply({ content: [{ type: "text", text: `Memory stored successfully (hash: ${hash})` }] });
+        }
+        if (method === "tools/call")
+          return reply(undefined, { code: -32601, message: `Method not found: ${params.name}` });
+        return reply({});
+      },
+    });
+    return { memoryClient, calls, writes, rows };
+  }
+
+  it.each([
+    "missing",
+    "supported",
+    "rpc",
+  ] as const)("checks once and protects a missing folder when HTTP storage is %s", async (mode) => {
+    const projects = fixtureRoot();
+    const missing = writeStore(projects, "gone", { "old.md": "old" });
+    const first = await sync(projects, fakeService().memoryClient);
+    rmSync(missing, { recursive: true });
+    for (const name of ["alpha", "beta"]) writeStore(projects, name, { "fact.md": long(name) });
+    const { memoryClient, calls, writes } = httpService(mode);
+    const { result, ledger } = await sync(projects, memoryClient, first.ledger);
+    expect(calls.filter((x) => x === "tools/list")).toHaveLength(1);
+    expect(calls).not.toContain("memory_ingest");
+    expect(calls).not.toContain("memory_delete");
+    expect(result.synced).toBe(mode === "supported" ? 2 : 0);
+    expect(checkProjectMemorySync({ projectsDir: projects, ledger })).toMatchObject({
+      stale: mode === "supported" ? 1 : 3,
+      missingFolders: ["gone"],
+    });
+    expect(result.results.filter((r) => r.detail === "daemon-unavailable")).toHaveLength(0);
+    const errors = result.results.flatMap((r) => r.error ?? []);
+    if (mode === "supported") {
+      expect(writes).toHaveLength(2);
+      expect(writes[0]).toMatchObject({
+        conversation_id: expect.any(String),
+        auto_extract: false,
+        metadata: { type: "reference", position: 0 },
+      });
+    } else {
+      expect(errors).toEqual([expect.stringContaining(mode === "rpc" ? "Method not found: memory_store" : "14.1.0")]);
+      expect(errors[0]).toContain("memory_store");
+      expect(calls.filter((x) => x === "memory_store")).toHaveLength(mode === "rpc" ? 1 : 0);
+    }
+  });
+  it("sends no requests to a remote service even with pending edits", async () => {
+    const projectsDir = fixtureRoot();
+    for (const name of ["alpha", "beta"]) writeStore(projectsDir, name, { "fact.md": "private fixture" });
+    const { memoryClient, calls } = httpService("supported");
+    const result = await syncClaudeProjectMemories({
+      projectsDir,
+      client: memoryClient,
+      env: { AGENTBREW_MEMORY_MCP_URL: "https://remote.example.com/mcp" },
+    });
+    expect(calls).toEqual([]);
+    expect(result.results.flatMap((r) => r.error ?? [])).toEqual([expect.stringContaining("on this machine")]);
+    expect(result.synced).toBe(0);
+  });
+
+  it("keeps every line and the old row through a second-piece failure, then retries without duplicates", async () => {
+    const text = "a".repeat(1999) + "🎈" + "b".repeat(1700) + "\n\n## Last\n" + "c".repeat(800) + "\n\nend";
+    const { projects, store, first } = await edited({ "fact.md": long("old"), "same.md": "unchanged" }, text);
+    const { memoryClient, rows, writes, calls } = httpService("partial");
+    const source = join(store, "fact.md");
+    const tags = [
+      "claude-project-memory",
+      projectMemorySourceTag(discoverClaudeProjectMemoryStores(projects)[0]!),
+      "project:proj-alpha",
+    ];
+    rows.set("abc", { content: long("old"), metadata: { source, tags, position: 0 } });
+    const partial = await sync(projects, memoryClient, first.ledger);
+    expect(writes).toHaveLength(2);
+    expect(rows.has("abc")).toBe(true);
+    expect(partial.ledger.stores).toEqual(first.ledger.stores);
+    const retry = await sync(projects, memoryClient, partial.ledger);
+    expect(retry.result.synced).toBe(1);
+    expect(calls).not.toContain("memory_update");
+    expect(rows.has("abc")).toBe(false);
+    const pieces = [...rows.values()];
+    expect(pieces).toHaveLength(3);
+    for (const [position, piece] of pieces.entries()) {
+      expect(piece.metadata).toMatchObject({ source, tags, position });
+      expect(piece.content.length).toBeLessThanOrEqual(2000);
+      expect(piece.content).not.toMatch(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/u);
+    }
+    expect(pieces.map((p) => p.content).join("")).toBe(text);
+  });
+
   it("leaves one version per file and counts the deleted rows", async () => {
     const appended = `${long("alpha v1")} appended`;
     const { projects, service, first } = await edited(

@@ -1999,7 +1999,9 @@ mod tests {
         assert_eq!(row("no-git-add-all"), ("allow", tool.clone(), event_name.clone(), session.clone()));
         assert_eq!(row("gh-pr-body-requires-docs"), ("bypass", tool.clone(), String::new(), session.clone()));
         assert_eq!(row("no-shell-xtrace"), ("allow", String::new(), String::new(), session));
-        assert_eq!(row("no-destructive-commands"), ("allow", tool, event_name, String::new()));
+        for id in ["no-destructive-commands", "pr-merge-preflight", "pr-merge-review-record"] {
+            assert_eq!(row(id), row("no-git-add-all"), "{id}");
+        }
     }
 
     #[test]

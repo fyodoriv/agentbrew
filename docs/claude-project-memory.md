@@ -78,9 +78,19 @@ The cleanup note names missing folders and gives recovery commands for up to
 three, plus the command for all. The JSON reports give the saved count in
 `cleanupWaiting` when cleanup waits. The `SessionEnd` hook discards its output.
 
-Removing an empty `memory` folder or its parent does not pause cleanup.
-Sync marks it empty when it sees no Markdown files or links. For older entries
-without that mark, both the file count and saved piece count must be zero.
+Removing a `memory` folder or its parent is safe for cleanup only when the
+ledger marks it empty. Older versions could record zero files and zero saved
+pieces for a folder with a link to shared text. After an upgrade, each missing
+folder without the mark pauses cleanup and appears in the bulk recovery list.
+If the folder is present, the next sync marks it empty when it finds no
+Markdown files or links. Restore an unknown folder if possible. Sync prints
+the forget command even if the folder is busy or the service is down.
+
+An edit in another project can trigger another cleanup attempt. It does not
+make confirmed notes stale. If a retry cannot confirm the text, the project
+leaves the saved count and the next normal sync retries it without `--force`.
+The normal doctor output shows cleanup advice even when the cleanup check
+passes.
 
 Sync detects a missing project folder only for stores under the current projects
 root. The ledger keeps the entries of other roots, so switching roots loses

@@ -170,11 +170,7 @@ function projectMemoryForgetHint(store: ProjectMemorySyncStoreResult) {
 function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
   if (store.detail === "directory-missing") {
     console.log(`memory-sync: ${store.slug} — memory folder missing, rows kept`);
-    const hint = projectMemoryForgetHint(store);
-    if (hint) console.log(`  If the folder is gone for good, run ${hint.forgetCommand}\n  ${hint.forgetWarning}`);
-    return;
-  }
-  if (store.status === "would-sync") {
+  } else if (store.status === "would-sync") {
     presentProjectMemoryPreview(store);
   } else if (store.status === "unchanged") {
     console.log(`memory-sync: ${store.slug} — up to date`);
@@ -195,6 +191,8 @@ function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
   } else {
     console.log(`memory-sync: ${store.slug} — ${store.files} files, ${store.chunksStored ?? 0} new chunks`);
   }
+  const hint = projectMemoryForgetHint(store);
+  if (hint) console.log(`  If the folder is gone for good, run ${hint.forgetCommand}\n  ${hint.forgetWarning}`);
 }
 
 function presentOldRowCounts(result: ProjectMemorySyncResult, dryRun: boolean | undefined): void {

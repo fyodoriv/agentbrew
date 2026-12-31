@@ -165,7 +165,8 @@ function isGoneProjectFolder(path: string): boolean {
 }
 
 function knownEmpty(entry: LedgerStore): boolean {
-  return entry.empty === true || (entry.fileCount === 0 && entry.chunksStored === 0);
+  // Older versions also wrote zero counts for folders containing only links.
+  return entry.empty === true;
 }
 
 /** Include links in ledger counts so a links-only store never looks like an empty legacy entry. */
@@ -373,9 +374,9 @@ export interface ForgottenProjectMemoryStores {
 type ForgetTarget = { id: string; folder: string; root?: string };
 
 /** Gone folder or gone `memory`, for an entry this scan did not list (one saved through a link). */
-function isMissingEntry(projectsDir: string, folder: string, { empty }: LedgerStore): boolean {
+function isMissingEntry(projectsDir: string, folder: string, entry: LedgerStore): boolean {
   const directory = join(projectsDir, folder, "memory");
-  return !empty && (isGoneProjectFolder(dirname(directory)) || isRemovedSource(directory));
+  return !knownEmpty(entry) && (isGoneProjectFolder(dirname(directory)) || isRemovedSource(directory));
 }
 
 /** What a forget-all would drop, checked against the disk now. */
@@ -508,6 +509,16 @@ function* notePieces(text: string) {
   if (start < text.length) yield text.slice(start);
 }
 
+function needsConfirmation(store: ClaudeProjectMemoryStore, prior?: LedgerStore): boolean {
+  return (
+    store.directoryMissing === true ||
+    !prior?.reconciled ||
+    !prior.files ||
+    prior.fingerprint !== store.fingerprint ||
+    prior.fileCount !== ledgerFileCount(store)
+  );
+}
+
 function storesToSync(
   inventory: StoreInventory,
   ledger: ProjectMemorySyncLedger | undefined,
@@ -515,20 +526,17 @@ function storesToSync(
 ): ClaudeProjectMemoryStore[] {
   return inventory.stores.filter((store) => {
     const prior = ledger?.stores[store.id];
-    return (
-      force ||
-      store.directoryMissing ||
-      !prior?.reconciled ||
-      !prior.files ||
-      prior.fingerprint !== store.fingerprint ||
-      prior.fileCount !== ledgerFileCount(store) ||
-      (prior.retainedRemovalFingerprint !== undefined && prior.retainedRemovalFingerprint !== inventory.fingerprint)
-    );
+    const retained = prior?.retainedRemovalFingerprint;
+    return force || needsConfirmation(store, prior) || (retained !== undefined && retained !== inventory.fingerprint);
   });
 }
 
-function waitsForCleanup(inventory: StoreInventory, entry?: LedgerStore): boolean {
-  return inventory.missingFolders.length > 0 && entry?.retainedRemovalFingerprint === inventory.fingerprint;
+function waitsForCleanup(inventory: StoreInventory, store: ClaudeProjectMemoryStore, entry?: LedgerStore): boolean {
+  return (
+    inventory.missingFolders.length > 0 &&
+    entry?.retainedRemovalFingerprint !== undefined &&
+    !needsConfirmation(store, entry)
+  );
 }
 
 function projectMemorySyncStatus(
@@ -538,9 +546,9 @@ function projectMemorySyncStatus(
 ): ProjectMemorySyncCheck {
   const { stores } = inventory;
   if (stores.length === 0) return { stores: 0, stale: 0, status: "none" };
-  const stale = storesToSync(inventory, ledger, force).length;
+  const stale = stores.filter((store) => force || needsConfirmation(store, ledger?.stores[store.id])).length;
   const { missingFolders } = inventory;
-  const cleanupWaiting = stores.filter((store) => waitsForCleanup(inventory, ledger?.stores[store.id])).length;
+  const cleanupWaiting = stores.filter((store) => waitsForCleanup(inventory, store, ledger?.stores[store.id])).length;
   return {
     ...(missingFolders.length > 0 ? { missingFolders } : {}),
     ...(cleanupWaiting ? { cleanupWaiting } : {}),
@@ -941,7 +949,14 @@ async function syncStore(
   } catch (error) {
     return { ...base, ...outcome, status: "skipped", ...failureDetail(error) };
   }
-  if (outcome.unsaved) return { ...base, ...outcome, status: "skipped", detail: "not-saved" };
+  if (outcome.unsaved) {
+    // A failed retry invalidates earlier confirmation even when the file metadata did not change.
+    const prior = nextStores[store.id];
+    if (prior?.retainedRemovalFingerprint !== undefined || !needsConfirmation(store, prior)) {
+      nextStores[store.id] = seenStore(store);
+    }
+    return { ...base, ...outcome, status: "skipped", detail: "not-saved" };
+  }
   // Keep the store current, but revisit these files when the last other copy may have changed.
   const files = { ...store.files };
   for (const name of retained) delete files[fingerprint([name])];
@@ -1033,7 +1048,7 @@ function reportCleanup(
   for (const [index, result] of results.entries()) {
     const store = stores[index];
     if (store.directoryMissing) result.missingProjectFolder = projectFolderName(store);
-    if (result.status !== "skipped" && waitsForCleanup(inventory, nextStores[store.id])) {
+    if (result.status !== "skipped" && waitsForCleanup(inventory, store, nextStores[store.id])) {
       result.cleanupWaiting = true;
       cleanupWaiting++;
     }

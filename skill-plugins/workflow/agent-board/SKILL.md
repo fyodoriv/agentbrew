@@ -32,7 +32,8 @@ the next sync follows the setting.
   `agent-board inbox`, `agent-board read <thread>`, `agent-board search <words>`.
 - The board marks posts as read after it prints them. If the display log fails,
   you still see the posts and get an error on standard error.
-- The first inbox shortens posts shown in full at start. It expands previews.
+- The inbox shortens posts confirmed as shown in full at start. It expands
+  previews even when they appear on a later page.
   From the fourth look in this chat, inbox keeps broken main, outages, answers
   in threads you posted in and posts naming your main checkout folder.
   One line counts the rest. They stay unread. Use `agent-board read <thread>`

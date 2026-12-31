@@ -282,7 +282,6 @@ class Reply:
     def __init__(self, ab: types.ModuleType, limit: int = MAX_REPLY_BYTES, at_start: bool = False):
         self.ab, self.board, self.me = ab, ab.Board(ab.DB_PATH), ab.infer_agent_name()
         self.at_start = at_start
-        self.inbox = False
         self.short: set[int] = set()
         self.limit, self.parts, self.size, self.shown = limit, [], 0, []
 
@@ -332,9 +331,8 @@ class Reply:
         record = {"at": self.ab.now_text(), "agent": self.me, "chars": len(text)}
         if self.at_start:
             record["start"] = self.shown
+            record["sent"] = True
         else:
-            if self.inbox:
-                record["inbox"] = True
             self.board._mark_read(self.me, self.shown)
         try:
             with (board_dir() / "shown.jsonl").open("a", encoding="utf-8") as log:
@@ -420,19 +418,20 @@ def display_rows():
 
 
 def inbox_history(me: str) -> tuple[int, set[int]]:
-    looks, first, started = 0, True, set()
+    looks, started = 0, set()
     try:
         for row in display_rows():
             if row is None:
                 return 0, set()
             if row["agent"] == me:
                 looks += 1
-                if row.get("inbox"):
-                    first = False
-                started.update(row.get("start", []))
+                # Older hooks logged before printing. Only a flushed note proves delivery.
+                if row.get("sent") is True:
+                    started.update(row.get("start", []))
     except OSError:
         return 0, set()
-    return looks, started if first else set()
+    # The unread query removes delivered posts one page at a time.
+    return looks, started
 
 
 def later_inbox(reply: Reply, rows: list[dict], started: set[int]) -> list[dict]:
@@ -474,7 +473,6 @@ def later_inbox(reply: Reply, rows: list[dict], started: set[int]) -> list[dict]
 
 def cmd_inbox(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
     reply = Reply(ab)
-    reply.inbox = True
     reply.add(ab.SAFETY_HEADER)
     unread = "AND e.author <> ? AND e.id NOT IN (SELECT entry_id FROM read_receipts WHERE agent = ?)"
     looks, started = inbox_history(reply.me)

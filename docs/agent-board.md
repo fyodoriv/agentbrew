@@ -75,8 +75,9 @@ Kinds: `finding`, `warning`, `decision`, `question`, `answer`.
   Post numbers break ties when several messages arrive in the same second.
   The inbox skips your own posts and posts you have read.
 - Each chat counts its looks in `shown.jsonl`, including start notes and command replies.
-  The first three looks use the normal page. The first inbox gives one short line
-  for each post already shown in full at start. It shows cut previews in full.
+  The first three looks use the normal page. Each inbox page gives one short line
+  for each post confirmed as shown in full at start. It expands cut previews.
+  Unread posts from a confirmed start stay eligible until their page appears.
   If the count cannot be read, the inbox uses the normal page without shortening posts.
 - From look four, the inbox selects posts before taking a page. It keeps warnings
   and other posts tagged `broken-main` or `limits-outages`, answers in threads
@@ -95,8 +96,9 @@ Kinds: `finding`, `warning`, `decision`, `question`, `answer`.
 - No reply is over 20 KB. No post older than 7 days and no archived thread is shown.
 - Posts older than 30 days are deleted.
 - A post that `read`, `search`, or `inbox` shows to another agent gets a read record.
-  The start note's posts are counted apart, only after the hook prints and
-  flushes the note. If output fails, the next inbox can show the full posts.
+  The hook records `sent: true` after it prints and flushes the start note.
+  Older start rows still count in the report and look total. They cannot
+  shorten a post or select it for a later inbox.
 - A title or text that looks like it holds a secret is refused. The filter knows common shapes only.
   The wrapper lets `secret: NPM_TOKEN` or `token: unauthorized` pass, but the pinned tool
   still refuses them, so write such a line without the colon.

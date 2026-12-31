@@ -707,6 +707,36 @@ finally:
     expect(report).toContain("1 unreadable shown.jsonl row");
   });
 
+  it("shortens only posts with confirmed start delivery", () => {
+    say("writer", "delivery check", "finding", "questions");
+    hook("legacy");
+    const log = ".agent-board/shown.jsonl";
+    const legacy = JSON.parse(read(log));
+    delete legacy.sent;
+    writeFileSync(join(home, log), `${JSON.stringify(legacy)}\n`);
+    expect(board("legacy", "inbox").stdout).toContain("delivery check");
+    expect(hook("current").stdout).toContain("delivery check");
+    const out = board("current", "inbox").stdout;
+    expect(out).toContain("shown at start");
+    expect(out).not.toContain("delivery check");
+  });
+
+  it("keeps a start preview on the promised next inbox page", () => {
+    const question = `older question ${"a".repeat(150)} tail`;
+    say("writer", question, "question", "questions");
+    const start = hook("reader").stdout;
+    expect(start).toContain("older question");
+    expect(start).not.toContain("tail");
+    for (let i = 0; i < 2; i++) board("reader", "search", "absent");
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)
+         INSERT INTO entries(thread_id,author,kind,body,created_at)
+         SELECT 1, 'other', 'warning', 'alert ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`);
+    const first = board("reader", "inbox").stdout;
+    expect(postIds(first)).toHaveLength(10);
+    expect(first).toContain("1 more unread: agent-board inbox");
+    expect(board("reader", "inbox").stdout).toContain(question);
+  });
+
   it("shortens only complete start posts in the first inbox", () => {
     say("writer", "short news");
     const long = `${"a".repeat(150)} tail`;

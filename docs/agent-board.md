@@ -247,3 +247,9 @@ uses, one secret is stored, one post is obeyed as an order, or median tokens per
 rise by more than 5% with no explanation. To remove it, set `agentBoard off`, sync, delete
 `~/.agent-board` on each machine, and remove `skill-plugins/workflow/agent-board/`, its
 catalog entry, its tests, the two settings, `src/sync/board-*.ts`, and this page.
+
+## Check changes to the board
+
+Run `ruff check skill-plugins/workflow/agent-board/scripts` from the repo root.
+The hosted test in `src/agent-board-trial.test.ts` checks that the board refuses
+a changed copy of the pinned file.

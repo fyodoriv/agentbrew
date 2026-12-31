@@ -250,7 +250,7 @@ with `--cached` in place of `origin/main` to scan the staged diff. Commit only
 when the check exits successfully and prints `0`. A failed diff or scan
 exits with no count. A positive count blocks the commit.
 
-A changed-files gate on a committed branch can run 0 tests and exit 0: read
+A changed-files gate on a committed branch can run no tests and still exit 0: read
 the count of tests run before you quote a pass.
 In a merge script, test each check with `if`: `set -e` ignores a failed
 command before `&&` or `||`.

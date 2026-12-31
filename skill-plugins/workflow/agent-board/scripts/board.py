@@ -130,13 +130,13 @@ def off_reason() -> str | None:
     try:
         state = json.loads((trial_dir() / "state.json").read_text())
         if not isinstance(state, dict):
-            raise ValueError("invalid trial record")
+            raise ValueError("invalid trial record")  # noqa: TRY004 - off_reason catches ValueError for damaged records.
         for key in ("startedAt", "stoppedAt"):
             if key == "stoppedAt" and key not in state:
                 continue
             value = state.get(key)
             if not isinstance(value, str):
-                raise ValueError("invalid trial timestamp")
+                raise ValueError("invalid trial timestamp")  # noqa: TRY004 - off_reason catches ValueError for invalid timestamps.
             dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
     except FileNotFoundError:
         return "not installed"
@@ -268,7 +268,7 @@ def load_upstream() -> types.ModuleType:
     module = types.ModuleType("agent_board_upstream")
     module.__file__ = str(path)
     sys.modules[module.__name__] = module
-    exec(compile(source, str(path), "exec"), module.__dict__)
+    exec(compile(source, str(path), "exec"), module.__dict__)  # noqa: S102 - Run only the bytes verified by SHA-256 above.
     # The two ways the tool reaches outside its folder: job-folder pointers and a digest command.
     module.jobs_root = lambda: None
     module.append_job_pointer = lambda *args, **kwargs: None

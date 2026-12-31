@@ -9,6 +9,7 @@ export type ProjectMemorySyncStatus = "none" | "ok" | "degraded";
 
 export interface ProjectMemorySyncStoreLedger {
   fingerprint: string;
+  /** Includes Markdown links so a store that relies only on links stays protected. */
   fileCount: number;
   lastSyncedAt: string;
   chunksStored: number;
@@ -16,7 +17,7 @@ export interface ProjectMemorySyncStoreLedger {
   files?: Record<string, string>;
   /** Absent in entries written before removal and large-store reconciliation. */
   reconciled?: true;
-  /** File-tree hash from the last check of edited or removed files with shared rows. */
+  /** Tree hash for shared rows or paused cleanup. Omitted name hashes in files trigger a retry on tree changes. */
   retainedRemovalFingerprint?: string;
   /**
    * Claude project folder name, so a moved project stays known. With the projects

@@ -1,12 +1,15 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -185,42 +188,92 @@ describe("Codex configuration ownership", () => {
     }
   });
 
-  it.each([
-    ["rewrites the finder text that an earlier release wrote", "", true],
-    ["keeps a finder that someone edited", "Owner line.\n", false],
-  ])("%s", (_name, extra, rewritten) => {
-    const home = mkdtempSync(join(tmpdir(), "codex-finder-"));
-    try {
-      const path = join(home, "skills", "agentbrew-find-skill", "SKILL.md");
-      mkdirSync(join(path, ".."), { recursive: true });
-      const earlier = `---
+  // The exact finder text that releases wrote before the "On no match" line.
+  const earlierFinder = `---
 name: agentbrew-find-skill
 description: Find and use an installed skill by exact name when it is missing from the startup list.
 ---
 Run agentbrew doctor --find <name> with the exact requested name as a single quoted argument.
 Read only the returned SKILL.md for that request. If several paths match, ask which to use.
 Do not enable plugins or change settings.
-${extra}`;
-      writeFileSync(path, earlier);
-      const large = {
-        name: "large",
-        path: "/fixture/large/SKILL.md",
-        description: "a".repeat(12000),
-        scope: "user",
-        enabled: true,
-      };
-      const apply = () => applyCodexBudget(home, [large], [], false, () => {});
-      if (rewritten) {
-        apply();
-        expect(readFileSync(path, "utf8")).toContain("an app may bundle it");
-        expect(apply).not.toThrow();
-      } else {
-        expect(apply).toThrow("Finder already exists");
-        expect(readFileSync(path, "utf8")).toBe(earlier);
-      }
+`;
+  const newLine = "Codex lists no enabled skill by that name";
+
+  // Runs sync on a home whose finder folder is prepared by the test.
+  function withFinder(test: (at: { home: string; folder: string; path: string; apply: () => void }) => void) {
+    const home = mkdtempSync(join(tmpdir(), "codex-finder-"));
+    const folder = join(home, "skills", "agentbrew-find-skill");
+    const large = {
+      name: "large",
+      path: "/fixture/large/SKILL.md",
+      description: "a".repeat(12000),
+      scope: "user",
+      enabled: true,
+    };
+    try {
+      mkdirSync(join(home, "skills"), { recursive: true });
+      const apply = () => void applyCodexBudget(home, [large], [], false, () => {});
+      test({ home, folder, path: join(folder, "SKILL.md"), apply });
     } finally {
+      if (existsSync(folder)) chmodSync(folder, 0o755);
       rmSync(home, { recursive: true, force: true });
     }
+  }
+
+  it("rewrites the finder text that an earlier release wrote", () => {
+    withFinder(({ folder, path, apply }) => {
+      mkdirSync(folder);
+      writeFileSync(path, earlierFinder);
+      apply();
+      expect(readFileSync(path, "utf8")).toContain(newLine);
+      expect(apply).not.toThrow();
+    });
+  });
+
+  it("keeps a finder that someone edited", () => {
+    withFinder(({ folder, path, apply }) => {
+      mkdirSync(folder);
+      writeFileSync(path, `${earlierFinder}Owner line.\n`);
+      expect(apply).toThrow("Finder already exists");
+      expect(readFileSync(path, "utf8")).toBe(`${earlierFinder}Owner line.\n`);
+    });
+  });
+
+  it("keeps the file mode when it rewrites the earlier finder", () => {
+    withFinder(({ folder, path, apply }) => {
+      mkdirSync(folder);
+      writeFileSync(path, earlierFinder);
+      chmodSync(path, 0o600);
+      apply();
+      expect(readFileSync(path, "utf8")).toContain(newLine);
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+    });
+  });
+
+  it.each(["SKILL.md", "folder"])("does not write through a symlinked finder %s", (linked) => {
+    withFinder(({ home, folder, path, apply }) => {
+      const owner = join(home, "owner");
+      mkdirSync(owner);
+      writeFileSync(join(owner, "SKILL.md"), earlierFinder);
+      if (linked === "folder") symlinkSync(owner, folder);
+      else {
+        mkdirSync(folder);
+        symlinkSync(join(owner, "SKILL.md"), path);
+      }
+      expect(apply).toThrow("Finder already exists");
+      expect(lstatSync(linked === "folder" ? folder : path).isSymbolicLink()).toBe(true);
+      expect(readFileSync(join(owner, "SKILL.md"), "utf8")).toBe(earlierFinder);
+    });
+  });
+
+  it("leaves the earlier finder in a read-only folder", () => {
+    withFinder(({ folder, path, apply }) => {
+      mkdirSync(folder);
+      writeFileSync(path, earlierFinder);
+      chmodSync(folder, 0o555);
+      expect(apply).not.toThrow();
+      expect(readFileSync(path, "utf8")).toBe(earlierFinder);
+    });
   });
 
   it("keeps a path edited under the original generated marker", () => {

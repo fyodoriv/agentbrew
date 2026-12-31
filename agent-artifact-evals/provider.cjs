@@ -60,6 +60,11 @@ const COMMAND_RULES = {
       message: "missing paused-gate and real exit status guidance",
       patterns: [/heavy-run --status/, /child process start time/i, /real exit status/i],
     },
+    {
+      id: "verify-stop-hook-gate",
+      message: "missing guidance to run the selected gate alone when the Stop hook cannot count it",
+      patterns: [/Stop\s+hook\s+does\s+not\s+count/i, /run\s+the\s+selected\s+gate\s+alone\s+and\s+unpiped/i],
+    },
   ],
   "src/cli-commands/jenkins-cli/jenkins-status.md": [
     {

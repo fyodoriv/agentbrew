@@ -654,6 +654,29 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it("explains blank and unreadable notes while keeping their filenames", async () => {
+    vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
+      stores: 1,
+      synced: 0,
+      skipped: 1,
+      unchanged: 0,
+      status: "degraded",
+      results: [
+        {
+          slug: "alpha",
+          files: 2,
+          status: "skipped",
+          detail: "not-saved",
+          unsaved: ["a.md", "b.md"],
+          unsavedReasons: { "a.md": "blank file, old rows kept", "b.md": "could not read file" },
+        },
+      ],
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "sync-projects"]);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("a.md (blank file, old rows kept)"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("b.md (could not read file)"));
+  });
+
   it("checks project-memory freshness without ingesting", async () => {
     const program = buildProgram();
     await program.parseAsync(["node", "test", "memory", "sync-projects", "--check"]);

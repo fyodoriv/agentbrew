@@ -515,7 +515,7 @@ describe("stale file versions", () => {
 
   const contents = (rows: Map<string, Row>) => [...rows.keys()].sort();
 
-  function httpService(mode: "missing" | "supported" | "rpc" | "partial") {
+  function httpService(mode: "missing" | "supported" | "rpc" | "partial" | "unsupported-copy") {
     const calls: string[] = [];
     const writes: { content: string; metadata: { source: string; position?: number; tags: string[] } }[] = [];
     const rows = new Map<string, (typeof writes)[number]>();
@@ -551,9 +551,11 @@ describe("stale file versions", () => {
           writes.push(piece);
           if (mode === "partial" && writes.length === 2)
             return reply({ isError: true, content: [{ type: "text", text: "write failed" }] });
-          const existing = [...rows].find(([, row]) => row.content === piece.content);
+          const existing = [...rows].find(
+            ([, row]) => row.content.trim().toLowerCase() === piece.content.trim().toLowerCase(),
+          );
           const hash = existing?.[0] ?? String(rows.size + 1).padStart(64, "a");
-          if (existing)
+          if (existing || mode === "unsupported-copy")
             return reply({
               isError: true,
               content: [{ type: "text", text: "Duplicate content detected (exact match)" }],
@@ -618,6 +620,70 @@ describe("stale file versions", () => {
     expect(result.synced).toBe(0);
   });
 
+  it.each(["case", "move", "edit"] as const)("keeps exactly one saved copy after a %s change", async (mode) => {
+    const projects = fixtureRoot();
+    const { memoryClient, rows, calls } = httpService("supported");
+    const original = "use the queue";
+    const store = writeStore(projects, "alpha", { "fact.md": original });
+    const first = await sync(projects, memoryClient);
+    const path = join(store, "fact.md");
+    if (mode === "move") rmSync(path);
+    const next = mode === "edit" ? "use a different queue" : mode === "case" ? "Use The Queue" : "  Use The Queue  ";
+    writeFileSync(mode === "move" ? join(store, "other.md") : path, next);
+    if (mode === "case") utimesSync(path, 100, 100);
+    const second = await sync(projects, memoryClient, first.ledger);
+    expect([...rows.values()].map((row) => row.content)).toEqual([mode === "edit" ? next : original]);
+    expect(second.result.synced).toBe(1);
+    expect(calls.includes("memory_delete")).toBe(mode === "edit");
+  });
+
+  it("does not accept a duplicate refusal without a surviving matching row", async () => {
+    const projects = fixtureRoot();
+    writeStore(projects, "alpha", { "fact.md": "missing copy" });
+    const service = httpService("unsupported-copy");
+    const { result } = await sync(projects, service.memoryClient);
+    expect(result.synced).toBe(0);
+    expect(result.results[0]?.unsaved).toEqual(["fact.md"]);
+  });
+
+  it("confirms a new readable blank note without sending it", async () => {
+    const projects = fixtureRoot();
+    writeStore(projects, "alpha", { "empty.md": " \n " });
+    const { memoryClient, writes } = httpService("supported");
+    const first = await sync(projects, memoryClient);
+    expect(first.result.synced).toBe(1);
+    expect(checkProjectMemorySync({ projectsDir: projects, ledger: first.ledger }).stale).toBe(0);
+    expect(writes).toEqual([]);
+  });
+
+  it("explains why a blank edit keeps old rows and stays pending", async () => {
+    const { projects, first, service } = await edited({ "fact.md": "keep this" }, "");
+    const second = await sync(projects, service.memoryClient, first.ledger);
+    expect(second.result.results[0]).toMatchObject({
+      detail: "not-saved",
+      unsaved: ["fact.md"],
+      unsavedReasons: { "fact.md": "blank file, old rows kept" },
+    });
+    expect(contents(service.rows)).toEqual(["keep this"]);
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+  });
+
+  it("retires old pieces across shifted boundaries only after complete coverage", async () => {
+    const projects = fixtureRoot();
+    const { memoryClient, rows, writes } = httpService("supported");
+    const original = ["a", "b", "c", "d", "e"].map((c) => c.repeat(1000)).join("");
+    const store = writeStore(projects, "alpha", { "fact.md": original });
+    const first = await sync(projects, memoryClient);
+    expect(rows.size).toBe(3);
+    const next = original.slice(0, 10) + "x".repeat(300) + original.slice(10);
+    writeFileSync(join(store, "fact.md"), next);
+    const second = await sync(projects, memoryClient, first.ledger);
+    expect(second.result.synced).toBe(1);
+    expect([...rows.values()].map((row) => row.content)).toEqual(writes.slice(3).map((row) => row.content));
+    expect([...rows.values()].map((row) => row.content).join("")).toBe(next);
+    expect(rows.size).toBe(3);
+  });
+
   it("keeps an unreadable file pending and sends no replacement", async () => {
     const { projects, store, first, service } = await edited({ "fact.md": long("old") });
     const save = vi.spyOn(service.memoryClient, "memoryStore");
@@ -631,6 +697,7 @@ describe("stale file versions", () => {
     const second = await sync(projects, client, first.ledger);
     expect(save).not.toHaveBeenCalled();
     expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(second.result.results[0]).toMatchObject({ unsavedReasons: { "fact.md": "could not read file" } });
     expect(second.result.results[0]?.unsaved).toEqual(["fact.md"]);
     expect(second.ledger.stores).toEqual(first.ledger.stores);
   });

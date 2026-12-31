@@ -1166,6 +1166,58 @@ describe("stale file versions", () => {
     expect(options.client.memoryDelete).not.toHaveBeenCalled();
   });
 
+  it.each(["save", "verification read"])("retries a waiting store after a thrown %s", async (stage) => {
+    const { options, rows } = await waitingProject();
+    rows.delete(long("replacement"));
+    let saved = false;
+    const client: MemoryMcpClient = {
+      ...options.client,
+      memoryStore: async (...args) => {
+        if (args[0] === long("replacement")) {
+          if (stage === "save") throw new Error("save failed");
+          saved = true;
+        }
+        return options.client.memoryStore(...args);
+      },
+      tagMatch: async (...args) => {
+        if (saved) {
+          saved = false;
+          throw new Error("verification failed");
+        }
+        return options.client.tagMatch(...args);
+      },
+    };
+    const failed = await syncClaudeProjectMemories({ ...options, client, force: true });
+    expect(failed.results[0]).toMatchObject({ slug: "alpha", status: "skipped", detail: "daemon-unavailable" });
+    expect(rows.has(long("replacement"))).toBe(stage === "verification read");
+    const check = checkProjectMemorySync(options);
+    expect(check.stale).toBe(2);
+    expect(check.cleanupWaiting).toBeUndefined();
+    const save = vi.spyOn(options.client, "memoryStore");
+    const retry = await syncClaudeProjectMemories(options);
+    expect(retry.results[0]).toMatchObject({ status: "synced", cleanupWaiting: true });
+    expect(save.mock.calls.map(([text]) => text)).toEqual([long("replacement")]);
+    expect(rows.has(long("replacement"))).toBe(true);
+    expect(options.client.memoryDelete).not.toHaveBeenCalled();
+  });
+
+  it("counts a locked waiting store after an unrelated edit", async () => {
+    const { options, gamma } = await waitingProject();
+    writeFileSync(join(gamma, "third.md"), long("edited third"));
+    const alpha = discoverClaudeProjectMemoryStores(options.projectsDir).find((store) => store.slug === "alpha")!;
+    const release = acquireStoreSyncLock(alpha.id)!;
+    try {
+      const result = await syncClaudeProjectMemories(options);
+      expect(result.results[0]).toMatchObject({ slug: "alpha", status: "skipped", detail: "busy" });
+      const check = checkProjectMemorySync(options);
+      expect(result.cleanupWaiting).toBe(check.cleanupWaiting);
+      expect(result.results[0].cleanupWaiting).toBe(true);
+      expect(options.client.memoryDelete).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+  });
+
   it("keeps confirmed text current across unrelated edits and retries cleanup", async () => {
     const { options, gamma, rows } = await waitingProject();
     writeFileSync(join(gamma, "third.md"), long("edited third"));

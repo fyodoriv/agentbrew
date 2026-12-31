@@ -185,6 +185,44 @@ describe("Codex configuration ownership", () => {
     }
   });
 
+  it.each([
+    ["rewrites the finder text that an earlier release wrote", "", true],
+    ["keeps a finder that someone edited", "Owner line.\n", false],
+  ])("%s", (_name, extra, rewritten) => {
+    const home = mkdtempSync(join(tmpdir(), "codex-finder-"));
+    try {
+      const path = join(home, "skills", "agentbrew-find-skill", "SKILL.md");
+      mkdirSync(join(path, ".."), { recursive: true });
+      const earlier = `---
+name: agentbrew-find-skill
+description: Find and use an installed skill by exact name when it is missing from the startup list.
+---
+Run agentbrew doctor --find <name> with the exact requested name as a single quoted argument.
+Read only the returned SKILL.md for that request. If several paths match, ask which to use.
+Do not enable plugins or change settings.
+${extra}`;
+      writeFileSync(path, earlier);
+      const large = {
+        name: "large",
+        path: "/fixture/large/SKILL.md",
+        description: "a".repeat(12000),
+        scope: "user",
+        enabled: true,
+      };
+      const apply = () => applyCodexBudget(home, [large], [], false, () => {});
+      if (rewritten) {
+        apply();
+        expect(readFileSync(path, "utf8")).toContain("an app may bundle it");
+        expect(apply).not.toThrow();
+      } else {
+        expect(apply).toThrow("Finder already exists");
+        expect(readFileSync(path, "utf8")).toBe(earlier);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a path edited under the original generated marker", () => {
     const skill = {
       name: "large",

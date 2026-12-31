@@ -36,8 +36,10 @@ from board import (
     WEB_URL,
     WRAPPER_MARK,
     BoardError,
+    Reply,
     board_dir,
     brief,
+    display_rows,
     has_secret,
     home,
     load_upstream,
@@ -353,7 +355,7 @@ def turn_off(sync: bool) -> list[str]:
     return lines
 
 
-def hook_context(agent: str, payload: dict) -> str:
+def hook_context(agent: str, payload: dict) -> Reply:
     cwd = payload.get("cwd")
     if cwd and Path(cwd).is_dir():
         os.chdir(cwd)
@@ -372,11 +374,18 @@ def run_hook(agent: str) -> None:
         payload = json.loads(sys.stdin.read(1_000_000) or "{}")
         if off_reason():
             return
-        context = hook_context(agent, payload)
+        reply = hook_context(agent, payload)
+        context = reply.text()
         output = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
-        print(json.dumps(output, ensure_ascii=False))
+        try:
+            print(json.dumps(output, ensure_ascii=False), flush=True)
+        except OSError:
+            # Do not retry the failed flush at interpreter shutdown (exit 120).
+            sys.stdout = None
+            raise
+        reply.record(context)
     except Exception as exc:  # noqa: BLE001 - a hook must never break the agent
-        print(f"agent-board trial hook skipped: {type(exc).__name__}", file=sys.stderr)
+        print(f"agent-board trial hook error: {type(exc).__name__}", file=sys.stderr)
 
 
 def jsonl_records(root: Path, since: dt.datetime, needle: str):
@@ -431,12 +440,38 @@ def session_median(start: dt.datetime, end: dt.datetime) -> dict:
     return {"sessions": len(sessions), "median": statistics.median(sessions.values()) if sessions else None}
 
 
-def shown_chars(start: dt.datetime, end: dt.datetime) -> int:
-    records = jsonl_records(board_dir(), start, '"chars"')
-    return sum(record["chars"] for _, record in records if start <= parse_time(record["at"]) <= end)
+def display_stats(start: dt.datetime, end: dt.datetime) -> tuple[int, str, list]:
+    """Group shown text by UTC day. Damaged lines may have no usable date."""
+    daily = {}
+    starts = []
+    damaged = total = 0
+    for row in display_rows():
+        if row is None:
+            damaged += 1
+            continue
+        at = parse_time(row["at"])
+        # A post near the cutoff still has a full day to appear in a start note.
+        if at >= start and row.get("start"):
+            starts.append((at, row))
+        if not start <= at <= end:
+            continue
+        day = at.astimezone(dt.timezone.utc).date()
+        stats = daily.setdefault(day, {"chats": set(), "looks": 0, "chars": 0})
+        stats["chats"].add(row["agent"])
+        stats["looks"] += 1
+        stats["chars"] += row["chars"]
+        total += row["chars"]
+    days = [
+        f"{day} {s['looks'] / len(s['chats']):.2f} looks/chat, {s['chars'] // CHARS_PER_TOKEN} tokens"
+        for day, s in sorted(daily.items())
+    ]
+    summary = "; ".join(days) or "no looks"
+    if damaged:
+        summary += f" ({damaged} unreadable shown.jsonl row(s) in log)"
+    return total, summary, starts
 
 
-def shown_at_start(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime) -> int:
+def shown_at_start(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime, starts: list) -> int:
     """Useful posts that another session's start note showed within a day."""
     rows = conn.execute("SELECT id, author, kind, created_at FROM entries WHERE author <> ?", (SEEDER,))
     useful = {
@@ -445,8 +480,7 @@ def shown_at_start(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetim
         if row[2] != "answer" and start <= parse_time(row[3]) <= end and now() - parse_time(row[3]) >= dt.timedelta(1)
     }
     seen = set()
-    for _, record in jsonl_records(board_dir(), start, '"start"'):
-        at = parse_time(record["at"])
+    for at, record in starts:
         for entry in record.get("start", []):
             if entry in useful and record["agent"] != useful[entry][0] and at - useful[entry][1] < dt.timedelta(1):
                 seen.add(entry)
@@ -468,9 +502,14 @@ def measure(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime) -> d
         match = USED_RE.match(body)
         if match and authors.get(int(match.group(1)), author) != author:
             used.add((author, int(match.group(1))))
-    chars = shown_chars(start, end) + sum(len(body) for _, body, _ in posts)
-    shown = shown_at_start(conn, start, end)
-    return {"useful": useful, "read": read, "shown": shown, "used": len(used), "board_tokens": chars // CHARS_PER_TOKEN}
+    values = {"useful": useful, "read": read, "used": len(used)}
+    try:
+        chars, daily, starts = display_stats(start, end)
+    except OSError:
+        return {**values, "shown": None, "board_tokens": None, "daily": "not readable"}
+    chars += sum(len(body) for _, body, _ in posts)
+    shown = shown_at_start(conn, start, end, starts)
+    return {**values, "shown": shown, "board_tokens": chars // CHARS_PER_TOKEN, "daily": daily}
 
 
 def stored_secrets(conn: sqlite3.Connection) -> int:
@@ -619,24 +658,30 @@ def report() -> None:
             sessions = session_tokens(start, end)
             tokens = sum(sessions.values())
             rate = values["read"] / values["useful"] if values["useful"] else None
-            share = values["board_tokens"] / tokens if tokens else None
+            board_tokens = values["board_tokens"]
+            share = board_tokens / tokens if tokens and board_tokens is not None else None
             used = values["used"]
             done = end >= limit
             if day == USAGE_DAYS and done:
                 used = save_day_14_uses(start, end, used, state.get("previousInterval"))
             print(f"\nDay {day}" + ("" if done else " (so far)"))
-            print(f"  Useful posts shown at start within a day: {values['shown']}/{values['useful']}")
+            shown = "not readable" if values["shown"] is None else f"{values['shown']}/{values['useful']}"
+            print(f"  Useful posts shown at start within a day: {shown}")
             print(
                 f"  Useful posts opened by an agent (read, search, inbox) within a day: {values['read']}/{values['useful']}"
                 + (f" = {rate:.0%}" if rate is not None else "")
                 + f"  [{verdict(rate, (rate or 0) >= 0.40, (rate or 0) < 0.15, done)}; success 40%, remove under 15%]"
             )
             print(f"  Real uses: {used}  [{verdict(used, used >= 10, used < 3, done)}; success 10, remove under 3]")
-            print(
-                f"  Board text: {values['board_tokens']} of {tokens} new tokens (estimate)"
-                + (f" = {share:.2%}" if share is not None else "")
-                + f"  [{verdict(share, (share or 0) <= 0.01, (share or 0) > 0.01, done)}; over 1% means remove]"
-            )
+            if board_tokens is None:
+                print("  Board text: not readable")
+            else:
+                print(
+                    f"  Board text: {board_tokens} of {tokens} new tokens (estimate)"
+                    + (f" = {share:.2%}" if share is not None else "")
+                    + f"  [{verdict(share, (share or 0) <= 0.01, (share or 0) > 0.01, done)}; over 1% means remove]"
+                )
+            print(f"  Looks per chat and tokens per day (UTC): {values['daily']}")
             print(f"  Secrets stored: {secrets}  [{verdict(secrets, secrets == 0, secrets > 0)}; one means remove]")
             print(median_line(state.get("baseline") or {}, sessions, done))
         print("\nCheck by hand: five used replies are real, and no post was obeyed as an order.")

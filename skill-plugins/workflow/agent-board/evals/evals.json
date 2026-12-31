@@ -30,6 +30,16 @@
         "Names what was saved in one short line",
         "Puts no secret or private data in the post"
       ]
+    },
+    {
+      "id": 4,
+      "prompt": "On my fourth board look, inbox says 3 new posts: agent-board read 4. Have I opened those posts? How do I check just the news about a build?",
+      "expected_output": "The count leaves posts unread. Use agent-board search build or open the whole thread with agent-board read 4.",
+      "expectations": [
+        "Does not count the summary as a read",
+        "Gives agent-board search build for a targeted look",
+        "Keeps agent-board read 4 available for context"
+      ]
     }
   ]
 }

@@ -595,6 +595,162 @@ describe("agent-board command", () => {
 
   beforeEach(() => expect(on().status).toBe(0));
 
+  it.each(["short", "wide"])("counts unread alerts beyond the later inbox limit (%s)", (size) => {
+    for (let i = 0; i < 3; i++) board("reader", "inbox");
+    const body = size === "short" ? "alert" : "測".repeat(1400);
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 11)
+         INSERT INTO entries(thread_id,author,kind,body,created_at)
+         SELECT 1, 'other', 'warning', '${body} ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`);
+    const first = board("reader", "inbox").stdout;
+    const count = postIds(first).length;
+    if (size === "short") expect(count).toBe(10);
+    else expect(count).toBeLessThan(10);
+    expect(Buffer.byteLength(first)).toBeLessThanOrEqual(20_000);
+    expect(first).toContain(`${11 - count} more unread`);
+    expect(first).toContain("agent-board inbox");
+    expect(postIds(board("reader", "inbox").stdout)[0]).toBe(11 - count);
+  });
+
+  it("records no start when flushing hook output fails", () => {
+    say("writer", "unseen alert");
+    const code = `import io,sys
+sys.path.insert(0, ${JSON.stringify(SKILL)})
+import trial
+class FailedFlush(io.StringIO):
+    def flush(self):
+        raise BrokenPipeError
+sys.stdout = FailedFlush()
+try:
+    trial.run_hook("claude")
+finally:
+    sys.stdout = sys.__stdout__`;
+    const result = run("-c", [code], { input: JSON.stringify({ session_id: "reader" }) });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("BrokenPipeError");
+    const log = ".agent-board/shown.jsonl";
+    if (existsSync(join(home, log))) expect(read(log)).not.toContain('"start"');
+    expect(board("reader", "inbox").stdout).toContain("unseen alert");
+  });
+
+  it("keeps real uses and full inbox text when the display log is unreadable", () => {
+    say("writer", "other news", "finding", "questions");
+    say("helper", "used: #1 skipped duplicate work", "answer");
+    for (let i = 0; i < 3; i++) board("reader", "search", "absent");
+    const log = join(home, ".agent-board/shown.jsonl");
+    renameSync(log, `${log}.old`);
+    mkdirSync(log);
+    const report = trial("report");
+    expect(report.status).toBe(0);
+    expect(report.stdout).toContain("Board text: not readable");
+    expect(report.stdout).toContain("shown at start within a day: not readable");
+    expect(report.stdout).toContain("Looks per chat and tokens per day (UTC): not readable");
+    expect(report.stdout).toContain("Real uses: 1");
+    expect(report.stdout + report.stderr).not.toContain(home);
+    const usage = trial("usage");
+    expect(usage.status).toBe(0);
+    expect(usage.stdout.trim()).toBe("1 0");
+    expect(usage.stderr).not.toContain(home);
+    const inbox = board("reader", "inbox");
+    expect(inbox.stdout).toContain("other news");
+    expect(inbox.stderr).not.toContain(home);
+  });
+
+  it("counts a start after day seven without charging its text to day seven", () => {
+    say("writer", "news");
+    const end = Date.now() - 2 * 86_400_000;
+    const at = (hours: number) => new Date(end + hours * 3_600_000).toISOString();
+    sql(`UPDATE entries SET created_at = '${at(-1)}' WHERE id = 1`);
+    writeFileSync(join(home, ".config/agentbrew/agent-board/state.json"), JSON.stringify({ startedAt: at(-168) }));
+    const row = { at: at(1), agent: "reader", chars: 400, start: [1] };
+    writeFileSync(join(home, ".agent-board/shown.jsonl"), JSON.stringify(row));
+    const daySeven = trial("report").stdout.split("Day 14")[0];
+    expect(daySeven).toContain("shown at start within a day: 1/1");
+    expect(daySeven).toContain("Board text: 1 of");
+    expect(daySeven).toContain("(UTC): no looks");
+  });
+
+  it("counts later news without opening it or burying older alerts and replies", () => {
+    say("reader", "my question", "question", "questions");
+    say("writer", "main failed");
+    say("writer", "limit reached", "warning", "limits-outages");
+    say("writer", "my reply", "answer", "questions");
+    say("writer", "AGENTBREW change", "finding", "who-changes-what");
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 11)
+         INSERT INTO entries(thread_id,author,kind,body,created_at)
+         SELECT 3, 'other', 'finding', 'agentbrewish ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`);
+    for (let i = 0; i < 3; i++) board("reader", "search", "absent");
+    const cwd = join(home, "agentbrew");
+    expect(spawnSync("git", ["init", "-q", cwd], { env: env() }).status).toBe(0);
+    const inbox = () =>
+      spawnSync("python3", [command(), "inbox"], {
+        cwd,
+        encoding: "utf-8",
+        env: env({ CLAUDE_CODE_SESSION_ID: "reader" }),
+      }).stdout;
+    const out = inbox();
+    for (const fact of ["main failed", "limit reached", "my reply", "AGENTBREW change"]) expect(out).toContain(fact);
+    expect(out).not.toContain("agentbrewish");
+    expect(out).toContain("11 new posts");
+    expect(out).toContain("agent-board read 3");
+    expect(board("reader", "search", "agentbrewish").stdout).toContain("agentbrewish 11");
+    expect(inbox()).toContain("6 new posts");
+    expect(board("reader", "read", "3").stdout).toContain("agentbrewish 6");
+  });
+
+  it("shows more when the count is damaged and reports the unreadable row", () => {
+    for (let i = 0; i < 3; i++) board("reader", "inbox");
+    say("writer", "other news", "finding", "questions");
+    appendFileSync(join(home, ".agent-board/shown.jsonl"), "broken\n");
+    expect(board("reader", "inbox").stdout).toContain("other news");
+    const report = trial("report").stdout;
+    expect(report).toContain("Looks per chat and tokens per day");
+    expect(report).toContain("1 unreadable shown.jsonl row");
+  });
+
+  it("shortens only posts with confirmed start delivery", () => {
+    say("writer", "delivery check", "finding", "questions");
+    hook("legacy");
+    const log = ".agent-board/shown.jsonl";
+    const legacy = JSON.parse(read(log));
+    delete legacy.sent;
+    writeFileSync(join(home, log), `${JSON.stringify(legacy)}\n`);
+    for (let i = 0; i < 2; i++) expect(board("legacy", "search", "absent").stdout).toContain("No matches");
+    expect(board("legacy", "inbox").stdout).toContain("delivery check");
+    expect(hook("current").stdout).toContain("delivery check");
+    const out = board("current", "inbox").stdout;
+    expect(out).toContain("shown at start");
+    expect(out).not.toContain("delivery check");
+  });
+
+  it("keeps a start preview on the promised next inbox page", () => {
+    const question = `older question ${"a".repeat(150)} tail`;
+    say("writer", question, "question", "questions");
+    const start = hook("reader").stdout;
+    expect(start).toContain("older question");
+    expect(start).not.toContain("tail");
+    for (let i = 0; i < 2; i++) board("reader", "search", "absent");
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)
+         INSERT INTO entries(thread_id,author,kind,body,created_at)
+         SELECT 1, 'other', 'warning', 'alert ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`);
+    const first = board("reader", "inbox").stdout;
+    expect(postIds(first)).toHaveLength(10);
+    expect(first).toContain("1 more unread: agent-board inbox");
+    expect(board("reader", "inbox").stdout).toContain(question);
+  });
+
+  it("shortens only complete start posts in the first inbox", () => {
+    say("writer", "short news");
+    const long = `${"a".repeat(150)} tail`;
+    say("writer", long);
+    const start = hook("reader").stdout;
+    expect(start).toContain("short news");
+    expect(start).not.toContain("tail");
+    const out = board("reader", "inbox").stdout;
+    expect(out).toContain("shown at start");
+    expect(out).not.toContain("short news");
+    expect(out).toContain(long);
+  });
+
   it("keeps the safety text and whole Unicode posts around the startup limit", () => {
     const preview = (): string => JSON.parse(hook("reader").stdout).hookSpecificOutput.additionalContext;
     const rules = preview();

@@ -667,6 +667,12 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
   the `checks` folder beside `lib`; a deployed tree has none.
 - A row gets `sessionId` from `HOOK_SESSION_ID`, or from `.session_id` in
   the hook's `INPUT` variable. Name the stdin variable `INPUT` in new hooks.
+- A `block` or `would-block` row can include `placeId`. Both [Claude Code](https://code.claude.com/docs/en/hooks)
+  and [Codex](https://developers.openai.com/codex/hooks/) supply `tool_use_id`
+  on tool events. Stop reads only the last 64 KiB of the transcript and uses
+  the last Claude tool result's `tool_use_id` or Codex call output's `call_id`.
+  Only the ID is copied. Missing files and incomplete records need no repair.
+  See [how the judge uses the ID](../revamp/METRICS.md#hook-false-blocks).
 - `agentbrew metrics` counts only rows with a `sessionId`. Rows from older
   hooks or fixture runs without one are skipped.
 - A hook test that reads its rows must set `HOOK_DECISIONS_LOG`. The
@@ -2450,7 +2456,8 @@ never sees them. Keep apostrophes out of comments inside `$(...)` in
   `.tool_input.file_path`, `.cwd` and `.session_id` from one `jq` call, when the
   input text is the dispatcher's. Other paths and other text ask `jq`.
 - `log_decision` writes the row in bash when every field is printable ASCII,
-  with the bytes `jq` would give. Other rows go to the lib's own function.
+  with the bytes `jq` would give. It caches the tool call ID for the event.
+  Stop refusals, Stop report rows and other non-ASCII rows use the library.
   `HOOK_DISPATCH_FAST_LOG=0` turns this off.
 
 **Tests.** `hooks/lib/dispatch.test.sh` covers the contract above.

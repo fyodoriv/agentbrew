@@ -317,10 +317,11 @@ pub struct Front {
 }
 
 /// The libraries every logging hook loads before its first verdict.
-pub const LOG_LIBS: [Pin; 4] = [
+pub const LOG_LIBS: [Pin; 5] = [
     pin!("lib/stdin-json.sh"),
     pin!("lib/verdict.sh"),
     pin!("lib/log-decision.sh"),
+    pin!("lib/log-decision.jq"),
     pin!("lib/bootstrap-endpoint-path.sh"),
 ];
 
@@ -388,7 +389,8 @@ pub fn ready(front: &Front, script: &Path, env: EnvFn) -> Option<PathBuf> {
 /// the log and the hook's exit code is 0. Without `may_print`, a block is no
 /// answer and leaves no trace.
 pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool) -> bool {
-    match (front.run)(&Cx::new(env, raw)) {
+    let cx = Cx::new(env, raw);
+    match (front.run)(&cx) {
         Ok(decision) | Err(Stop::Done(decision)) => {
             if let Some(block) = &decision.block {
                 if !may_print {
@@ -400,7 +402,9 @@ pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool
             }
             if decision.log {
                 // The `hookId` a script logs is its own name.
-                append_log(log, &log_line(front.id, &decision, now_secs()));
+                let mut decision = decision;
+                let place = if decision.decision == "block" { decision_place(&cx, &mut decision.event) } else { None };
+                append_log(log, &log_line(front.id, &decision, now_secs(), place.as_deref()));
             }
             true
         }
@@ -411,7 +415,7 @@ pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool
 /// Appends the runner's own row about `hook_id` to the decision log.
 pub fn record(hook_id: &str, decision: &Decision) {
     if let Some(log) = log_path(&|name| std::env::var_os(name)) {
-        append_log(&log, &log_line(hook_id, decision, now_secs()));
+        append_log(&log, &log_line(hook_id, decision, now_secs(), None));
     }
 }
 
@@ -464,8 +468,43 @@ fn jq_str(text: &str) -> String {
     out
 }
 
+/// Match log-decision.jq. A failed lookup never changes the verdict.
+fn decision_place(cx: &Cx, event: &mut String) -> Option<String> {
+    use crate::scan::{blocks, kind, lines, text};
+    let valid = |id: &&str| {
+        (1..=256).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    let input = cx.root().ok()?;
+    if text(input.get("hook_event_name")) != Some("Stop") {
+        return text(input.get("tool_use_id")).filter(valid).map(str::to_owned);
+    }
+    let path = Path::new(text(input.get("transcript_path"))?);
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    *event = "Stop".into();
+    const LIMIT: u64 = 65536;
+    let mut file = fs::File::open(path).ok()?;
+    let offset = file.metadata().ok()?.len().saturating_sub(LIMIT);
+    file.seek(io::SeekFrom::Start(offset)).ok()?;
+    let mut tail = Vec::new();
+    file.take(LIMIT).read_to_end(&mut tail).ok()?;
+    for row in lines(&tail).rev().filter_map(json::parse) {
+        if kind(&row) == "user" {
+            if let Some(result) = blocks(&row).filter(|b| kind(b) == "tool_result").last() {
+                return text(result.get("tool_use_id")).filter(valid).map(str::to_owned);
+            }
+        } else if kind(&row) == "response_item" {
+            if let Some(body) = row.get("payload").filter(|b| kind(b).ends_with("_call_output")) {
+                return text(body.get("call_id")).filter(valid).map(str::to_owned);
+            }
+        }
+    }
+    None
+}
+
 /// The row `log_decision` appends: same keys, same order, empty values left out.
-pub fn log_line(hook_id: &str, decision: &Decision, secs: u64) -> String {
+pub fn log_line(hook_id: &str, decision: &Decision, secs: u64, place: Option<&str>) -> String {
     let mut line = format!(
         "{{\"timestamp\":{},\"hookId\":{},\"decision\":{},\"reason\":{}",
         jq_str(&utc_stamp(secs)),
@@ -477,6 +516,9 @@ pub fn log_line(hook_id: &str, decision: &Decision, secs: u64) -> String {
         if !value.is_empty() {
             line.push_str(&format!(",\"{key}\":{}", jq_str(value)));
         }
+    }
+    if let Some(id) = place {
+        line.push_str(&format!(",\"placeId\":{}", jq_str(id)));
     }
     line.push_str("}\n");
     line
@@ -681,13 +723,13 @@ mod tests {
     fn the_row_has_the_keys_of_log_decision_in_order() {
         let vars = Vars { tool: "Bash".into(), event: "PreToolUse".into(), session: "s-1".into() };
         assert_eq!(
-            log_line("no-git-add-all", &vars.allow("no add-all pattern detected"), 0),
+            log_line("no-git-add-all", &vars.allow("no add-all pattern detected"), 0, None),
             "{\"timestamp\":\"1970-01-01T00:00:00.000Z\",\"hookId\":\"no-git-add-all\",\"decision\":\"allow\",\
              \"reason\":\"no add-all pattern detected\",\"toolName\":\"Bash\",\"event\":\"PreToolUse\",\"sessionId\":\"s-1\"}\n"
         );
         let bare = Vars::default().bypass("tool \"x\\y\"\n is not Bash");
         assert_eq!(
-            log_line("h", &bare, 0),
+            log_line("h", &bare, 0, None),
             "{\"timestamp\":\"1970-01-01T00:00:00.000Z\",\"hookId\":\"h\",\"decision\":\"bypass\",\
              \"reason\":\"tool \\\"x\\\\y\\\"\\n is not Bash\"}\n"
         );

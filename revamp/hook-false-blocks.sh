@@ -108,7 +108,7 @@ marks() {
 }
 
 # Every would-block row of a real session: id, epoch, timestamp, hook, session,
-# reason, decision, rank, crowded, tool. Block rows too once an audit week exists.
+# reason, decision, rank, crowded, tool, place. Block rows too once an audit week exists.
 # The id is the first 12 hex digits of the row's sha256 (an equal later row adds
 # its number); the rank orders the
 # random sample (fixed seed). crowded is 1 when another hook blocked or would
@@ -154,12 +154,17 @@ for raw in sys.stdin.buffer:
     # That place stays when the log rotates; the first keeps the plain id.
     equal[raw] = place = equal.get(raw, 0) + 1
     ident = hashlib.sha256(raw if place == 1 else raw + b"#%d" % place).hexdigest()[:12]
+    place = row.get("placeId", "")
+    if "placeId" in row and (not isinstance(place, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", place)):
+        place = "!"  # Invalid IDs must never select the time fallback.
+    if place and row.get("event") == "Stop":
+        place = "stop:" + place
     rows.append(((session, epoch), [ident, str(epoch), ts[:19] + "Z", hook, session,
                  clean(row.get("reason", "")), row["decision"],
                  hashlib.sha256(("1675:" + ident).encode()).hexdigest()[:16]],
-                 clean(row.get("toolName", ""))[:80] or "-"))
-for key, fields, tool in rows:
-    print("\t".join(fields + ["1" if len(acted[key]) > 1 else "0", tool]))
+                 clean(row.get("toolName", ""))[:80] or "-", place))
+for key, fields, tool, place in rows:
+    print("\t".join(fields + ["1" if len(acted[key]) > 1 else "0", tool, place]))
 ' "$wanted"
 }
 
@@ -169,7 +174,7 @@ for key, fields, tool in rows:
 oldest_kept() { day_of "$((NOW - 30 * 86400 + 86399))"; }
 
 # rows() with the mark of each row: id, epoch, timestamp, hook, session, mark,
-# reason, decision, rank, crowded, tool. mark is right, wrong, unmarked or
+# reason, decision, rank, crowded, tool, place. mark is right, wrong, unmarked or
 # not-judged:<reason>.
 joined() {
   local r m
@@ -177,7 +182,7 @@ joined() {
   m="$(marks)" || return 1
   awk -F'\t' -v OFS='\t' '
     NR == FNR { if (NF) mark[$1] = $2; next }
-    NF { print $1, $2, $3, $4, $5, (($1 in mark) ? mark[$1] : "unmarked"), $6, $7, $8, $9, $10 }' <(printf '%s\n' "$m") <(printf '%s\n' "$r")
+    NF { print $1, $2, $3, $4, $5, (($1 in mark) ? mark[$1] : "unmarked"), $6, $7, $8, $9, $10, $11 }' <(printf '%s\n' "$m") <(printf '%s\n' "$r")
 }
 
 # The decisions of each week in sample order, each with its place in that week:
@@ -362,9 +367,9 @@ cmd_judge() {
   # A decision marked not-judged lets the next one into the sample, so go again.
   while [ "$calls" -lt "$limit" ]; do
     s="$(sample_of "$hook" "$w")" || die "cannot read the weeks, the hook log or the marks"
-    # id, epoch, hook, session, decision, crowded, tool, reason
+    # id, epoch, hook, session, decision, crowded, tool, place, reason
     todo="$(awk -F'\t' -v OFS='\t' -v n="$((limit - calls))" -v tried="$tried" '
-      $6 == "unmarked" && !index(tried, " " $1 " ") && c++ < n { print $1, $2, $4, $5, $8, $10, $11, $7 }' <<<"$s")"
+      $6 == "unmarked" && !index(tried, " " $1 " ") && c++ < n { print $1, $2, $4, $5, $8, $10, $11, $12, $7 }' <<<"$s")"
     [ -n "$todo" ] || break
     if [ -n "$preview" ]; then
       # The judge reads the pattern from fd 3, never from its command line.

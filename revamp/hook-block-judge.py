@@ -1,7 +1,7 @@
 """Ask a second model whether one hook decision was right.
 
 `hook-false-blocks.sh judge` runs this. stdin: one decision per line (id, epoch,
-hook, session, decision, crowded, tool, logged reason). stdout: one line per
+hook, session, decision, crowded, tool, place, logged reason). stdout: one line per
 decision, `id<TAB>verdict<TAB>vendor`. A verdict `not-judged:<reason>` means no
 single place in the chat matches the decision.
 
@@ -389,19 +389,43 @@ def facts(hook, decision, epoch, tool, events=None, index=None, call=None):
 # Another vendor gets facts only.
 def decide(row):
     """(vendor, text or None, facts), or a `not-judged:` verdict as a string."""
-    epoch, hook, session, decision, crowded, tool, logged = row
+    epoch, hook, session, decision, crowded, tool, *extra = row
+    place, logged = extra if len(extra) == 2 else ("", extra[0])
     epoch = int(epoch)
     found = chats(session)
     agents = {vendor for vendor, _ in found}
-    if decision != "block" and crowded == "1":
-        return "not-judged:two-hooks-in-one-second"
-    if len(agents) != 1:
-        return "not-judged:no-single-place"
-    places = (refusal_places(found, hook, epoch, tool) if decision == "block"
-              else would_block_places(found, epoch, tool))
-    if len(places) != 1:
-        return "not-judged:no-single-place"
-    vendor, events, index, call, reason = places[0]
+    if place:
+        stop = place.startswith("stop:")
+        ident = place.removeprefix("stop:")
+        matches = [(vendor, events, i, event) for vendor, events in found
+                   for i, event in enumerate(events)
+                   if event["kind"] == "call" and event["id"] == ident]
+        if not matches or ident == "!":
+            return "not-judged:id-not-found"
+        if len(matches) != 1:
+            return "not-judged:id-not-unique"
+        if len(agents) != 1:
+            return "not-judged:no-single-place"
+        vendor, events, index, call = matches[0]
+        reason = ""
+        if stop:
+            # Parallel calls can finish out of order. Look ahead from the result.
+            result = result_of(events, call)
+            if not result:
+                return "not-judged:missing-result"
+            index = next(i for i, event in enumerate(events) if event is result)
+            if decision == "block":
+                call = None  # The hook refused the stop, not the completed tool.
+    else:
+        if decision != "block" and crowded == "1":
+            return "not-judged:two-hooks-in-one-second"
+        if len(agents) != 1:
+            return "not-judged:no-single-place"
+        places = (refusal_places(found, hook, epoch, tool) if decision == "block"
+                  else would_block_places(found, epoch, tool))
+        if len(places) != 1:
+            return "not-judged:no-single-place"
+        vendor, events, index, call, reason = places[0]
     known = facts(hook, decision, epoch, tool, events, index, call)
     following = next_call(events, index)
     after_name, after_text = "none", "(the chat made no further call)"
@@ -554,7 +578,7 @@ def main():
     if not pattern:
         raise ValueError("no private pattern")
     for line in sys.stdin.read().splitlines():
-        ident, *row = line.split("\t", 7)
+        ident, *row = line.split("\t", 8)
         chosen = decide(row)
         if isinstance(chosen, str):
             if not preview:

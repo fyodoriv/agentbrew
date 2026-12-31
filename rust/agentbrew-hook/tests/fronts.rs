@@ -716,6 +716,7 @@ fn the_state_file_keeps_the_newest_ids_as_the_script_does() {
         let event = stop_on(&files, "many.jsonl", &rows);
         let native = native_in(&checks_dir(), "retry-failed-before-stop", &native_side, &[], event.as_bytes());
         let real = script("retry-failed-before-stop", &script_side, &[], event.as_bytes());
+        assert!(native.rows.iter().any(|line| line.contains(&format!(r#""placeId":"id{}""#, from + 149))));
         assert_eq!(native.code, Some(0), "{native:?}");
         assert_eq!(native, real, "from {from}");
         assert_eq!(reported(&native_side), reported(&script_side), "from {from}");

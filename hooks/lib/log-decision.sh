@@ -22,6 +22,7 @@
 #     "toolName": "Edit" | "Bash" | ... (when available),
 #     "event": "PreToolUse" | ... (when available),
 #     "latencyMs": int (when measurable),
+#     "placeId": "..." (optional call ID on block or would-block),
 #     "sessionId": "..." (when known) }
 #
 # sessionId comes from HOOK_SESSION_ID, else from `.session_id` in the
@@ -145,33 +146,48 @@ log_decision() {
   # hook itself stays functional.
   local jq_bin="${DOTFILES_JQ:-$(command -v jq 2>/dev/null || true)}"
   local session_id="${HOOK_SESSION_ID:-}"
-  if [ -z "$session_id" ] && [ -n "${INPUT:-}" ] && [ -n "$jq_bin" ]; then
-    session_id="$("$jq_bin" -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || true)"
+  local place="" transcript="" meta="" session="" event="${HOOK_EVENT_NAME:-}"
+  if [ -n "${INPUT:-}" ] && [ -n "$jq_bin" ]; then
+    if [[ "$decision" == block || "$decision" == would-block ]]; then
+      # Reuse the session lookup. Keep the path local to this invocation.
+      meta="$("$jq_bin" -r '
+        def field: if type == "string" and (test("[[:cntrl:]]") | not) then . else "" end;
+        [(.session_id | field),
+         (if .hook_event_name == "Stop" then "" else (.tool_use_id | field | select(test("^[A-Za-z0-9_-]{1,256}\\z"))) // "" end),
+         (if .hook_event_name == "Stop" then .transcript_path | field else "" end)]
+        | join("\u001f")' <<<"$INPUT" 2>/dev/null)" || meta=""
+      IFS=$'\037' read -r session place transcript <<<"$meta" || true
+      session_id="${session_id:-$session}"
+    elif [ -z "$session_id" ]; then
+      session_id="$("$jq_bin" -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || true)"
+    fi
   fi
   # Redirect stderr first so a failed append cannot print a shell error.
   if [ -n "$jq_bin" ]; then
-    "$jq_bin" -nc \
-      --arg timestamp "$timestamp" \
-      --arg hookId "$hook_id" \
-      --arg decision "$decision" \
-      --arg reason "$reason" \
-      --arg toolName "${HOOK_TOOL_NAME:-}" \
-      --arg event "${HOOK_EVENT_NAME:-}" \
-      --arg latencyMs "${HOOK_LATENCY_MS:-}" \
-      --arg sessionId "$session_id" \
-      '{
-        timestamp: $timestamp,
-        hookId: $hookId,
-        decision: $decision,
-        reason: $reason
-      }
-      + (if $toolName != "" then { toolName: $toolName } else {} end)
-      + (if $event != "" then { event: $event } else {} end)
-      + (if $latencyMs != "" then { latencyMs: ($latencyMs | tonumber) } else {} end)
-      + (if $sessionId != "" then { sessionId: $sessionId } else {} end)' 2>/dev/null >> "$__LOG_FILE" || true
+    if [[ "$transcript" == /* && -f "$transcript" ]]; then
+      event=Stop
+      tail -c 65536 "$transcript" 2>/dev/null | __append_decision_row || true
+    else
+      __append_decision_row </dev/null || true
+    fi
   else
     # jq missing — write a minimal line. Better some data than none.
     printf '{"timestamp":"%s","hookId":"%s","decision":"%s","reason":"%s"}\n' \
       "$timestamp" "$hook_id" "$decision" "${reason//\"/\\\"}" 2>/dev/null >> "$__LOG_FILE" || true
   fi
+}
+
+# Use log_decision's locals. Only Stop blocks supply transcript bytes on stdin.
+__append_decision_row() {
+  "$jq_bin" -Rnc \
+    --arg timestamp "$timestamp" \
+    --arg hookId "$hook_id" \
+    --arg decision "$decision" \
+    --arg reason "$reason" \
+    --arg toolName "${HOOK_TOOL_NAME:-}" \
+    --arg event "$event" \
+    --arg latencyMs "${HOOK_LATENCY_MS:-}" \
+    --arg sessionId "$session_id" \
+    --arg place "$place" \
+    -f "$__LOG_LIB_DIR/log-decision.jq" 2>/dev/null >> "$__LOG_FILE"
 }

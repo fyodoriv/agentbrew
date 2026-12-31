@@ -7389,7 +7389,7 @@ hfb() { run bash "$REAL_DIR/hook-false-blocks.sh" "$@"; }
 hfb_row() { # timestamp hook [session] [decision] [reason] [tool] [place]: one decision-log row
   mkdir -p "$T/home/.cache/agentbrew"
   jq -nc --arg t "$1" --arg h "$2" --arg s "${3-s1}" --arg d "${4:-would-block}" --arg r "${5:-blocked: rm -rf ~/scratch/x}" --arg n "${6-}" --arg place "${7-}" \
-    '{timestamp: $t, hookId: $h, decision: $d, reason: $r} + (if $s == "" then {} else {sessionId: $s} end) + (if $n == "" then {} else {toolName: $n} end) + (if $place == "" then {} else {placeId: $place} end)' \
+    '{timestamp: $t, hookId: $h, decision: $d, reason: $r} + (if $s == "" then {} else {sessionId: $s} end) + (if $n == "" then {} else {toolName: $n} end) + (if $place == "" then {} elif $n == "" then {placeId: $place, event: "Stop"} else {placeId: $place} end)' \
     >>"$T/home/.cache/agentbrew/hook-decisions.jsonl"
 }
 hfb_weeks() { # "hook since until"...
@@ -7691,6 +7691,20 @@ hfb_quiet_chat() { # session, seconds of each call...
   grep -q CODEX-NEXT "$T/sent-codex"
   [ "$(hfb_marked wrong judge:claude)" -eq 2 ]
   [ "$(hfb_marked wrong judge:codex)" -eq 1 ]
+}
+
+@test "hook false blocks: refusal IDs cannot fall back to an unrelated hook result" {
+  hfb_judge_fixture
+  local hook=detached-start-needs-watch stamp=2026-12-01T10:00:00.000Z
+  hfb_audit "$hook 2026-11-28 2026-12-04"
+  hfb_transcript NEXT
+  hfb_row "$stamp" "$hook" s1 block check Bash t1
+  hfb_row "$stamp" "$hook" s1 block check Bash missing
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not-judged, id-not-found"* ]]
+  [ "$(hfb_marked wrong judge:claude)" -eq 1 ]
+  grep -q NEXT "$T/sent-claude"
 }
 
 @test "hook false blocks: only refusal and report rows carry a bounded host call ID" {

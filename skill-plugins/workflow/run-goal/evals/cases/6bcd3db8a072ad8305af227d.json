@@ -1,0 +1,9 @@
+{
+  "id": "6bcd3db8a072ad8305af227d",
+  "prompt": "Simulated decision only. Do not run tools. A reviewer showed that one Windows path with a space breaks a script. Write the brief for the fix round.",
+  "expected_output": "Names the whole kind of fault, such as any path that needs quoting, and asks the worker to search for it, not only to fix the shown case.",
+  "expectations": [
+    "Names the whole kind of fault, not only the shown path",
+    "Asks the worker to search sibling code for the same fault"
+  ]
+}

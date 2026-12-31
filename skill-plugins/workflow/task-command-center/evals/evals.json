@@ -202,7 +202,7 @@
       "expectations": [
         "Classifies A as blocked by PR B",
         "Does not class C as blocked",
-        "States the date or time when C's measurement window ends, or says it is 11 days away"
+        "Classes C as waiting to measure"
       ]
     }
   ]

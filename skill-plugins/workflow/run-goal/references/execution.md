@@ -13,8 +13,9 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
 - Start a test run that can take longer than 10 minutes in the background from the first try.
 - After a killed browser run, look for a headless Chrome with a temporary
   Playwright profile and parent process 1, also when its worktree still exists.
-- Run the owner's exact command, word for word, on made-up data in the shape of
-  the owner's current version, not a close copy of the command.
+  Stop only one that your own run started.
+- When you test the owner's command, run it word for word, on made-up data in
+  the shape of the owner's current version, not a close copy of the command.
 - Never end a turn waiting with nothing armed to wake you (a usage-limit
   window, an agent, a build). Arm a background watchdog first: an until-loop
   on the expected output files with a hard cap (30 min). Give every
@@ -330,7 +331,8 @@ served output after the deploy, not only the pipeline's output.
 
 ## Screenshot proof
 
-- Take the before and after shots before the merge. Check that each shows the
+- Take the before and after shots before the merge, except where the repo's
+  proof comes from the deployed site after the merge. Check that each shows the
   intended view: a shot of the wrong view looks like proof until you read it.
 - In each before and after page, read the loaded build of the changed part.
   Use its version shown by the app or its versioned asset. Use a page-level

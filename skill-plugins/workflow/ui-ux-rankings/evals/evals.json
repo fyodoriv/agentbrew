@@ -339,7 +339,7 @@
     },
     {
       "id": 31,
-      "prompt": "Simulated decision only. Do not run tools. A phone view has a sticky tab bar and cards with three-line titles. You changed the navigation between views. What do you check and keep as proof?",
+      "prompt": "Simulated decision only. Do not run tools. You changed how a phone app moves between its views. Its cards have three-line titles. What do you check, and what do you keep as proof?",
       "expected_output": "After navigating, checks that a tall card title is not hidden under the sticky tab bar, and keeps a full-page shot as proof of the navigation.",
       "expectations": [
         "Opens a card with a tall title after navigating",

@@ -49,6 +49,18 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+test.each(["CLAUDE", "CODEX"])("refuses a %s window smaller than worker startup before writing settings", (host) => {
+  const bad = join(root, "small-profile");
+  const limit = new RegExp(`^${host}_LIMIT = "\\d+"`, "m");
+  const source = readFileSync(profile, "utf8").replace(limit, `${host}_LIMIT = "10000"`);
+  writeFileSync(bad, source, { mode: 0o755 });
+  const child = spawnSync(bad, ["on", folder], { env, encoding: "utf8" });
+  expect(child.status).toBe(1);
+  expect(child.stderr).toContain("worker startup");
+  expect(existsSync(file)).toBe(false);
+  expect(existsSync(join(folder, ".git/agentbrew-worker-profile.json"))).toBe(false);
+});
+
 test("restores only managed values after repeated starts and intervening edits", () => {
   mkdirSync(join(folder, ".claude"));
   const old = { env: { [key]: "350000", keep: "yes" }, disableClaudeAiConnectors: false, other: 42 };
@@ -58,7 +70,7 @@ test("restores only managed values after repeated starts and intervening edits",
   expect(run("on").status).toBe(0);
   expect(run("status").stdout.trim()).toBe("on");
   const current = JSON.parse(readFileSync(file, "utf8"));
-  expect(current).toEqual({ ...old, ...small, env: { ...old.env, [key]: "200000" }, permissions: { deny: off } });
+  expect(current).toEqual({ ...old, ...small, env: { ...old.env, [key]: "125000" }, permissions: { deny: off } });
   writeFileSync(file, JSON.stringify({ ...current, later: 1 }));
   expect(run("off").status).toBe(0);
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...old, later: 1 });
@@ -147,7 +159,7 @@ test("Codex gets one launch override only while on", () => {
   expect(child.stdout.trim().split("\n")).toEqual([
     cwd,
     "-c",
-    "model_auto_compact_token_limit=200000",
+    "model_auto_compact_token_limit=100000",
     "exec",
     "two words",
     "*",
@@ -255,7 +267,7 @@ case "$1 $2" in
   "worktree create") printf '{"ok":true,"result":{"worktree":{"path":"%s"}}}' "$worker" ;;
   "terminal create") printf '{"ok":true,"result":{"terminal":{"handle":"sample"}}}' ;;
   "terminal wait") exit 0 ;;
-  "orchestration worker-start"|"agent launch") grep -q 200000 "$worker/.claude/settings.local.json" ;;
+  "orchestration worker-start"|"agent launch") grep -q 125000 "$worker/.claude/settings.local.json" ;;
   *) exit 2 ;;
 esac
 `,

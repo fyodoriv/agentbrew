@@ -91,7 +91,7 @@ def load_state() -> dict:
     try:
         state = json.loads((trial_dir() / "state.json").read_text())
         if not isinstance(state, dict) or not isinstance(state.get("startedAt"), str):
-            raise ValueError("missing trial start")
+            raise ValueError("missing trial start")  # noqa: TRY004 - load_state converts ValueError to BoardError.
         parse_time(state["startedAt"])
         if "stoppedAt" in state:
             if not isinstance(state["stoppedAt"], str):

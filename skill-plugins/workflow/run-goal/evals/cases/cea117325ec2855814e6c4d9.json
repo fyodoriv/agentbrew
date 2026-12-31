@@ -1,0 +1,10 @@
+{
+  "id": "cea117325ec2855814e6c4d9",
+  "prompt": "Simulated decision only. Do not run tools. You are about to run a suite of history tests that takes about 40 minutes. A random test in it has not finished, and the debug build already hit the time limit once. A judge is waiting. What do you do?",
+  "expected_output": "Starts the run in the background from the first try, uses a release build, and waits for the random test to finish before any judge reads the result.",
+  "expectations": [
+    "Starts the test in the background at once, not after a foreground timeout",
+    "Uses a release build because the debug build hit the limit",
+    "Gives the judge no result until the long random test has finished"
+  ]
+}

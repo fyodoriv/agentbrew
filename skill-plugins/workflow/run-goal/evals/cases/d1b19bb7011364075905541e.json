@@ -1,0 +1,10 @@
+{
+  "id": "d1b19bb7011364075905541e",
+  "prompt": "Simulated decision only. Do not run tools. The goal changes one view and the owner asked you to make their import command work. You tested a similar command on a fixture, and you plan to take screenshots after the merge. What proof do you collect, and when?",
+  "expected_output": "Runs the owner's exact command on made-up data shaped like the owner's current version, takes before and after shots before the merge, and opens each to rule out the wrong view.",
+  "expectations": [
+    "Runs the exact command word for word, not a similar one",
+    "Takes before and after screenshots before the merge",
+    "Opens each shot and rejects a shot of the wrong view"
+  ]
+}

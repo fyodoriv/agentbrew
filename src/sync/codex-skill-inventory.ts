@@ -84,7 +84,11 @@ description: Find and use an installed skill by exact name when it is missing fr
 Run agentbrew doctor --find <name> with the exact requested name as a single quoted argument.
 Read only the returned SKILL.md for that request. If several paths match, ask which to use.
 Do not enable plugins or change settings.
+On no match, say that Codex lists no enabled skill by that name: an app may bundle it (such as Orca's orchestration skill), or it may be disabled.
 `;
+
+// Sync rewrites this exact earlier text. Any other text belongs to the owner.
+const earlierFinder = finder.replace(/On no match,.*\n/, "");
 
 export function configText(home: string) {
   const path = join(home, "config.toml");
@@ -125,8 +129,19 @@ function ensureFinder(home: string) {
     mkdirSync(join(home, "skills"), { recursive: true });
     mkdirSync(folder);
     writeFileSync(path, finder, { flag: "wx" });
-  } else if (readFileSync(path, "utf8") !== finder) {
-    throw new Error("Finder already exists");
+    return;
+  }
+  // A symlink belongs to the owner, so sync never writes through it.
+  const linked = [folder, path].some((entry) => lstatSync(entry).isSymbolicLink());
+  const current = readFileSync(path, "utf8");
+  if (current === finder) return;
+  if (linked || current !== earlierFinder) throw new Error("Finder already exists");
+  try {
+    atomicWrite(path, finder); // keeps the file's own mode
+  } catch (error) {
+    // A read-only folder keeps the earlier text, and sync still writes the settings.
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "EACCES" && code !== "EPERM" && code !== "EROFS") throw error;
   }
 }
 

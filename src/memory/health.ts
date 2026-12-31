@@ -26,7 +26,7 @@ import {
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "./paths.js";
 import { checkProjectMemorySync, type ProjectMemorySyncCheck } from "./project-sync.js";
 import { readProjectMemorySyncLedger } from "./project-sync-ledger.js";
-import { pausedCleanupLine } from "./project-sync-rows.js";
+import { missingFoldersAdvice, waitingCleanupLine } from "./project-sync-rows.js";
 import { readProjectMemorySyncSchedulerReceipt } from "./project-sync-scheduler-receipt.js";
 import type { MemoryRoundTrip } from "./round-trip.js";
 
@@ -201,8 +201,11 @@ function addProjectMemorySyncAdvisory(checks: MemoryDoctorCheck[], deps: MemoryD
   const now = (deps.now ?? (() => new Date()))();
   checks.push(projectMemorySyncDoctorCheck(projectSync, now));
   if (projectSync.missingFolders) {
-    const detail = pausedCleanupLine(projectSync.missingFolders.length);
-    checks.push({ name: "project_memory_cleanup", ok: false, severity: "advisory", detail });
+    const advice = missingFoldersAdvice(projectSync.missingFolders);
+    const detail = projectSync.cleanupWaiting
+      ? `${waitingCleanupLine(projectSync.cleanupWaiting, projectSync.missingFolders.length)} ${advice}`
+      : advice;
+    checks.push({ name: "project_memory_cleanup", ok: true, severity: "advisory", detail });
   }
 }
 

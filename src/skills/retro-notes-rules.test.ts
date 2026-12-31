@@ -100,7 +100,7 @@ describe("retro note rules", () => {
     ["proof", /wrong view/],
     ["contract lists", /every card/],
     ["leftover browser", /parent process 1/],
-    ["stale cache", /cache/],
+    ["stale cache", /never looks current/],
     ["fix brief", /whole kind of fault/],
   ])("has a run-goal eval case for %s", (_name, pattern) => {
     expect(cases.some((entry) => pattern.test(entry))).toBe(true);

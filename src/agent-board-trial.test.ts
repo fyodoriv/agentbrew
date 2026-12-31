@@ -595,6 +595,49 @@ describe("agent-board command", () => {
 
   beforeEach(() => expect(on().status).toBe(0));
 
+  it("counts later news without opening it or burying older alerts and replies", () => {
+    say("reader", "my question", "question", "questions");
+    say("writer", "main failed");
+    say("writer", "limit reached", "warning", "limits-outages");
+    say("writer", "my reply", "answer", "questions");
+    say("writer", "AGENTBREW change", "finding", "who-changes-what");
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 11)
+         INSERT INTO entries(thread_id,author,kind,body,created_at)
+         SELECT 3, 'other', 'finding', 'agentbrewish ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`);
+    for (let i = 0; i < 3; i++) board("reader", "search", "absent");
+    const out = board("reader", "inbox").stdout;
+    for (const fact of ["main failed", "limit reached", "my reply", "AGENTBREW change"]) expect(out).toContain(fact);
+    expect(out).not.toContain("agentbrewish");
+    expect(out).toContain("11 new posts");
+    expect(out).toContain("agent-board read 3");
+    expect(board("reader", "search", "agentbrewish").stdout).toContain("agentbrewish 11");
+    expect(board("reader", "inbox").stdout).toContain("6 new posts");
+    expect(board("reader", "read", "3").stdout).toContain("agentbrewish 6");
+  });
+
+  it("shows more when the count is damaged and reports the unreadable row", () => {
+    for (let i = 0; i < 3; i++) board("reader", "inbox");
+    say("writer", "other news", "finding", "questions");
+    appendFileSync(join(home, ".agent-board/shown.jsonl"), "broken\n");
+    expect(board("reader", "inbox").stdout).toContain("other news");
+    const report = trial("report").stdout;
+    expect(report).toContain("Looks per chat and tokens per day");
+    expect(report).toContain("1 unreadable shown.jsonl row");
+  });
+
+  it("shortens only complete start posts in the first inbox", () => {
+    say("writer", "short news");
+    const long = "a".repeat(150) + " tail";
+    say("writer", long);
+    const start = hook("reader").stdout;
+    expect(start).toContain("short news");
+    expect(start).not.toContain("tail");
+    const out = board("reader", "inbox").stdout;
+    expect(out).toContain("shown at start");
+    expect(out).not.toContain("short news");
+    expect(out).toContain(long);
+  });
+
   it("keeps the safety text and whole Unicode posts around the startup limit", () => {
     const preview = (): string => JSON.parse(hook("reader").stdout).hookSpecificOutput.additionalContext;
     const rules = preview();

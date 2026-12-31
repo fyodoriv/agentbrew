@@ -731,6 +731,13 @@ describe("registerMemoryCommands", () => {
     expect(forgetMissingProjectMemoryStore).not.toHaveBeenCalled();
   });
 
+  it("shows cleanup waiting for the next sync after forget in --check", async () => {
+    vi.mocked(checkProjectMemorySync).mockReturnValueOnce({ stores: 2, stale: 0, status: "ok", cleanupWaiting: 1 });
+    await buildProgram().parseAsync(["node", "test", "memory", "sync-projects", "--check"]);
+    expect(console.log).toHaveBeenCalledWith("memory-sync: 1 saved, cleanup of old copies waits for the next sync.");
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("0 missing folders"));
+  });
+
   it("reports waiting cleanup and recovery in offline JSON", async () => {
     vi.mocked(checkProjectMemorySync).mockReturnValueOnce({
       stores: 2,

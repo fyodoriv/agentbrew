@@ -921,6 +921,8 @@ describe("stale file versions", () => {
       expect(service.rows.has(shared)).toBe(true);
       expect(checkProjectMemorySync({ projectsDir: projects, ledger: second.ledger }).stale).toBe(0);
 
+      expect(checkProjectMemorySync({ projectsDir: projects, ledger: second.ledger }).cleanupWaiting ?? 0).toBe(0);
+
       rmSync(join(store, "b.md"));
       const third = await sync(projects, service.memoryClient, second.ledger);
       expect(contents(service.rows)).toEqual([replacement]);
@@ -1199,6 +1201,53 @@ describe("stale file versions", () => {
     expect(save.mock.calls.map(([text]) => text)).toEqual([long("replacement")]);
     expect(rows.has(long("replacement"))).toBe(true);
     expect(options.client.memoryDelete).not.toHaveBeenCalled();
+  });
+
+  it("revisits an old row first seen after saving", async () => {
+    const projectsDir = join(fixtureRoot(), "projects");
+    const oldA = long("old A");
+    const alpha = writeStore(projectsDir, "alpha", { "a.md": oldA, "b.md": long("old B") });
+    const beta = writeStore(projectsDir, "beta", { "own.md": long("other") });
+    const { memoryClient, rows } = fakeService();
+    const options = { projectsDir, client: memoryClient };
+    await syncClaudeProjectMemories(options);
+    rmSync(beta, { recursive: true });
+    writeFileSync(join(alpha, "a.md"), long("replacement A"));
+    writeFileSync(join(alpha, "b.md"), long("replacement B"));
+    const list = memoryClient.tagMatch;
+    vi.spyOn(memoryClient, "tagMatch").mockImplementationOnce(async (...args) =>
+      (await list(...args)).filter((row) => row.id !== oldA),
+    );
+    const waiting = await syncClaudeProjectMemories(options);
+    expect(waiting.results[0]).toMatchObject({ status: "synced", cleanupWaiting: true });
+    expect(memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(rows.has(oldA)).toBe(true);
+
+    writeStore(projectsDir, "beta", { "own.md": long("other") });
+    const save = vi.spyOn(memoryClient, "memoryStore");
+    await syncClaudeProjectMemories(options);
+    expect(save.mock.calls.map(([text]) => text)).toContain(long("replacement A"));
+    expect(vi.mocked(memoryClient.memoryDelete).mock.calls.filter(([id]) => id === oldA)).toHaveLength(1);
+    expect(contents(rows)).toEqual([long("replacement A"), long("replacement B"), long("other")].sort());
+  });
+
+  it("reports waiting cleanup after forget until the lock clears and sync succeeds", async () => {
+    const { options, rows } = await waitingProject();
+    forgetMissingProjectMemoryStore("beta", options);
+    const alpha = discoverClaudeProjectMemoryStores(options.projectsDir).find((store) => store.slug === "alpha")!;
+    const release = acquireStoreSyncLock(alpha.id)!;
+    try {
+      const busy = await syncClaudeProjectMemories(options);
+      expect(busy.results[0].detail).toBe("busy");
+      expect(checkProjectMemorySync(options)).toMatchObject({ stale: 0, cleanupWaiting: 1 });
+      expect(busy.cleanupWaiting).toBe(1);
+      expect(rows.has(long("old"))).toBe(true);
+    } finally {
+      release();
+    }
+    await syncClaudeProjectMemories(options);
+    expect(rows.has(long("old"))).toBe(false);
+    expect(checkProjectMemorySync(options).cleanupWaiting ?? 0).toBe(0);
   });
 
   it("counts a locked waiting store after an unrelated edit", async () => {

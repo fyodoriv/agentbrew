@@ -424,10 +424,11 @@ def inbox_history(me: str) -> tuple[int, set[int]]:
             if row is None:
                 return 0, set()
             if row["agent"] == me:
-                looks += 1
                 # Older hooks logged before printing. Only a flushed note proves delivery.
-                if row.get("sent") is True:
-                    started.update(row.get("start", []))
+                if "start" in row and row.get("sent") is not True:
+                    continue
+                looks += 1
+                started.update(row.get("start", []))
     except OSError:
         return 0, set()
     # The unread query removes delivered posts one page at a time.

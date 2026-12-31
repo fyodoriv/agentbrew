@@ -385,7 +385,7 @@ def run_hook(agent: str) -> None:
             raise
         reply.record(context)
     except Exception as exc:  # noqa: BLE001 - a hook must never break the agent
-        print(f"agent-board trial hook skipped: {type(exc).__name__}", file=sys.stderr)
+        print(f"agent-board trial hook error: {type(exc).__name__}", file=sys.stderr)
 
 
 def jsonl_records(root: Path, since: dt.datetime, needle: str):

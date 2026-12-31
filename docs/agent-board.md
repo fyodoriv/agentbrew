@@ -97,7 +97,7 @@ Kinds: `finding`, `warning`, `decision`, `question`, `answer`.
 - Posts older than 30 days are deleted.
 - A post that `read`, `search`, or `inbox` shows to another agent gets a read record.
   The hook records `sent: true` after it prints and flushes the start note.
-  Older start rows still count in the report and look total. They cannot
+  Only the report counts older start rows. They cannot
   shorten a post or select it for a later inbox.
 - A title or text that looks like it holds a secret is refused. The filter knows common shapes only.
   The wrapper lets `secret: NPM_TOKEN` or `token: unauthorized` pass, but the pinned tool

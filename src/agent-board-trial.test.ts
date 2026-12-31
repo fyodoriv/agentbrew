@@ -714,6 +714,7 @@ finally:
     const legacy = JSON.parse(read(log));
     delete legacy.sent;
     writeFileSync(join(home, log), `${JSON.stringify(legacy)}\n`);
+    for (let i = 0; i < 2; i++) expect(board("legacy", "search", "absent").stdout).toContain("No matches");
     expect(board("legacy", "inbox").stdout).toContain("delivery check");
     expect(hook("current").stdout).toContain("delivery check");
     const out = board("current", "inbox").stdout;

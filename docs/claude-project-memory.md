@@ -79,10 +79,13 @@ Sync skips project folders that are symbolic links. A known project
 replaced by a link pauses cleanup too, whether the link works or not.
 
 `sync-projects`, `--check` and `memory doctor` show how many projects are saved
-with cleanup waiting. The missing project itself still needs attention.
-The cleanup note names missing folders and gives recovery commands for up to
-three, plus the command for all. The JSON reports give the saved count in
-`cleanupWaiting` when cleanup waits. The `SessionEnd` hook discards its output.
+with cleanup waiting. If cleanup waits and no folder is missing, the doctor
+says cleanup waits for the next sync. Only missing folders trigger recovery
+advice. The note gives commands for up to three missing folders, plus the
+command for all. The JSON reports of `sync-projects` and `--check` give the
+saved count in `cleanupWaiting` when cleanup waits. The doctor's JSON gives
+it in the text of `project_memory_cleanup`. The `SessionEnd` hook discards
+its output.
 
 Removing a `memory` folder or its parent is safe for cleanup only when the
 ledger marks it empty. Older versions could record zero files and zero saved

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MEMORY_PINNED_SPEC } from "./constants.js";
 import { runMemoryDoctor, runMemoryReadinessDoctor } from "./health.js";
+import { missingFoldersAdvice } from "./project-sync-rows.js";
 
 describe("memory doctor", () => {
   it("treats disabled behavioral bootstrap as unhealthy", async () => {
@@ -158,7 +159,22 @@ describe("memory doctor", () => {
     expect(check?.detail).toContain(detail);
   });
 
-  it("surfaces stale project-memory ingestion as advisory without failing daemon health", async () => {
+  const missing = ["-proj-beta"];
+  const advice = missingFoldersAdvice(missing);
+  it.each([
+    {
+      scenario: "waiting with a missing folder",
+      sync: { cleanupWaiting: 1, missingFolders: missing },
+      detail: `1 saved, cleanup of old copies waits for 1 missing folder. ${advice}`,
+    },
+    {
+      scenario: "waiting without missing folders",
+      sync: { cleanupWaiting: 1 },
+      detail: "1 saved, cleanup of old copies waits for the next sync.",
+    },
+    { scenario: "missing folder only", sync: { missingFolders: missing }, detail: advice },
+    { scenario: "nothing waiting or missing", sync: { cleanupWaiting: 0, missingFolders: [] }, detail: undefined },
+  ])("keeps project cleanup advisory: $scenario", async ({ sync, detail }) => {
     const report = await runMemoryDoctor({
       mcpHealthy: async () => true,
       toolsListHealthy: async () => true,
@@ -171,8 +187,7 @@ describe("memory doctor", () => {
         stores: 2,
         stale: 1,
         status: "drifted",
-        cleanupWaiting: 1,
-        missingFolders: ["-proj-beta"],
+        ...sync,
       }),
       maintainMarkerPath: () => "/tmp/no-memory-maintain-marker",
     });
@@ -183,15 +198,13 @@ describe("memory doctor", () => {
       severity: "advisory",
       detail: "1/2 stores need sync",
     });
-    expect(report.checks).toContainEqual({
-      name: "project_memory_cleanup",
-      ok: true,
-      severity: "advisory",
-      detail: expect.stringMatching(
-        /1 saved.*cleanup of old copies waits for 1 missing folder.*--forget-missing='-proj-beta'.*--forget-all-missing/u,
-      ),
-    });
-    expect(report.checks.filter((check) => check.severity !== "advisory").every((check) => check.ok)).toBe(true);
+    expect(report.ok).toBe(true);
+    const cleanup = report.checks.filter((check) => check.name === "project_memory_cleanup");
+    expect(cleanup).toEqual(detail ? [{ name: "project_memory_cleanup", ok: true, severity: "advisory", detail }] : []);
+    if (sync.missingFolders?.length) {
+      expect(cleanup[0]?.detail).toContain("--forget-missing='-proj-beta'");
+      expect(cleanup[0]?.detail).toContain("--forget-all-missing");
+    }
   });
 
   it("treats an explicitly disabled maintenance scheduler differently from an unloaded one", async () => {

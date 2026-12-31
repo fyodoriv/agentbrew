@@ -200,12 +200,12 @@ function addProjectMemorySyncAdvisory(checks: MemoryDoctorCheck[], deps: MemoryD
   const projectSync = (deps.projectSyncCheck ?? (() => checkProjectMemorySync()))();
   const now = (deps.now ?? (() => new Date()))();
   checks.push(projectMemorySyncDoctorCheck(projectSync, now));
-  if (projectSync.missingFolders) {
-    const advice = missingFoldersAdvice(projectSync.missingFolders);
-    const detail = projectSync.cleanupWaiting
-      ? `${waitingCleanupLine(projectSync.cleanupWaiting, projectSync.missingFolders.length)} ${advice}`
-      : advice;
-    checks.push({ name: "project_memory_cleanup", ok: true, severity: "advisory", detail });
+  const { cleanupWaiting, missingFolders = [] } = projectSync;
+  const details = [];
+  if (cleanupWaiting) details.push(waitingCleanupLine(cleanupWaiting, missingFolders.length));
+  if (missingFolders.length) details.push(missingFoldersAdvice(missingFolders));
+  if (details.length) {
+    checks.push({ name: "project_memory_cleanup", ok: true, severity: "advisory", detail: details.join(" ") });
   }
 }
 

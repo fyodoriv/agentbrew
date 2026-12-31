@@ -11,7 +11,8 @@ import tempfile
 
 WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 CONNECTORS = "disableClaudeAiConnectors"
-LIMIT = "200000"
+CLAUDE_LIMIT = "125000"
+CODEX_LIMIT = "100000"
 # Top-level values that `on` manages. The environment value is WINDOW.
 VALUES = {CONNECTORS: True, "skillListingBudgetFraction": 0.003}
 # Tools that no worker used. They leave the start context.
@@ -69,7 +70,7 @@ def change(action, settings, state):
     deny = rules.get("deny", [])
     active = state.exists()
     if action == "status":
-        if active and (env.get(WINDOW) != LIMIT or any(differs(data, key) for key in VALUES)
+        if active and (env.get(WINDOW) != CLAUDE_LIMIT or any(differs(data, key) for key in VALUES)
                        or any(tool not in deny for tool in DENY)):
             print("drift")
             return 1
@@ -97,7 +98,7 @@ def change(action, settings, state):
         record["seen"] = seen + fresh
         record.setdefault("had", ["permissions" in data, "deny" in rules])
         save(state, record, state.parent)
-        data.setdefault("env", {})[WINDOW] = LIMIT
+        data.setdefault("env", {})[WINDOW] = CLAUDE_LIMIT
         data.update(VALUES)
         data["permissions"] = rules
         rules["deny"] = deny + [tool for tool in DENY if tool not in deny]
@@ -197,13 +198,17 @@ def main():
     lock = os.open(private, os.O_RDONLY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        # P95 worker startup plus a long file. Keep off available for recovery.
+        if args.action == "on" or (args.action == "codex" and state.exists()):
+            if int(CLAUDE_LIMIT) < 77_630 + 20_000 or int(CODEX_LIMIT) < 32_385 + 20_000:
+                raise SystemExit("Window too small for worker startup and a long file.")
         try:
             protect(root, private, args.action == "on")
         except subprocess.CalledProcessError:
             parser.exit(1, "Refusing settings that Git does not ignore.\n")
         if args.action != "codex":
             return change(args.action, settings, state)
-        flags = ["-c", "model_auto_compact_token_limit=" + LIMIT] if state.exists() else []
+        flags = ["-c", "model_auto_compact_token_limit=" + CODEX_LIMIT] if state.exists() else []
     finally:
         os.close(lock)
     os.chdir(root)

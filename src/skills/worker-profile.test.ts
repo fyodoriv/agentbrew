@@ -49,11 +49,10 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-test("refuses a window smaller than worker startup before writing settings", () => {
+test.each(["CLAUDE", "CODEX"])("refuses a %s window smaller than worker startup before writing settings", (host) => {
   const bad = join(root, "small-profile");
-  const source = readFileSync(profile, "utf8").replace(/^(?:CLAUDE_)?LIMIT = "\d+"/m, (line) =>
-    line.replace(/\d+/, "10000"),
-  );
+  const limit = new RegExp(`^${host}_LIMIT = "\\d+"`, "m");
+  const source = readFileSync(profile, "utf8").replace(limit, `${host}_LIMIT = "10000"`);
   writeFileSync(bad, source, { mode: 0o755 });
   const child = spawnSync(bad, ["on", folder], { env, encoding: "utf8" });
   expect(child.status).toBe(1);

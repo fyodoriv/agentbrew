@@ -190,7 +190,7 @@ machine and leaves the parent config unchanged. Git never pushes the rule.
 
 - `"$worker_profile" on "$worker_folder"` makes the Claude Code start
   context small. It sets these [settings](https://code.claude.com/docs/en/settings):
-  - the [compaction window](https://code.claude.com/docs/en/env-vars) to 200,000;
+  - the [compaction window](https://code.claude.com/docs/en/env-vars) to 125,000;
   - no [claude.ai connectors](https://code.claude.com/docs/en/mcp);
   - `skillListingBudgetFraction: 0.003`, so skills show without long texts;
   - `permissions.deny` for tools that no worker used.
@@ -208,13 +208,20 @@ machine and leaves the parent config unchanged. Git never pushes the rule.
   deny list too, and 33.5k with the short skill list too. Measure it with
   `claude -p "/context" --model claude-sonnet-5-6` in the worker folder.
 - `"$worker_profile" codex "$worker_folder"` launches Codex with
-  `-c` to set `model_auto_compact_token_limit` to `200000` while the profile is on.
+  `-c` to set `model_auto_compact_token_limit` to `100000` while the profile is on.
   [CLI overrides](https://developers.openai.com/codex/config-basic/) work
   in trusted and untrusted folders. Untrusted folders skip project config.
   The [threshold](https://developers.openai.com/codex/config-reference/)
   counts tokens. Orca's worker-start cannot pass this flag directly, so the
   reviewer attaches to the new terminal after Codex is idle. If a trust
   prompt blocks startup, report it. Never grant trust for the worker.
+- The [worker trial](https://github.com/fyodoriv/agentbrew/issues/3297)
+  measured 95th-percentile first inputs of 77,630 tokens for Claude and
+  32,385 for Codex. The profile refuses limits below those inputs plus
+  20,000 tokens for a long file. That leaves 27,370 and 47,615 tokens
+  respectively. A resumed chat can start above this estimate.
+  Keep these limits in dedicated workers only. Leave coordinator and
+  owner settings alone.
 - Check `"$worker_profile" status "$worker_folder"`. After the last worker
   in that folder exits, run `"$worker_profile" off "$worker_folder"` before
   cleanup. The undo record lives in that worktree's Git directory until

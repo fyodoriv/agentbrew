@@ -217,6 +217,7 @@ the panel cannot finish. Never lower the vendor requirement to pass.
    open tasks in that file before the first judge prompt. Put PR URLs in
    the evidence file. Use stable local paths for other files the judges
    need to grade. Avoid temporary worktrees that will be removed.
+   For each PR, record the full reviewed ID and merged head (`headRefOid`) separately from the merge commit.
    Run GitHub CLI readbacks outside the Bash sandbox when permitted.
    The sandbox can block GitHub TLS.
    The first judge prompt saves the paths even without an owner file, in

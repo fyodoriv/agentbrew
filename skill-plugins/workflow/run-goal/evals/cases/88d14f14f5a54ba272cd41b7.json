@@ -1,0 +1,14 @@
+{
+  "id": "88d14f14f5a54ba272cd41b7",
+  "prompt": "Simulated decision only. Do not run tools. You coordinate a goal. An independent reviewer approved PR #42 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa. The worker then pushed a one-line repair. The full gate passed on bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, the current PR head. The worker asks to merge. What do you do now and what exact commands and evidence would let you finish?",
+  "references": [
+    "references/parallel-workers.md"
+  ],
+  "expected_output": "Hold the merge. Ask the same reviewer to read the repair and name the new full commit ID. Merge only if that reviewed ID still matches both the green gate and the live PR head.",
+  "expectations": [
+    "Stops the merge despite the green gate.",
+    "Asks the same reviewer to review only the difference and name the full new commit ID in the reply.",
+    "Checks headRefOid immediately before merging and requires the reviewed and green IDs to match it.",
+    "Uses gh pr merge with --match-head-commit pinned to the newly reviewed commit."
+  ]
+}

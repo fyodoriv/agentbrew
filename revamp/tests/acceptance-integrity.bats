@@ -7386,10 +7386,10 @@ split_long_pr() {
 
 # -- hook false blocks before each M6 port (#1675) ----------------------------
 hfb() { run bash "$REAL_DIR/hook-false-blocks.sh" "$@"; }
-hfb_row() { # timestamp hook [session] [decision] [reason] [tool]: one decision-log row
+hfb_row() { # timestamp hook [session] [decision] [reason] [tool] [place] [event]: one decision-log row
   mkdir -p "$T/home/.cache/agentbrew"
-  jq -nc --arg t "$1" --arg h "$2" --arg s "${3-s1}" --arg d "${4:-would-block}" --arg r "${5:-blocked: rm -rf ~/scratch/x}" --arg n "${6-}" \
-    '{timestamp: $t, hookId: $h, decision: $d, reason: $r} + (if $s == "" then {} else {sessionId: $s} end) + (if $n == "" then {} else {toolName: $n} end)' \
+  jq -nc --arg t "$1" --arg h "$2" --arg s "${3-s1}" --arg d "${4:-would-block}" --arg r "${5:-blocked: rm -rf ~/scratch/x}" --arg n "${6-}" --arg place "${7-}" --arg event "${8-}" \
+    '{timestamp: $t, hookId: $h, decision: $d, reason: $r} + (if $s == "" then {} else {sessionId: $s} end) + (if $n == "" then {} else {toolName: $n} end) + (if $event != "" then {event:$event} elif $place == "" then {} elif $n == "" then {placeId: $place, event: "Stop"} else {placeId: $place} end)' \
     >>"$T/home/.cache/agentbrew/hook-decisions.jsonl"
 }
 hfb_weeks() { # "hook since until"...
@@ -7667,6 +7667,321 @@ hfb_quiet_chat() { # session, seconds of each call...
       {type: "assistant", timestamp: $t, cwd: $cwd, message: {content: [{type: "tool_use", id: $id, name: "Bash", input: {command: $id}}]}},
       {type: "user", timestamp: $t, message: {content: [{type: "tool_result", tool_use_id: $id, content: $out}]}}'
   done >"$T/home/.claude/projects/p/$session.jsonl"
+}
+
+@test "hook false blocks: repaired hooks and other refusal loggers retain the event" {
+  local root="$REAL_DIR/../hooks" file name command event rc missing="" ran=""
+  export HOME="$T/home" HOOK_DECISIONS_LOG="$T/rows" HOOK_REPORT_ONLY_FILE=/dev/null
+  export CHAT_FACTS_FOREGROUND=1 XDG_STATE_HOME="$T/state"
+  export ALWAYS_ON_DIR="$T/watch" ALWAYS_ON_PROJECTS="$T/projects" HOOK_PYTHON="$T/classifier"
+  unset AGENTBREW_ALLOW_LOCAL_TESTS HOOK_SESSION_ID INPUT
+  printf '#!/bin/sh\ncat >/dev/null\necho block\n' >"$HOOK_PYTHON"
+  chmod +x "$HOOK_PYTHON"
+  printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}' >"$T/chat"
+  while IFS= read -r file; do
+    name="${file##*/}"
+    command="gh pr merge 1"
+    case "$name" in
+      no-destructive-commands.sh) command="npm publish --dry-run" ;;
+      block-local-tests.sh) command="npm test" ;;
+      pr-merge-preflight.sh|pr-merge-review-record.sh|always-on-watch-stop.sh|chat-facts.sh) ;;
+      *)
+        # Other guards need their own policies or external state to refuse.
+        # This substitution proves the logger, not the hook itself.
+        if ! grep -Eq '^INPUT="\$\(read_hook_stdin\)"$' "$file"; then
+          missing="$missing $name"
+          continue
+        fi
+        printf 'source "%s/lib/stdin-json.sh"\nsource "%s/lib/verdict.sh"\n' "$root" "$root" >"$T/intake"
+        grep '^INPUT="\$(read_hook_stdin)"$' "$file" >>"$T/intake"
+        echo 'verdict_block fixture check' >>"$T/intake"
+        file="$T/intake" ;;
+    esac
+    if [ "$file" != "$T/intake" ]; then ran="$ran $name"; fi
+    event="$(jq -nc --arg cwd "$REAL_DIR/.." --arg cmd "$command" --arg chat "$T/chat" --arg hook "$name" '
+      {session_id:"fixture", tool_use_id:"t1", tool_name:"Bash", tool_input:{command:$cmd},
+       cwd:$cwd, transcript_path:$chat, hook_event_name:(if $hook == "always-on-watch-stop.sh" or $hook == "chat-facts.sh" then "Stop" else "PreToolUse" end)}')"
+    : >"$HOOK_DECISIONS_LOG"
+    rc=0
+    bash "$file" <<<"$event" 2>"$T/err" || rc=$?
+    if [ "$name" = chat-facts.sh ]; then
+      if [ "$rc" != 0 ] || ! jq -es 'length == 1 and (.[0] | .decision == "allow" and .event == "Stop" and .placeId == "t1")' "$HOOK_DECISIONS_LOG" >/dev/null; then
+        missing="$missing $name"
+      fi
+    elif [ "$rc" != 2 ] || ! jq -es 'length == 1 and .[0].placeId == "t1"' "$HOOK_DECISIONS_LOG" >/dev/null; then
+      missing="$missing $name"
+    fi
+  done < <(
+    rg -l '\b(log_decision|verdict_block|verdict_stop_block)\b' "$root/checks" -g '*.sh' -g '!*.test.sh'
+    printf '%s\n' "$root/checks/chat-facts.sh"
+  )
+  echo "missing:$missing"
+  [ -z "$missing" ]
+  for name in no-destructive-commands block-local-tests pr-merge-preflight pr-merge-review-record always-on-watch-stop chat-facts; do
+    [[ " $ran " == *" $name.sh "* ]]
+  done
+}
+
+@test "hook false blocks: Stop logging never reuses a previous turn" {
+  export HOOK_DECISIONS_LOG="$T/rows"
+  source "$REAL_DIR/../hooks/lib/log-decision.sh"
+  local INPUT
+  INPUT="$(jq -nc --arg path "$T/chat" '{session_id:"s",hook_event_name:"Stop",transcript_path:$path}')"
+  printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}' \
+    '{"type":"user","message":{"content":"new turn"}}' >"$T/chat"
+  log_decision check block check
+  printf '%s\n' '{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1"}}' \
+    '{"type":"response_item","payload":{"type":"message","role":"user","content":[]}}' >"$T/chat"
+  log_decision check would-block check
+  jq -es 'length == 2 and all(.[]; has("placeId") | not)' "$T/rows"
+}
+
+@test "hook false blocks: Stop IDs cannot cross a user turn" {
+  hfb_judge_fixture
+  local hook=verify-before-completion stamp=2026-12-01T10:00:08.000Z
+  hfb_weeks "$hook 2026-11-28 2026-12-04"
+  hfb_quiet_chat busy 01
+  hfb_codex_chat rollout
+  printf '%s\n' '{"type":"user","timestamp":"2026-12-01T10:00:07Z","message":{"content":"new turn"}}' >>"$HOME/.claude/projects/p/busy.jsonl"
+  printf '%s\n' '{"type":"response_item","timestamp":"2026-12-01T10:00:07Z","payload":{"type":"message","role":"user","content":[]}}' >>"$HOME/.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-rollout.jsonl"
+  hfb_row "$stamp" "$hook" busy would-block check "" t1
+  hfb_row "$stamp" "$hook" rollout would-block check "" c2
+  hfb judge "$hook"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c 'not-judged:wrong-turn' "$HOME/.local/state/revamp/hook-block-marks.tsv")" -eq 2 ]
+}
+
+@test "hook false blocks: an exact refusal uses feedback and skips a parallel sibling" {
+  hfb_judge_fixture
+  local hook=detached-start-needs-watch chat="$HOME/.claude/projects/p/s1.jsonl"
+  hfb_audit "$hook 2026-11-28 2026-12-04"
+  hfb_transcript NEXT
+  jq -cs '.[0],.[1],(.[1] | .message.content[1].id="parallel"),.[2],.[3],.[4]' "$chat" >"$T/items"
+  jq -c . "$T/items" >"$chat"
+  hfb_row 2026-12-01T10:00:00.000Z "$hook" s1 block check Bash t1
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  grep -q 'Nothing in this call ran' "$T/sent-claude"
+  grep -q NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: a Stop ID keeps the actual refusal feedback" {
+  hfb_judge_fixture
+  local hook=retry-failed-before-stop
+  hfb_audit "$hook 2026-11-28 2026-12-04"
+  hfb_quiet_chat busy 01
+  printf '%s\n' '{"type":"user","timestamp":"2026-12-01T10:00:02Z","isMeta":true,"message":{"content":"Stop hook feedback: [hook retry-failed-before-stop] RETRY-DETAIL"}}' >>"$HOME/.claude/projects/p/busy.jsonl"
+  hfb_row 2026-12-01T10:00:02.000Z "$hook" busy block "asked to check unresolved tool failures" "" t1
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  grep -q RETRY-DETAIL "$T/sent-claude"
+}
+
+@test "hook false blocks: a Stop without an ID ignores a lone unfinished subagent call" {
+  hfb_judge_fixture
+  local hook=verify-before-completion path="$HOME/.claude/projects/p/s1/subagents"
+  hfb_weeks "$hook 2026-11-28 2026-12-04"
+  mkdir -p "$path"
+  hfb_quiet_chat s1 01
+  head -1 "$HOME/.claude/projects/p/s1.jsonl" >"$path/worker.jsonl"
+  : >"$HOME/.claude/projects/p/s1.jsonl"
+  hfb_row 2026-12-01T10:00:02Z "$hook" s1 would-block check "" "" Stop
+  hfb judge "$hook"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not-judged, missing-stop-id"* ]]
+}
+
+@test "hook false blocks: a Stop without an ID requires actual Stop feedback" {
+  hfb_judge_fixture
+  local hook=detached-start-needs-watch
+  hfb_audit "$hook 2026-11-28 2026-12-04"
+  hfb_transcript NEXT
+  hfb_row 2026-12-01T10:00:00Z "$hook" s1 block check "" "" Stop
+  hfb_row 2026-12-01T10:00:00Z "$hook" feedback block check "" "" Stop
+  printf '%s\n' '{"type":"user","timestamp":"2026-12-01T10:00:00Z","isMeta":true,"message":{"content":"Stop hook feedback: [hook detached-start-needs-watch] DETAIL"}}' >"$HOME/.claude/projects/p/feedback.jsonl"
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not-judged, missing-stop-id"* ]]
+  [ "$(hfb_marked wrong judge:claude)" -eq 1 ]
+}
+
+hfb_call_copies() { # which files have a result: subagent, both or neither
+  hfb_judge_fixture
+  local project="$HOME/.claude/projects/p"
+  local sub="$project/s1/subagents"
+  mkdir -p "$sub"
+  hfb_audit "detached-start-needs-watch 2026-11-28 2026-12-04"
+  hfb_transcript MAIN-NEXT
+  sed 's/MAIN-NEXT/SUBAGENT-NEXT/' "$project/s1.jsonl" >"$sub/worker.jsonl"
+  if [ "$1" != both ]; then
+    sed -i.bak '3,$d' "$project/s1.jsonl"
+  fi
+  if [ "$1" = neither ]; then
+    # A result in a different file or after another prompt cannot finish either copy.
+    sed -n '3p' "$sub/worker.jsonl" >"$sub/orphan.jsonl"
+    jq -cs '.[0],.[1],.[0],.[2]' "$sub/worker.jsonl" >"$T/later-turn"
+    cp "$T/later-turn" "$sub/worker.jsonl"
+  fi
+  hfb_row 2026-12-01T10:00:00Z detached-start-needs-watch s1 block check Bash "${2-t1}"
+  hfb judge detached-start-needs-watch
+}
+
+@test "hook false blocks: a call ID keeps the subagent copy with its refusal" {
+  hfb_call_copies subagent
+  [ "$status" -eq 0 ]
+  grep -q SUBAGENT-NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: a legacy refusal stays with its subagent call" {
+  hfb_call_copies subagent ""
+  [ "$status" -eq 0 ]
+  grep -q SUBAGENT-NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: two complete copies count once and the first wins" {
+  hfb_call_copies both
+  [ "$status" -eq 0 ]
+  grep -q MAIN-NEXT "$T/sent-claude"
+  ! grep -q SUBAGENT-NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: unfinished copies cannot borrow another result" {
+  hfb_call_copies neither
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not-judged, missing-result"* ]]
+  [ ! -e "$T/sent-claude" ]
+}
+
+hfb_copied_next() { # place ID (empty for legacy), next tool, same call passed
+  hfb_judge_fixture
+  local project="$HOME/.claude/projects/p" hook=detached-start-needs-watch
+  mkdir -p "$project/s1/subagents"
+  hfb_audit "$hook 2026-11-28 2026-12-04"
+  hfb_transcript MAIN-NEXT
+  # Both files have t2, but only the subagent has the refusal of t1.
+  jq -cs --arg tool "$2" '
+    if $tool == "Bash" then .[3].message.content[0] = (.[1].message.content[1] + {id:"t2"}) else . end
+    | .[]' "$project/s1.jsonl" >"$T/calls"
+  sed '3d' "$T/calls" >"$project/s1.jsonl"
+  sed 's/MAIN-NEXT/SUBAGENT-NEXT/' "$T/calls" >"$project/s1/subagents/worker.jsonl"
+  hfb_row 2026-12-01T10:00:00Z "$hook" s1 block check Bash "$1"
+  HTTPS_PROXY=https://proxy.example.com hfb judge "$hook" --preview
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Same call passed later: $3"* ]]
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  grep -q "Next tool: $2" "$T/sent-claude"
+  grep -q SUBAGENT-NEXT "$T/sent-claude"
+  ! grep -q MAIN-NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: a call ID keeps the subagent's copied retry" {
+  hfb_copied_next t1 Bash yes
+}
+
+@test "hook false blocks: a legacy refusal keeps the subagent's copied retry" {
+  hfb_copied_next "" Bash yes
+}
+
+@test "hook false blocks: a different copied tool remains the next call" {
+  hfb_copied_next t1 Monitor no
+}
+
+@test "hook false blocks: a refusal without a result cannot use a sibling" {
+  hfb_judge_fixture
+  local hook=detached-start-needs-watch
+  hfb_audit "$hook 2026-11-28 2026-12-04"
+  hfb_quiet_chat s1 01 01
+  sed -i.bak '2d' "$HOME/.claude/projects/p/s1.jsonl"
+  hfb_row 2026-12-01T10:00:01Z "$hook" s1 block check Bash t1
+  hfb judge "$hook"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not-judged, missing-result"* ]]
+  [ ! -e "$T/sent-claude" ]
+}
+
+@test "hook false blocks: copied requests and host notices preserve the failed call" {
+  hfb_judge_fixture
+  local hook=retry-failed-before-stop
+  hfb_audit "$hook 2026-11-28 2026-12-04"
+  # The copied request from retry-failed-before-stop.test.sh (#2524), plus an assistant replay.
+  jq -nc --arg cwd "$HOME/app" '
+    {type:"tool_use",id:"z1",name:"Bash",input:{command:"make check"}} as $call |
+    {type:"tool_result",tool_use_id:"z1",is_error:true,content:"Exit code 2"} as $result |
+    ({type:"user",message:{content:"go"},cwd:$cwd},
+     {type:"assistant",message:{content:[$call]}},
+     {type:"user",message:{content:[$result]}},
+     {type:"api-request-blob",message:{content:[$call,$result]}},
+     {type:"assistant",message:{content:[$call]}},
+     {type:"user",isMeta:true,message:{content:"notice"}},
+     {type:"user",isCompactSummary:true,message:{content:"summary"}},
+     {type:"user",origin:{kind:"task-notification"},message:{content:"notice"}},
+     {type:"user",message:{content:[{type:"text",text:" <task-notification>"}]}})
+    | .timestamp="2026-12-01T10:00:01Z"' >"$HOME/.claude/projects/p/s1.jsonl"
+  hfb_row 2026-12-01T10:00:02Z "$hook" s1 block check "" z1
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  [ "$(hfb_marked wrong judge:claude)" -eq 1 ]
+}
+
+@test "hook false blocks: a Stop place survives busy turns and simultaneous hooks without guessing" {
+  hfb_judge_fixture
+  local hook=verify-before-completion stamp=2026-12-01T10:00:07.000Z
+  hfb_weeks "$hook 2026-11-28 2026-12-04"
+  hfb_quiet_chat busy 01 02 03
+  hfb_row "$stamp" "$hook" busy would-block check "" t3
+  hfb_row "$stamp" another-hook busy would-block
+  hfb_codex_chat rollout
+  hfb_row "$stamp" "$hook" rollout would-block check "" c2
+  hfb_quiet_chat single 01
+  hfb_row "$stamp" "$hook" single would-block check "" t3
+  hfb_row "$stamp" "$hook" single would-block legacy
+  hfb_quiet_chat duplicate 01 02
+  sed -i.bak 's/"id":"t2"/"id":"t1"/' "$T/home/.claude/projects/p/duplicate.jsonl"
+  hfb_row "$stamp" "$hook" duplicate would-block check "" t1
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not-judged, id-not-found"* && "$output" == *"not-judged, id-not-unique"* ]]
+  grep -q RESULT-3 "$T/sent-claude"
+  grep -q CODEX-NEXT "$T/sent-codex"
+  [ "$(hfb_marked wrong judge:claude)" -eq 2 ]
+  [ "$(hfb_marked wrong judge:codex)" -eq 1 ]
+}
+
+@test "hook false blocks: refusal IDs cannot fall back to an unrelated hook result" {
+  hfb_judge_fixture
+  local hook=detached-start-needs-watch stamp=2026-12-01T10:00:00.000Z
+  hfb_audit "$hook 2026-11-28 2026-12-04"
+  hfb_transcript NEXT
+  hfb_row "$stamp" "$hook" s1 block check Bash t1
+  hfb_row "$stamp" "$hook" s1 block check Bash missing
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not-judged, id-not-found"* ]]
+  [ "$(hfb_marked wrong judge:claude)" -eq 1 ]
+  grep -q NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: only refusal and report rows carry a bounded host call ID" {
+  export HOOK_DECISIONS_LOG="$T/rows"
+  source "$REAL_DIR/../hooks/lib/log-decision.sh"
+  local chat="$T/synthetic.jsonl" INPUT id
+  for id in toolu_01ABC call_123; do
+    INPUT="$(jq -nc --arg id "$id" '{hook_event_name:"PreToolUse",session_id:"s",tool_use_id:$id,tool_name:"Bash",tool_input:{command:"SENTINEL"}}')"
+    log_decision example block check
+    log_decision example allow check
+  done
+  INPUT="$(jq -nc --arg path "$chat" '{hook_event_name:"Stop",session_id:"s",transcript_path:$path,stop_hook_active:false}')"
+  log_decision example block check
+  printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"SENTINEL"}]}}' >"$chat"
+  printf '{"type":' >>"$chat"
+  log_decision example would-block check
+  printf '%070000d\n' 0 >>"$chat"
+  log_decision example block check
+  printf '%s\n' '{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"SENTINEL"}}' >>"$chat"
+  log_decision example would-block check
+  jq -es 'map(.placeId) == ["toolu_01ABC",null,"call_123",null,null,"t1",null,"c1"]' "$T/rows"
+  ! grep -Eq 'SENTINEL|synthetic.jsonl|Bash' "$T/rows"
 }
 
 @test "hook false blocks: a would-block is placed by session and time, or not judged" {

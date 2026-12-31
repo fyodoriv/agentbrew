@@ -1,7 +1,7 @@
 """Ask a second model whether one hook decision was right.
 
 `hook-false-blocks.sh judge` runs this. stdin: one decision per line (id, epoch,
-hook, session, decision, crowded, tool, logged reason). stdout: one line per
+hook, session, decision, crowded, tool, place, logged reason). stdout: one line per
 decision, `id<TAB>verdict<TAB>vendor`. A verdict `not-judged:<reason>` means no
 single place in the chat matches the decision.
 
@@ -118,6 +118,21 @@ def entries_of(path):
                 yield entry
 
 
+def claude_prompt(entry, content):
+    """Match the turn boundary in hooks/lib/log-decision.jq."""
+    origin = entry.get("origin")
+    if entry.get("isMeta") or entry.get("isCompactSummary") or (
+            isinstance(origin, dict) and origin.get("kind") == "task-notification"):
+        return False
+    if isinstance(content, list):
+        blocks = [part for part in content if isinstance(part, dict)]
+        if any(part.get("type") == "tool_result" for part in blocks):
+            return False
+        content = next((part["text"] for part in blocks
+                        if part.get("type") == "text" and isinstance(part.get("text"), str)), None)
+    return isinstance(content, str) and not content.lstrip().startswith("<task-notification>")
+
+
 def claude_events(entry):
     at = seconds(entry.get("timestamp"))
     if entry.get("cwd"):
@@ -135,17 +150,15 @@ def claude_events(entry):
         # Claude Code writes its own stop feedback as a meta record. A person's message is never one.
         if isinstance(content, str) and content.startswith("Stop hook") and entry.get("isMeta"):
             yield {"kind": "stop", "t": at, "text": content, "whole": content}
-        elif content and not entry.get("isMeta") and not (
-                isinstance(content, list)
-                and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
+        elif claude_prompt(entry, content):
             yield {"kind": "user", "t": at}
     for block in content if isinstance(content, list) else []:
         if not isinstance(block, dict):
             continue
-        if block.get("type") == "tool_use":
+        if entry.get("type") == "assistant" and block.get("type") == "tool_use":
             yield {"kind": "call", "t": at, "id": block.get("id"), "name": block.get("name"),
                    "input": as_text(block.get("input"))}
-        elif block.get("type") == "tool_result":
+        elif entry.get("type") == "user" and block.get("type") == "tool_result":
             yield {"kind": "result", "t": at, "id": block.get("tool_use_id"),
                    "text": text_of(block.get("content")), "error": bool(block.get("is_error"))}
 
@@ -233,6 +246,23 @@ def chats(session):
     for vendor, parse, patterns in sources:
         for path in sorted(p for pattern in patterns for p in glob.glob(pattern)):
             found.append((vendor, [event for entry in entries_of(path) for event in parse(entry)]))
+
+    # Prefer the first complete copy for placement. All copies remain in
+    # their own files as evidence of what happened after another call.
+    copies = {}
+    for vendor, events in found:
+        if vendor != "claude":
+            continue
+        for event in events:
+            if event["kind"] == "call" and isinstance(event["id"], str):
+                key = (event["id"], as_text(event["name"]), event["input"])
+                copies.setdefault(key, []).append((events, event))
+    for group in copies.values():
+        if len(group) > 1:
+            keep = next((call for events, call in group if result_of(events, call)), group[0][1])
+            for _, call in group:
+                if call is not keep:
+                    call["copy"] = True
     return found
 
 
@@ -267,23 +297,33 @@ def turns(events):
     return out
 
 
+def placement_call(event):
+    return event["kind"] == "call" and not event.get("copy")
+
+
 def fits(call, tool, epoch):
     """A call of the row's tool, at most WINDOW seconds before the row."""
     names = {"Bash", "exec", "exec_command", "shell", "shell_command"} if tool == "Bash" else {tool}
     return (tool == "-" or call["name"] in names) and call["t"] is not None and 0 <= epoch - call["t"] <= WINDOW
 
 
-def refusal_places(found, hook, epoch, tool):
+def refusal_result(event, vendor, marker):
+    return event["kind"] == "result" and marker in event["text"] and (event["error"] or vendor != "claude")
+
+
+def refusal_places(found, hook, epoch, tool, stop_after=None, stop_only=False):
     """Each place that can be the refusal a `block` row records."""
     marker = f"[hook {hook}]"
     refused, named, unnamed = [], [], []
     for vendor, events in found:
         turn = turns(events)
-        calls = {e["id"]: (i, e) for i, e in enumerate(events) if e["kind"] == "call"}
+        calls = {e["id"]: (i, e) for i, e in enumerate(events) if placement_call(e)}
         for index, event in enumerate(events):
             if event.get("t") is None or not epoch - 1 <= event["t"] <= epoch + 10:
                 continue
-            if event["kind"] == "result" and marker in event["text"] and (event["error"] or vendor != "claude"):
+            if stop_after is not None and (index <= stop_after or turn[index] != turn[stop_after] or event["kind"] != "stop"):
+                continue
+            if not stop_only and refusal_result(event, vendor, marker):
                 at, call = calls.get(event["id"], (None, None))
                 if call and turn[at] == turn[index] and fits(call, tool, epoch):
                     refused.append((vendor, events, index, call, event["text"]))
@@ -304,7 +344,7 @@ def would_block_places(found, epoch, tool):
     for vendor, events in found:
         now = sum(e["kind"] == "user" and e["t"] is not None and e["t"] <= epoch for e in events)
         for index, (event, turn) in enumerate(zip(events, turns(events))):
-            if event["kind"] == "call" and turn == now and fits(event, tool, epoch):
+            if placement_call(event) and turn == now and fits(event, tool, epoch):
                 places.append((vendor, events, index, event, ""))
     return places
 
@@ -389,19 +429,57 @@ def facts(hook, decision, epoch, tool, events=None, index=None, call=None):
 # Another vendor gets facts only.
 def decide(row):
     """(vendor, text or None, facts), or a `not-judged:` verdict as a string."""
-    epoch, hook, session, decision, crowded, tool, logged = row
+    epoch, hook, session, decision, crowded, tool, *extra = row
+    place, logged = extra if len(extra) == 2 else ("", extra[0])
     epoch = int(epoch)
+    if place == "stop:" and decision != "block":
+        return "not-judged:missing-stop-id"
     found = chats(session)
     agents = {vendor for vendor, _ in found}
-    if decision != "block" and crowded == "1":
-        return "not-judged:two-hooks-in-one-second"
-    if len(agents) != 1:
-        return "not-judged:no-single-place"
-    places = (refusal_places(found, hook, epoch, tool) if decision == "block"
-              else would_block_places(found, epoch, tool))
-    if len(places) != 1:
-        return "not-judged:no-single-place"
-    vendor, events, index, call, reason = places[0]
+    if place == "stop:":
+        feedback = refusal_places(found, hook, epoch, "-", stop_only=True)
+        if len(agents) != 1 or len(feedback) != 1:
+            return "not-judged:missing-stop-id"
+        vendor, events, index, call, reason = feedback[0]
+    elif place:
+        stop = place.startswith("stop:")
+        ident = place.removeprefix("stop:")
+        matches = [(vendor, events, i, event) for vendor, events in found
+                   for i, event in enumerate(events)
+                   if placement_call(event) and event["id"] == ident]
+        if not matches or ident == "!":
+            return "not-judged:id-not-found"
+        if len(matches) != 1:
+            return "not-judged:id-not-unique"
+        if len(agents) != 1:
+            return "not-judged:no-single-place"
+        vendor, events, index, call = matches[0]
+        reason = ""
+        result = result_of(events, call)
+        if stop and any(e["kind"] == "user" and e["t"] is not None and e["t"] <= epoch for e in events[index + 1:]):
+            return "not-judged:wrong-turn"
+        if not result and (stop or decision == "block"):
+            return "not-judged:missing-result"
+        # A parallel sibling started before the result is not a retry.
+        if result and (stop or decision == "block"):
+            index = next(i for i, event in enumerate(events) if event is result)
+            if decision == "block" and stop:
+                call = None  # The hook refused the stop, not the completed tool.
+                feedback = refusal_places([(vendor, events)], hook, epoch, "-", stop_after=index)
+                if len(feedback) == 1:
+                    _, _, index, _, reason = feedback[0]
+            elif decision == "block" and refusal_result(result, vendor, f"[hook {hook}]"):
+                reason = result["text"]
+    else:
+        if decision != "block" and crowded == "1":
+            return "not-judged:two-hooks-in-one-second"
+        if len(agents) != 1:
+            return "not-judged:no-single-place"
+        places = (refusal_places(found, hook, epoch, tool) if decision == "block"
+                  else would_block_places(found, epoch, tool))
+        if len(places) != 1:
+            return "not-judged:no-single-place"
+        vendor, events, index, call, reason = places[0]
     known = facts(hook, decision, epoch, tool, events, index, call)
     following = next_call(events, index)
     after_name, after_text = "none", "(the chat made no further call)"
@@ -554,7 +632,7 @@ def main():
     if not pattern:
         raise ValueError("no private pattern")
     for line in sys.stdin.read().splitlines():
-        ident, *row = line.split("\t", 7)
+        ident, *row = line.split("\t", 8)
         chosen = decide(row)
         if isinstance(chosen, str):
             if not preview:

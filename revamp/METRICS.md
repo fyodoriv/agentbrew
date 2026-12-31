@@ -296,9 +296,19 @@ Facts only are: hook, tool name, exit status, "same call passed later: yes or no
 
 The prompt, the assistant's text and the tool input are not sent as such, but a hook reason or a result can quote a part of them. The scans cover both. The home folder and e-mail addresses are replaced. Both scanners read a pipe, so no file holds the unscanned text. `sample` and `list` run the same check on each logged reason and print `[hidden: private text]` on a hit, or when they cannot scan. The judge needs a personal machine, `codex`, `yq`, `gitleaks` and the private-reference pattern. `judge <hook> --preview` shows the first decision, the vendor and the data, and sends nothing. When you redirect a text preview, it shows the vendor and byte and line counts. A redirected facts-only preview also prints the facts. Neither prints chat text. The verdict `unsure` leaves no mark.
 
-**Finding the decision in the chat.** A call counts only when it is the one match: the row's tool, the same turn (between two user messages), and at most 120 seconds before the row. Hook feedback counts only where the program writes it: a tool result or a system record. A user message that quotes a hook never counts. It never guesses:
+**Finding the decision in the chat.** A refusal or report-only row can carry `placeId`. For a tool hook this is the host's tool call ID. For Stop it is the call ID from the last finished result of the current turn in the final 64 KiB of the transcript. The lookup saves no text, name or path. A missing file or an unreadable tail can leave the field absent.
 
-- No chat is found, two agents hold the session, two hooks acted within the same second (would-blocks only), or none or several places fit: the decision is marked `not-judged:<reason>`. Expect this often for a would-block of a Stop hook: its row names no tool.
+The judge first looks for that exact call ID in the row's session, even if several hooks acted in the same second. No match gives `not-judged:id-not-found`. Multiple matches give `not-judged:id-not-unique`. A refused tool call or a Stop call without a result gives `not-judged:missing-result`. A Stop ID from a previous turn gives `not-judged:wrong-turn`. None of these uses a time guess.
+
+For a refusal with an ID, the judge uses the hook feedback from the matching result or Stop record when available. The same privacy checks apply. It looks for a retry after the refusal, so a parallel call already in progress cannot count as a retry.
+
+Claude calls come only from assistant records. Repeated copies with the same ID, tool name and input count once. A summary, a meta record or a task notification does not start a user turn.
+
+For a row with `event: Stop` and no ID, only a real refusal with unique Stop feedback can be judged. Otherwise the reason is `not-judged:missing-stop-id`. Expect this often for a would-block of a Stop hook.
+
+For legacy rows without an event or ID and other tool rows without an ID, a call counts only when it is the one match: the row's tool, the same turn (between two user messages), and at most 120 seconds before the row. Hook feedback counts only where the program writes it: a tool result or a system record. A user message that quotes a hook never counts. It never guesses:
+
+- No chat is found, two agents hold the session, two hooks acted within the same second (would-blocks only), or none or several places fit: the decision is marked `not-judged:<reason>`.
 - Nothing after the next user message is used.
 - The next rows of the same seeded order replace a left-out one in the sample. The `replaced` column of `report` counts them.
 - A mark by the owner always wins. The judge keeps every existing mark. One judge run works at a time, and `--limit N` allows at most N model calls.

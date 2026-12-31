@@ -33,10 +33,10 @@ set -euo pipefail
 [ "${AGENTBREW_ALLOW_LOCAL_TESTS:-}" = 1 ] && exit 0
 [ "${HOOK_BYPASS_BLOCK_LOCAL_TESTS:-}" = 1 ] && exit 0
 
-input=$(cat)
+INPUT=$(cat)
 
 # Fast exit: most commands hold no word that can start a test run.
-case "$input" in
+case "$INPUT" in
   *test*|*verify*|*check:oss*|*hook-fixtures*|*npm*|*yarn*|*jest*|*bats*|*checkup*) ;;
   *) exit 0 ;;
 esac
@@ -46,9 +46,9 @@ if [ -d "$__HOOK_DIR/lib" ]; then __HOOK_LIB_DIR="$__HOOK_DIR/lib"; else __HOOK_
 # shellcheck source=../lib/stdin-json.sh
 source "$__HOOK_LIB_DIR/stdin-json.sh"
 
-command="$(json_get "$input" '.tool_input.command' 2>/dev/null || true)"
+command="$(json_get "$INPUT" '.tool_input.command' 2>/dev/null || true)"
 [ -n "$command" ] || exit 0
-cwd="$(json_get "$input" '.cwd' 2>/dev/null || true)"
+cwd="$(json_get "$INPUT" '.cwd' 2>/dev/null || true)"
 [ -n "$cwd" ] || cwd="$PWD"
 
 # shellcheck source=../lib/test-suite.sh

@@ -68,6 +68,7 @@ __dispatch_prime() {
     s("__HOOK_JSON_CACHE_COMMAND"; .tool_input.command?),
     s("__HOOK_JSON_CACHE_FILE_PATH"; .tool_input.file_path?),
     s("__HOOK_JSON_CACHE_CWD"; .cwd),
+    s("__HOOK_JSON_CACHE_CALL"; (.tool_use_id | if type == "string" and test("^[A-Za-z0-9_-]{1,256}\\z") then . else "" end)),
     s("__HOOK_JSON_CACHE_SESSION"; .session_id)' <<<"$1" 2>/dev/null)" || return 0
   eval "$assignments"
   [ "${__HOOK_JSON_CACHE_TOOL_NAME+x}${__HOOK_JSON_CACHE_EVENT+x}${__HOOK_JSON_CACHE_COMMAND+x}${__HOOK_JSON_CACHE_FILE_PATH+x}${__HOOK_JSON_CACHE_CWD+x}${__HOOK_JSON_CACHE_SESSION+x}" = xxxxxx ] || return 0
@@ -105,7 +106,14 @@ __dispatch_escape() {
 
 log_decision() {
   local hook_id="$1" decision="$2" reason="${3:-}"
-  local session_id="${HOOK_SESSION_ID:-}"
+  local session_id="${HOOK_SESSION_ID:-}" place=""
+  if __log_needs_place "$hook_id" "$decision"; then
+    if [[ "${__HOOK_JSON_CACHE_EVENT:-}" == Stop || "${INPUT:-}" != "${__HOOK_JSON_CACHE_INPUT:-}" ]]; then
+      __dispatch_lib_log_decision "$@"
+      return
+    fi
+    place="${__HOOK_JSON_CACHE_CALL:-}"
+  fi
   # The lib reads the session id from INPUT when HOOK_SESSION_ID is empty. The
   # dispatcher already did that for the event, so an empty id here is final.
   if [ "${__HOOK_JSON_CACHE_INPUT+x}" != x ] || [ "${HOOK_DISPATCH_FAST_LOG:-1}" = 0 ] ||
@@ -124,5 +132,6 @@ log_decision() {
   # jq prints the number: 007 becomes 7.
   [ -z "${HOOK_LATENCY_MS:-}" ] || row="$row,\"latencyMs\":$((10#$HOOK_LATENCY_MS))"
   [ -z "$session_id" ] || row="$row,\"sessionId\":\"$(__dispatch_escape "$session_id")\""
+  [ -z "$place" ] || row="$row,\"placeId\":\"$place\""
   printf '%s\n' "$row}" 2>/dev/null >>"$__LOG_FILE" || true
 }

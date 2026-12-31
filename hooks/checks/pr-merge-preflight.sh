@@ -16,14 +16,14 @@ if [ "${HOOK_BYPASS_PR_MERGE_PREFLIGHT:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_PR_MERGE_PREFLIGHT=1"
 fi
 
-input="$(read_hook_stdin)"
+INPUT="$(read_hook_stdin)"
 export HOOK_EVENT_NAME HOOK_TOOL_NAME
-HOOK_EVENT_NAME="$(json_get "$input" '.hook_event_name')"
-HOOK_TOOL_NAME="$(json_get "$input" '.tool_name')"
+HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name')"
+HOOK_TOOL_NAME="$(json_get "$INPUT" '.tool_name')"
 [ "$HOOK_EVENT_NAME" = PreToolUse ] && [ "$HOOK_TOOL_NAME" = Bash ] ||
   verdict_bypass "$HOOK_ID" "not a Bash pre-tool event"
 
-command_text="$(json_get "$input" '.tool_input.command')"
+command_text="$(json_get "$INPUT" '.tool_input.command')"
 screen="${command_text//\'/}"
 screen="${screen//\"/}"
 screen="${screen//\\/}"

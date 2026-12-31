@@ -66,8 +66,7 @@ fn run(scratch: &Scratch, args: &[&str], event: &str) -> (Output, Duration) {
     (output, started.elapsed())
 }
 
-const EVENT: &str =
-    r#"{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"x"}}"#;
+const EVENT: &str = r#"{"session_id":"s-1","tool_use_id":"t1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"x"}}"#;
 
 fn assert_no_process_left(scratch: &Scratch) {
     let pids = fs::read_to_string(scratch.0.join("pids")).unwrap();
@@ -105,13 +104,15 @@ fn a_late_block_guard_refuses_and_leaves_no_process() {
     let row = log(&scratch);
     assert!(row.contains(r#""hookId":"no-git-add-all","decision":"block","reason":"late: "#), "{row}");
     assert!(row.contains(r#""sessionId":"s-1""#), "{row}");
+    assert!(row.contains(r#""placeId":"t1""#), "{row}");
 }
 
 fn late_shell_guard(name: &str, command: &str) {
     let args = ["run-dotfiles", "bash-hooks"];
     let scratch = scratch(name, &args, LIMIT);
-    let event =
-        format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#);
+    let event = format!(
+        r#"{{"session_id":"bad\tid","tool_use_id":"bad/id","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
+    );
     let path = scratch.0.join(".config/dotfiles/hooks/bash-hooks.sh");
     script(path.clone(), "exit 0");
     assert_eq!(run(&scratch, &args, &event).0.status.code(), Some(0));
@@ -127,6 +128,8 @@ fn late_shell_guard(name: &str, command: &str) {
     assert!(message.contains("agentbrew report --title 'slow guard' --body-file <file> --dry-run"));
     assert!(!message.contains("Try again"));
     assert!(!message.contains(command));
+    let row = log(&scratch);
+    assert!(!row.contains("sessionId") && !row.contains("placeId"), "{row}");
     assert_no_process_left(&scratch);
 }
 

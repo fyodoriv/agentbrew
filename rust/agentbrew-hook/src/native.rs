@@ -317,10 +317,11 @@ pub struct Front {
 }
 
 /// The libraries every logging hook loads before its first verdict.
-pub const LOG_LIBS: [Pin; 4] = [
+pub const LOG_LIBS: [Pin; 5] = [
     pin!("lib/stdin-json.sh"),
     pin!("lib/verdict.sh"),
     pin!("lib/log-decision.sh"),
+    pin!("lib/log-decision.jq"),
     pin!("lib/bootstrap-endpoint-path.sh"),
 ];
 
@@ -388,7 +389,8 @@ pub fn ready(front: &Front, script: &Path, env: EnvFn) -> Option<PathBuf> {
 /// the log and the hook's exit code is 0. Without `may_print`, a block is no
 /// answer and leaves no trace.
 pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool) -> bool {
-    match (front.run)(&Cx::new(env, raw)) {
+    let cx = Cx::new(env, raw);
+    match (front.run)(&cx) {
         Ok(decision) | Err(Stop::Done(decision)) => {
             if let Some(block) = &decision.block {
                 if !may_print {
@@ -400,7 +402,9 @@ pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool
             }
             if decision.log {
                 // The `hookId` a script logs is its own name.
-                append_log(log, &log_line(front.id, &decision, now_secs()));
+                let mut decision = decision;
+                let place = if decision.decision == "block" { decision_place(&cx, &mut decision.event) } else { None };
+                append_log(log, &log_line(front.id, &decision, now_secs(), place.as_deref()));
             }
             true
         }
@@ -409,9 +413,10 @@ pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool
 }
 
 /// Appends the runner's own row about `hook_id` to the decision log.
-pub fn record(hook_id: &str, decision: &Decision) {
+pub fn record(hook_id: &str, decision: &Decision, tool_use_id: &str) {
     if let Some(log) = log_path(&|name| std::env::var_os(name)) {
-        append_log(&log, &log_line(hook_id, decision, now_secs()));
+        let place = checked_id(tool_use_id).filter(|_| decision.decision == "block");
+        append_log(&log, &log_line(hook_id, decision, now_secs(), place));
     }
 }
 
@@ -464,8 +469,52 @@ fn jq_str(text: &str) -> String {
     out
 }
 
+fn checked_id(id: &str) -> Option<&str> {
+    ((1..=256).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+        .then_some(id)
+}
+
+/// Match log-decision.jq. A failed lookup never changes the verdict.
+fn decision_place(cx: &Cx, event: &mut String) -> Option<String> {
+    use crate::scan::{blocks, kind, lines, text};
+    let input = cx.root().ok()?;
+    if text(input.get("hook_event_name")) != Some("Stop") {
+        return text(input.get("tool_use_id")).and_then(checked_id).map(str::to_owned);
+    }
+    *event = "Stop".into();
+    let path = Path::new(text(input.get("transcript_path"))?);
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    const LIMIT: u64 = 65536;
+    let mut file = fs::File::open(path).ok()?;
+    let offset = file.metadata().ok()?.len().saturating_sub(LIMIT);
+    file.seek(io::SeekFrom::Start(offset)).ok()?;
+    let mut tail = Vec::new();
+    file.take(LIMIT).read_to_end(&mut tail).ok()?;
+    for row in lines(&tail).rev().filter_map(json::parse) {
+        if crate::scan::starts_turn(&row) {
+            return None;
+        }
+        if kind(&row) == "user" {
+            if let Some(result) = blocks(&row).filter(|b| kind(b) == "tool_result").last() {
+                return text(result.get("tool_use_id")).and_then(checked_id).map(str::to_owned);
+            }
+        } else if kind(&row) == "response_item" {
+            let Some(body) = row.get("payload") else { continue };
+            if kind(body) == "message" && text(body.get("role")) == Some("user") {
+                return None;
+            }
+            if kind(body).ends_with("_call_output") {
+                return text(body.get("call_id")).and_then(checked_id).map(str::to_owned);
+            }
+        }
+    }
+    None
+}
+
 /// The row `log_decision` appends: same keys, same order, empty values left out.
-pub fn log_line(hook_id: &str, decision: &Decision, secs: u64) -> String {
+pub fn log_line(hook_id: &str, decision: &Decision, secs: u64, place: Option<&str>) -> String {
     let mut line = format!(
         "{{\"timestamp\":{},\"hookId\":{},\"decision\":{},\"reason\":{}",
         jq_str(&utc_stamp(secs)),
@@ -474,9 +523,12 @@ pub fn log_line(hook_id: &str, decision: &Decision, secs: u64) -> String {
         jq_str(&decision.reason)
     );
     for (key, value) in [("toolName", &decision.tool), ("event", &decision.event), ("sessionId", &decision.session)] {
-        if !value.is_empty() {
+        if !value.is_empty() && !(key == "sessionId" && value.chars().any(char::is_control)) {
             line.push_str(&format!(",\"{key}\":{}", jq_str(value)));
         }
+    }
+    if let Some(id) = place {
+        line.push_str(&format!(",\"placeId\":{}", jq_str(id)));
     }
     line.push_str("}\n");
     line
@@ -587,6 +639,29 @@ mod tests {
     }
 
     #[test]
+    fn stop_places_end_at_user_messages_on_both_hosts() {
+        let path = std::env::temp_dir().join(format!("agentbrew-turn-{}", std::process::id()));
+        let raw = format!(r#"{{"hook_event_name":"Stop","transcript_path":{}}}"#, jq_str(path.to_str().unwrap()));
+        let cx = Cx::new(&no_env, raw.as_bytes());
+        for (result, prompt) in [
+            (
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}"#,
+                r#"{"type":"user","message":{"content":[{"type":"text","text":"next"}]}}"#,
+            ),
+            (
+                r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"t1"}}"#,
+                r#"{"type":"response_item","payload":{"type":"message","role":"user"}}"#,
+            ),
+        ] {
+            fs::write(&path, result).unwrap();
+            assert_eq!(decision_place(&cx, &mut String::new()).as_deref(), Some("t1"));
+            fs::write(&path, format!("{result}\n{prompt}\n")).unwrap();
+            assert_eq!(decision_place(&cx, &mut String::new()), None);
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn a_log_from_an_earlier_day_rotates_once() {
         let dir = std::env::temp_dir().join(format!("agentbrew-rotate-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -681,13 +756,13 @@ mod tests {
     fn the_row_has_the_keys_of_log_decision_in_order() {
         let vars = Vars { tool: "Bash".into(), event: "PreToolUse".into(), session: "s-1".into() };
         assert_eq!(
-            log_line("no-git-add-all", &vars.allow("no add-all pattern detected"), 0),
+            log_line("no-git-add-all", &vars.allow("no add-all pattern detected"), 0, None),
             "{\"timestamp\":\"1970-01-01T00:00:00.000Z\",\"hookId\":\"no-git-add-all\",\"decision\":\"allow\",\
              \"reason\":\"no add-all pattern detected\",\"toolName\":\"Bash\",\"event\":\"PreToolUse\",\"sessionId\":\"s-1\"}\n"
         );
         let bare = Vars::default().bypass("tool \"x\\y\"\n is not Bash");
         assert_eq!(
-            log_line("h", &bare, 0),
+            log_line("h", &bare, 0, None),
             "{\"timestamp\":\"1970-01-01T00:00:00.000Z\",\"hookId\":\"h\",\"decision\":\"bypass\",\
              \"reason\":\"tool \\\"x\\\\y\\\"\\n is not Bash\"}\n"
         );

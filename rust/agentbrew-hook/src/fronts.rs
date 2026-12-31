@@ -337,14 +337,13 @@ fn cross_team_code_batch(cx: &Cx) -> Step<Decision> {
     gh_gate(cx, "HOOK_BYPASS_CROSS_TEAM_CODE_BATCH", EVENT | TOOL, &PR, "not gh pr create")
 }
 
-/// The rows of a script that keeps its event in `input`: no session.
-fn lowercase_input_vars(cx: &Cx) -> Step<Vars> {
-    Ok(Vars { event: cx.s(&["hook_event_name"])?, tool: cx.s(&["tool_name"])?, ..Vars::default() })
+fn tool_event_vars(cx: &Cx) -> Step<Vars> {
+    Ok(Vars { event: cx.s(&["hook_event_name"])?, tool: cx.s(&["tool_name"])?, ..input_vars(cx)? })
 }
 
 fn pr_merge_preflight(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_PR_MERGE_PREFLIGHT")?;
-    let vars = lowercase_input_vars(cx)?;
+    let vars = tool_event_vars(cx)?;
     if vars.event != "PreToolUse" || vars.tool != "Bash" {
         return Ok(vars.bypass("not a Bash pre-tool event"));
     }
@@ -473,7 +472,7 @@ fn names_a_guarded_command(screen: &str) -> bool {
 
 fn no_destructive_commands(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS")?;
-    let vars = lowercase_input_vars(cx)?;
+    let vars = tool_event_vars(cx)?;
     if vars.tool != "Bash" {
         return Ok(vars.bypass("tool is not Bash"));
     }
@@ -999,7 +998,7 @@ fn next_task_open_work_first(cx: &Cx) -> Step<Decision> {
 }
 
 fn always_on_watch_stop(cx: &Cx) -> Step<Decision> {
-    // The script never reads its event, and sets the event name itself.
+    // The script sets the event name and bypasses before reading stdin.
     let vars = Vars { event: "Stop".to_string(), ..Vars::default() };
     if cx.env("ALWAYS_ON_STOP_GUARD")? == "off" {
         return Ok(vars.bypass("disabled"));
@@ -1532,7 +1531,7 @@ fn generated_targets(cx: &Cx) -> Step<Decision> {
 
 fn pr_merge_review_record(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_PR_MERGE_REVIEW_RECORD")?;
-    let vars = lowercase_input_vars(cx)?;
+    let vars = tool_event_vars(cx)?;
     if vars.event != "PreToolUse" || vars.tool != "Bash" {
         return Ok(vars.bypass("not a Bash pre-tool event"));
     }
@@ -2000,7 +1999,9 @@ mod tests {
         assert_eq!(row("no-git-add-all"), ("allow", tool.clone(), event_name.clone(), session.clone()));
         assert_eq!(row("gh-pr-body-requires-docs"), ("bypass", tool.clone(), String::new(), session.clone()));
         assert_eq!(row("no-shell-xtrace"), ("allow", String::new(), String::new(), session));
-        assert_eq!(row("no-destructive-commands"), ("allow", tool, event_name, String::new()));
+        for id in ["no-destructive-commands", "pr-merge-preflight", "pr-merge-review-record"] {
+            assert_eq!(row(id), row("no-git-add-all"), "{id}");
+        }
     }
 
     #[test]

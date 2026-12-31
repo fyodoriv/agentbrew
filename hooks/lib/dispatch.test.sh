@@ -50,6 +50,7 @@ check reader 'IN="$(cat)"; printf "%s\n" "$(printf "%s" "$IN" | jq -r .tool_inpu
 check leaky 'LEAK=1; cd /; export EXPORTED_LEAK=1; echo "$PWD" >"$__D/leak-pwd.txt"'
 check no-leak 'echo "${LEAK:-unset}/${EXPORTED_LEAK:-unset}/$PWD" >"$__D/no-leak.txt"'
 check args 'echo "args=$#" >"$__D/args.txt"'
+check logs-place 'INPUT="$(read_hook_stdin)"; log_decision logs-place would-block check'
 check logs-ascii 'INPUT="$(read_hook_stdin)"; HOOK_TOOL_NAME=Bash HOOK_EVENT_NAME=PreToolUse verdict_allow logs-ascii "a \"quoted\" reason \\ end"'
 check logs-unicode 'INPUT="$(read_hook_stdin)"; verdict_allow logs-unicode "dash — and ü"'
 check logs-multiline 'INPUT="$(read_hook_stdin)"; verdict_allow logs-multiline "line one
@@ -147,6 +148,12 @@ expect "row keeps quotes and backslash" "$(printf '%s\n' "$rows_1" | head -1 | j
 expect "row has tool name and event" "$(printf '%s\n' "$rows_1" | head -1 | jq -r '.toolName + "/" + .event')" "Bash/PreToolUse"
 expect "row keeps non-ASCII" "$(printf '%s\n' "$rows_1" | sed -n 2p | jq -r .reason)" "dash — and ü"
 expect "row keeps newline" "$(printf '%s\n' "$rows_1" | sed -n 3p | jq -r .reason)" "$(printf 'line one\nline two')"
+
+for mode in 1 0; do
+  : >"$HOOK_DECISIONS_LOG"
+  HOOK_DISPATCH_FAST_LOG=$mode run "$(jq -c '.tool_use_id = "call_1"' <<<"$EVENT")" logs-place
+  expect "dispatcher call ID (fast=$mode)" "$(jq -r .placeId "$HOOK_DECISIONS_LOG")" call_1
+done
 
 # 10. json_get answers from the cache for this event and asks jq for anything else.
 run "$EVENT" json-get-twice json-get-other

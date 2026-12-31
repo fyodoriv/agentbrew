@@ -831,7 +831,9 @@ function pendingReason(original: string | undefined, current: string | undefined
 /** A row first seen after the save may belong to another writer. Recheck it on a later pass. */
 function hasUnexpectedRow(before: FileRow[], after: FileRow[], pieces: Set<string>): boolean {
   const known = new Set(before.map((row) => row.id));
-  return after.some((row) => !known.has(row.id) && !pieces.has(memoryPieceKey(row.content)));
+  return after.some(
+    (row) => !known.has(row.id) && !pieces.has(memoryPieceKey(row.content)) && !isRowStillUsed(row, [...pieces]),
+  );
 }
 
 function recordUnconfirmedFiles(outcome: StoreOutcome, after: StoreRows, reasons: Map<string, string>): void {

@@ -780,7 +780,7 @@ function preflightForms(has, cwd, path, home) {
   return [
     hasHeavyRun(has, path) && [
       "heavy-run cargo <fmt|clean|check|clippy|test|build>; changed: rustfmt --edition N --config skip_children=true FILE.rs",
-      "heavy-run <cmd> (cargo fmt/clean); changed .rs: rustfmt",
+      "heavy-run <cmd> (cargo fmt/clean); rustfmt --edition N F.rs",
     ],
     hostedTests && ["push for CI tests", "no local tests; push"],
     backgroundForm(has),
@@ -798,7 +798,7 @@ function shellPreflight(cwd, path = "", home = homedir(), startup = false) {
     startup ? short : full,
   );
   if (!forms.length) return "";
-  if (startup) return `Use: ${forms.join("; ")}. Check cwd, fd/git ls-tree. Session scratch.`;
+  if (startup) return `Use: ${forms.join("; ")}. Check cwd, fd/git ls-tree. Session tmp.`;
   return `Shell preflight: Check cwd/paths. Session scratch. ${forms.join("; ")}.`;
 }
 

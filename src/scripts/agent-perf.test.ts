@@ -216,7 +216,7 @@ describe("attempts and blocked calls", () => {
     expect(startup).toContain("git add <files>, no -A");
     expect(startup).toContain("git ls-tree");
     // agentbrew#2914: "cargo clean" without the queue was the most refused Cargo form.
-    const queue = "heavy-run <cmd> (cargo fmt/clean); changed .rs: rustfmt";
+    const queue = "heavy-run <cmd> (cargo fmt/clean); rustfmt --edition N F.rs";
     expect(startup).toContain(queue);
     expect(startup).not.toContain("waits >60s");
     expect(startup).not.toMatch(/no local tests|ci-watch-fail-fast/);

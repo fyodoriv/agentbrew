@@ -724,15 +724,41 @@ describe("stale file versions", () => {
     expect(writes.map((w) => w.content)).toEqual(mode === "exact" ? [hidden, ...halves] : [hidden, halves[0]]);
   });
 
+  it("does not blame readable halves when a different piece is refused as similar", async () => {
+    const projects = fixtureRoot();
+    const tail = long("similar tail");
+    writeStore(projects, "alpha", { "fact.md": hidden + tail });
+    const { memoryClient, rows } = httpService("supported", [hidden]);
+    const save = memoryClient.memoryStore;
+    memoryClient.memoryStore = async (...args) => (args[0] === tail ? undefined : save(...args));
+    const { result } = await sync(projects, memoryClient);
+    expect(result.results[0]).toMatchObject({
+      status: "skipped",
+      unsaved: ["fact.md"],
+      unsavedReasons: { "fact.md": "could not confirm saved text" },
+    });
+    expect([...rows.values()].map((row) => row.content)).toEqual(halves);
+  });
+
   it("keeps the same service calls for a readable duplicate", async () => {
     const projects = fixtureRoot();
     writeStore(projects, "alpha", { "fact.md": hidden });
     const { memoryClient, calls } = httpService("supported");
+    const expected = [
+      "initialize",
+      "notifications/initialized",
+      "tools/list",
+      "memory_list",
+      "memory_store",
+      "memory_list",
+    ];
     await sync(projects, memoryClient);
-    const original = calls.splice(0);
-    await sync(projects, memoryClient);
-    expect(calls).toEqual(original);
-    expect(calls.filter((call) => call === "memory_store")).toHaveLength(1);
+    expect(calls.splice(0)).toEqual(expected);
+    const { ledger } = await sync(projects, memoryClient);
+    expect(calls.splice(0)).toEqual(expected);
+    const { result } = await sync(projects, memoryClient, ledger);
+    expect(result.unchanged).toBe(1);
+    expect(calls).toEqual([]);
   });
 
   it("confirms a new readable blank note without sending it", async () => {

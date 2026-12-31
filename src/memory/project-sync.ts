@@ -783,7 +783,7 @@ function splitHiddenPiece(text: string): string[] {
   }
   if (!cut) {
     const chars = [...text.trim()];
-    if (chars.length < 2) return [];
+    if (chars.length < 2) return [text];
     cut = text.length - text.trimStart().length + chars.slice(0, Math.ceil(chars.length / 2)).join("").length;
   }
   return [text.slice(0, cut), text.slice(cut)];
@@ -799,12 +799,13 @@ async function saveChangedFiles(
   const tags = [PROJECT_MEMORY_TAG, projectMemorySourceTag(store), projectMemoryLabelTag(store)];
   const sent = new Map<string, { text: string; pieces: Set<string> }>();
   const duplicates: Array<(missing: Set<string>, rows: StoreRows) => Promise<void>> = [];
-  const hidden = new Set<string>();
+  const hidden = new Map<string, string[]>();
   const refused = new Set<string>();
   for (const name of changed) {
     const text = readMemoryFile(store.directory, name);
     if (text === undefined) continue;
     const pieces = new Set<string>();
+    const keys: string[] = [];
     sent.set(name, { text, pieces });
     const source = resolve(store.directory, name);
     let position = 0;
@@ -825,9 +826,10 @@ async function saveChangedFiles(
     }
     async function retryHidden(piece: string, key: string, missing: Set<string>, rows: StoreRows) {
       if (!missing.has(key)) return;
-      hidden.add(name);
       const parts = splitHiddenPiece(piece);
-      if (!parts.length || !pieces.delete(key)) return;
+      hidden.set(name, keys);
+      keys.push(...parts.map(memoryPieceKey));
+      if (parts.length < 2 || !pieces.delete(key)) return;
       for (const part of parts) {
         const partKey = memoryPieceKey(part);
         if (rows.byFile.get(name)?.some((row) => memoryPieceKey(row.content) === partKey)) pieces.add(partKey);
@@ -842,6 +844,9 @@ async function saveChangedFiles(
   if (hidden.size) {
     after = await storeRows(client, store);
     copies = await verifyOtherCopies(client, after, refused);
+    for (const [name, keys] of hidden) {
+      if (!keys.some((key) => copies.missing.has(key))) hidden.delete(name);
+    }
   }
   return { sent, refused, after, verified: copies.verified, hidden };
 }

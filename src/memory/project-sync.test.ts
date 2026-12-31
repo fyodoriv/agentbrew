@@ -515,7 +515,7 @@ describe("stale file versions", () => {
 
   const contents = (rows: Map<string, Row>) => [...rows.keys()].sort();
 
-  function httpService(mode: "missing" | "supported" | "rpc" | "partial" | "unsupported-copy") {
+  function httpService(mode: "missing" | "supported" | "rpc" | "partial" | "unsupported-copy", hidden: string[] = []) {
     const calls: string[] = [];
     const writes: { content: string; metadata: { source: string; position?: number; tags: string[] } }[] = [];
     const rows = new Map<string, (typeof writes)[number]>();
@@ -554,8 +554,8 @@ describe("stale file versions", () => {
           const existing = [...rows].find(
             ([, row]) => row.content.trim().toLowerCase() === piece.content.trim().toLowerCase(),
           );
-          const hash = existing?.[0] ?? String(rows.size + 1).padStart(64, "a");
-          if (existing || mode === "unsupported-copy")
+          const hash = existing?.[0] ?? String(writes.length).padStart(64, "a");
+          if (existing || hidden.includes(piece.content) || mode === "unsupported-copy")
             return reply({
               isError: true,
               content: [{ type: "text", text: "Duplicate content detected (exact match)" }],
@@ -644,6 +644,80 @@ describe("stale file versions", () => {
     const { result } = await sync(projects, service.memoryClient);
     expect(result.synced).toBe(0);
     expect(result.results[0]?.unsaved).toEqual(["fact.md"]);
+  });
+
+  const halves = [`${"A".repeat(999)} `, "B".repeat(1000)];
+  const hidden = halves.join("");
+
+  it("keeps readable halves through unchanged, forced and partial edits until their text changes", async () => {
+    const projects = fixtureRoot();
+    const dir = writeStore(projects, "alpha", { "fact.md": hidden + long("tail") });
+    const { memoryClient, writes, rows } = httpService("supported", [hidden]);
+    const first = await sync(projects, memoryClient);
+    expect(first.result.synced).toBe(1);
+    expect(writes.slice(2).map((w) => w.content)).toEqual(halves);
+    for (const part of writes.slice(2)) {
+      expect(part.metadata.source).toBe(writes[0].metadata.source);
+      expect(part.metadata.tags).toEqual(writes[0].metadata.tags);
+    }
+    expect((await sync(projects, memoryClient, first.ledger)).result.unchanged).toBe(1);
+    const forced = await syncClaudeProjectMemories({
+      projectsDir: projects,
+      client: memoryClient,
+      ledger: first.ledger,
+      force: true,
+      writeLedger: () => {},
+    });
+    expect(forced.results[0]).toMatchObject({ status: "synced" });
+    expect(forced.results[0]?.deleted ?? 0).toBe(0);
+    writeFileSync(join(dir, "fact.md"), hidden + long("changed tail"));
+    const edited = await sync(projects, memoryClient, first.ledger);
+    expect(edited.result.synced).toBe(1);
+    expect(writes.filter((w) => halves.includes(w.content))).toHaveLength(2);
+    expect([...rows.values()].map((r) => r.content).sort()).toEqual([...halves, long("changed tail")].sort());
+    writeFileSync(join(dir, "fact.md"), long("replacement"));
+    const last = await sync(projects, memoryClient, edited.ledger);
+    expect(last.result.synced).toBe(1);
+    expect([...rows.values()].map((r) => r.content)).toEqual([long("replacement")]);
+  });
+
+  it("keeps both halves when another file still uses the hidden text", async () => {
+    const projects = fixtureRoot();
+    const dir = writeStore(projects, "alpha", { "fact.md": hidden });
+    const { memoryClient, rows } = httpService("supported", [hidden]);
+    const first = await sync(projects, memoryClient);
+    writeFileSync(join(dir, "shared.md"), hidden);
+    writeFileSync(join(dir, "fact.md"), long("replacement"));
+    const next = await sync(projects, memoryClient, first.ledger);
+    expect(next.result.synced).toBe(1);
+    expect([...rows.values()].map((r) => r.content)).toEqual(expect.arrayContaining(halves));
+  });
+
+  it.each(["exact", "similar"])("stops after one split when a half has a missing %s match", async (mode) => {
+    const projects = fixtureRoot();
+    writeStore(projects, "alpha", { "fact.md": hidden });
+    const { memoryClient, writes } = httpService("supported", [hidden, halves[1]]);
+    const save = memoryClient.memoryStore;
+    if (mode === "similar")
+      memoryClient.memoryStore = async (...args) => (args[0] === halves[1] ? undefined : save(...args));
+    const { result } = await sync(projects, memoryClient);
+    expect(result.results[0]).toMatchObject({
+      status: "skipped",
+      unsaved: ["fact.md"],
+      unsavedReasons: { "fact.md": expect.stringMatching(/replaced copy.*edit.*sync/i) },
+    });
+    expect(writes.map((w) => w.content)).toEqual(mode === "exact" ? [hidden, ...halves] : [hidden, halves[0]]);
+  });
+
+  it("keeps the same service calls for a readable duplicate", async () => {
+    const projects = fixtureRoot();
+    writeStore(projects, "alpha", { "fact.md": hidden });
+    const { memoryClient, calls } = httpService("supported");
+    await sync(projects, memoryClient);
+    const original = calls.splice(0);
+    await sync(projects, memoryClient);
+    expect(calls).toEqual(original);
+    expect(calls.filter((call) => call === "memory_store")).toHaveLength(1);
   });
 
   it("confirms a new readable blank note without sending it", async () => {

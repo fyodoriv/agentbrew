@@ -59,6 +59,18 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Reproduce mixed confirmation on the base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          trap 'git show HEAD:src/memory/project-sync.ts > src/memory/project-sync.ts' EXIT
+          git show "$BASE_SHA:src/memory/project-sync.ts" > src/memory/project-sync.ts
+          npx vitest run src/memory/project-sync.test.ts -t "explains unconfirmed pieces"
+
+      - name: Check project memory regression
+        if: ${{ !cancelled() }}
+        run: npx vitest run src/memory/project-sync.test.ts src/memory/health.test.ts src/commands/cli-memory.test.ts --reporter=verbose
+
       - name: Check document and skill budgets and volatile counts
         run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
 

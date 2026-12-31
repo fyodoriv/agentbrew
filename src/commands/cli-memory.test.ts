@@ -134,6 +134,7 @@ import {
   forgetMissingProjectMemoryStore,
   syncClaudeProjectMemories,
 } from "../memory/project-sync.js";
+import { missingFoldersAdvice, waitingCleanupLine } from "../memory/project-sync-rows.js";
 import { requireState, saveState } from "../state.js";
 import { registerMemoryCommands } from "./cli-memory.js";
 import { buildTestProgram } from "./test-program.js";
@@ -530,6 +531,16 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it("prints successful cleanup advice in normal doctor output", async () => {
+    const detail = `${waitingCleanupLine(1, 1)} ${missingFoldersAdvice(["beta"])}`;
+    vi.mocked(runMemoryDoctor).mockResolvedValueOnce({
+      ok: true,
+      checks: [{ name: "project_memory_cleanup", ok: true, severity: "advisory", detail }],
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "doctor"]);
+    expect(console.log).toHaveBeenCalledWith(`✓ project_memory_cleanup: ${detail}`);
+  });
+
   it("reports an unhealthy memory doctor run as a finding", async () => {
     vi.mocked(runMemoryDoctor).mockResolvedValueOnce({ ok: false, checks: [] });
     takeFinding();
@@ -770,6 +781,21 @@ describe("registerMemoryCommands", () => {
 
     expect(forgetAllMissingProjectMemoryStores).toHaveBeenLastCalledWith(
       expect.objectContaining({ includeOtherRoots: include ? true : undefined }),
+    );
+  });
+
+  it.each(["busy", "daemon-unavailable"] as const)("prints recovery for a %s missing store", async (detail) => {
+    vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
+      stores: 1,
+      synced: 0,
+      skipped: 1,
+      unchanged: 0,
+      status: "degraded",
+      results: [{ slug: "beta", files: 0, status: "skipped", detail, missingProjectFolder: "beta" }],
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "sync-projects"]);
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining("agentbrew memory sync-projects --forget-missing='beta'"),
     );
   });
 

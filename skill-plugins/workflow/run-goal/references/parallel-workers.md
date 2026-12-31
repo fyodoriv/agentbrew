@@ -173,8 +173,9 @@ Contents: Starting workers · Steering running agents · Files the main session 
   Stage the printed case paths. Each distinct case gets its own id and file.
   Keep the historical array intact. Run `node scripts/lint-eval-history.mjs`.
 - For other skills, several PRs that each append to one file (an `evals.json`) conflict after
-  every merge. Merge main into a PR right before its gate, merge it as soon
-  as the gate passes (`gh pr merge --match-head-commit <gated sha>`), and
+  every merge. Merge main into a PR right before its gate, merge only the
+  [reviewed and green head](#fix-rounds-waiting-workers-and-duplicate-prs)
+  with `gh pr merge <n> --match-head-commit <id>`, and
   merge the next PR only after re-checking it is still MERGEABLE. Take a new
   eval id from `origin/main`'s max at that moment (`node scripts/add-eval.mjs`
   after `git fetch`): outside sessions take ids too, and four PRs in one run
@@ -221,6 +222,24 @@ Contents: Starting workers · Steering running agents · Files the main session 
   review, and the full gate).
 
 ## Fix rounds, waiting workers, and duplicate PRs
+
+For each PR, have the reviewer name the full commit ID they read in their
+reply. Save it with the verdict. A missing ID or an unresolved finding
+blocks the merge. Apply this rule on resumed fix rounds too.
+
+Immediately before merging, read `gh pr view <n> --json headRefOid --jq .headRefOid`.
+If the head differs from the reviewed ID, stop. Ask the same reviewer to
+read only the changes since that ID, even for a one-line docs fix.
+For ordinary commits use `git diff <reviewed> <head>`. A merge of main
+also needs review. Split the range at each such merge and review only
+its conflict repairs with `git show --remerge-diff <merge-id>`. Include
+ordinary commits on either side. Get a fresh verdict naming the full
+new head ID, save it and repeat the check.
+
+Require the review, green gate and live head to name the same commit.
+Run `gh pr merge <n> --match-head-commit <id>` with that saved ID. If
+the head moves during the merge attempt, repeat the review and gate
+checks before retrying.
 
 Green suites still miss defects. In one goal run, reviewers found real
 defects in 6 of 8 green PRs: a crop that picked the wrong figure, a cache

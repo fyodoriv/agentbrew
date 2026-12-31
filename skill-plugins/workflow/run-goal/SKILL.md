@@ -325,14 +325,12 @@ claim before you save or post it, not only before you claim done. A
 deterministic gate proves the shape, not the facts. When a gate passes but the
 grader fails, move the grader's failures into the gate as new tests.
 
-Before you merge each PR, ask a fresh-context reviewer (an Orca review worker on the Orca route, else a subagent) to review its diff, also when the full suite is green. In one goal run, reviewers found real
-defects in 6 of 8 green PRs, such as a cache entry saved under the wrong
-key and a CLI crash in sandboxed shells. Send each
-finding back to the agent that wrote the code (it keeps its context), then
-review the fix again.
-
-A worker resumed for a fix round still needs that review: see "Fix rounds,
-waiting workers, and duplicate PRs" in [references/parallel-workers.md](references/parallel-workers.md).
+Before you merge each PR, ask a fresh-context reviewer (an Orca review
+worker on the Orca route, else a subagent) to review the diff, even on green.
+Send findings to the author. Save the full commit ID from the reviewer's reply.
+Just before merge, compare it with `gh pr view <n> --json headRefOid`.
+If it changed, stop and ask the same reviewer to [review the difference](references/parallel-workers.md#fix-rounds-waiting-workers-and-duplicate-prs).
+Only merge a reviewed, green head with `gh pr merge <n> --match-head-commit <id>`.
 
 ## Phase 6 — Retro and skill upkeep
 

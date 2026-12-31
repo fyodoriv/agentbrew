@@ -595,6 +595,80 @@ describe("agent-board command", () => {
 
   beforeEach(() => expect(on().status).toBe(0));
 
+  it.each(["short", "wide"])("counts unread alerts beyond the later inbox limit (%s)", (size) => {
+    for (let i = 0; i < 3; i++) board("reader", "inbox");
+    const body = size === "short" ? "alert" : "測".repeat(1400);
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 11)
+         INSERT INTO entries(thread_id,author,kind,body,created_at)
+         SELECT 1, 'other', 'warning', '${body} ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`);
+    const first = board("reader", "inbox").stdout;
+    const count = postIds(first).length;
+    if (size === "short") expect(count).toBe(10);
+    else expect(count).toBeLessThan(10);
+    expect(Buffer.byteLength(first)).toBeLessThanOrEqual(20_000);
+    expect(first).toContain(`${11 - count} more unread`);
+    expect(first).toContain("agent-board inbox");
+    expect(postIds(board("reader", "inbox").stdout)[0]).toBe(11 - count);
+  });
+
+  it("records no start when flushing hook output fails", () => {
+    say("writer", "unseen alert");
+    const code = `import io,sys
+sys.path.insert(0, ${JSON.stringify(SKILL)})
+import trial
+class FailedFlush(io.StringIO):
+    def flush(self):
+        raise BrokenPipeError
+sys.stdout = FailedFlush()
+try:
+    trial.run_hook("claude")
+finally:
+    sys.stdout = sys.__stdout__`;
+    const result = run("-c", [code], { input: JSON.stringify({ session_id: "reader" }) });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("BrokenPipeError");
+    const log = ".agent-board/shown.jsonl";
+    if (existsSync(join(home, log))) expect(read(log)).not.toContain('"start"');
+    expect(board("reader", "inbox").stdout).toContain("unseen alert");
+  });
+
+  it("keeps real uses and full inbox text when the display log is unreadable", () => {
+    say("writer", "other news", "finding", "questions");
+    say("helper", "used: #1 skipped duplicate work", "answer");
+    for (let i = 0; i < 3; i++) board("reader", "search", "absent");
+    const log = join(home, ".agent-board/shown.jsonl");
+    renameSync(log, `${log}.old`);
+    mkdirSync(log);
+    const report = trial("report");
+    expect(report.status).toBe(0);
+    expect(report.stdout).toContain("Board text: not readable");
+    expect(report.stdout).toContain("shown at start within a day: not readable");
+    expect(report.stdout).toContain("Looks per chat and tokens per day (UTC): not readable");
+    expect(report.stdout).toContain("Real uses: 1");
+    expect(report.stdout + report.stderr).not.toContain(home);
+    const usage = trial("usage");
+    expect(usage.status).toBe(0);
+    expect(usage.stdout.trim()).toBe("1 0");
+    expect(usage.stderr).not.toContain(home);
+    const inbox = board("reader", "inbox");
+    expect(inbox.stdout).toContain("other news");
+    expect(inbox.stderr).not.toContain(home);
+  });
+
+  it("counts a start after day seven without charging its text to day seven", () => {
+    say("writer", "news");
+    const end = Date.now() - 2 * 86_400_000;
+    const at = (hours: number) => new Date(end + hours * 3_600_000).toISOString();
+    sql(`UPDATE entries SET created_at = '${at(-1)}' WHERE id = 1`);
+    writeFileSync(join(home, ".config/agentbrew/agent-board/state.json"), JSON.stringify({ startedAt: at(-168) }));
+    const row = { at: at(1), agent: "reader", chars: 400, start: [1] };
+    writeFileSync(join(home, ".agent-board/shown.jsonl"), JSON.stringify(row));
+    const daySeven = trial("report").stdout.split("Day 14")[0];
+    expect(daySeven).toContain("shown at start within a day: 1/1");
+    expect(daySeven).toContain("Board text: 1 of");
+    expect(daySeven).toContain("(UTC): no looks");
+  });
+
   it("counts later news without opening it or burying older alerts and replies", () => {
     say("reader", "my question", "question", "questions");
     say("writer", "main failed");

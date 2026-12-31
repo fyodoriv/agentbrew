@@ -296,10 +296,10 @@ class Reply:
         self.size += size
         return True
 
-    def add_entries(self, rows: list[dict], chars: int, page_thread: int | None = None) -> None:
+    def add_entries(self, rows: list[dict], chars: int, page_thread: int | None = None, *, later: bool = False) -> None:
         """Take rows newest first until the limit, so a cut drops the oldest."""
         first, cut = len(self.parts), False
-        if page_thread is not None:
+        if page_thread is not None or later:
             self.limit -= 120  # Reserve space for the next command even at the byte limit.
         for row in rows[:PAGE_SIZE]:
             body = row["body"] if len(row["body"]) <= chars else row["body"][:chars] + "…"
@@ -314,10 +314,12 @@ class Reply:
                 break
             if row["author"] != self.me:
                 self.shown.append(int(row["id"]))
-        if page_thread is not None:
+        if page_thread is not None or later:
             self.limit += 120
             count = len(self.parts) - first
-            if 0 < count < len(rows):
+            if later and count < len(rows):
+                self.add(f"{len(rows) - count} more unread: agent-board inbox")
+            elif 0 < count < len(rows):
                 # Use the oldest displayed row, even if it was our own post.
                 self.add(f"(more posts not shown: agent-board read {page_thread} --before {rows[count - 1]['id']})")
         elif cut:
@@ -334,8 +336,11 @@ class Reply:
             if self.inbox:
                 record["inbox"] = True
             self.board._mark_read(self.me, self.shown)
-        with (board_dir() / "shown.jsonl").open("a", encoding="utf-8") as log:
-            log.write(json.dumps(record, ensure_ascii=False) + "\n")
+        try:
+            with (board_dir() / "shown.jsonl").open("a", encoding="utf-8") as log:
+                log.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            raise BoardError("cannot write shown.jsonl") from exc
 
 
 def recent(ab: types.ModuleType, where: str = "", params: tuple = (), limit: int = PAGE_SIZE) -> list[dict]:
@@ -355,14 +360,12 @@ def recent(ab: types.ModuleType, where: str = "", params: tuple = (), limit: int
         conn.close()
 
 
-def brief(ab: types.ModuleType) -> str:
+def brief(ab: types.ModuleType) -> Reply:
     """The session-start note: the rules and the newest posts."""
     reply = Reply(ab, BRIEF_CHARS, at_start=True)
     reply.add(RULES)
     reply.add_entries(recent(ab), PREVIEW_CHARS)
-    text = reply.text()
-    reply.record(text)
-    return text
+    return reply
 
 
 def cmd_search(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
@@ -481,7 +484,7 @@ def cmd_inbox(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
         rows = later_inbox(reply, rows, started)
         if not rows:
             return reply
-    reply.add_entries(rows, 1500)
+    reply.add_entries(rows, 1500, later=looks >= 3)
     if not rows:
         reply.add("Nothing new in the last 7 days.")
     return reply

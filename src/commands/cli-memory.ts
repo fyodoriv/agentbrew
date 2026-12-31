@@ -146,8 +146,8 @@ function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: Proj
   } else {
     console.log(`memory-sync: ${result.stores} stores up to date`);
   }
-  if (result.cleanupWaiting && result.missingFolders) {
-    console.log(`memory-sync: ${waitingCleanupLine(result.cleanupWaiting, result.missingFolders.length)}`);
+  if (result.cleanupWaiting) {
+    console.log(`memory-sync: ${waitingCleanupLine(result.cleanupWaiting, result.missingFolders?.length ?? 0)}`);
   }
   if (result.missingFolders) console.log(`memory-sync: ${missingFoldersAdvice(result.missingFolders)}`);
   console.log("memory-sync: offline freshness check (daemon health unchecked)");

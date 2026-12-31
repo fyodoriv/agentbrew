@@ -519,6 +519,11 @@ function needsConfirmation(store: ClaudeProjectMemoryStore, prior?: LedgerStore)
   );
 }
 
+function cleanupDue(inventory: StoreInventory, entry?: LedgerStore): boolean {
+  const retained = entry?.retainedRemovalFingerprint;
+  return retained !== undefined && retained !== inventory.fingerprint;
+}
+
 function storesToSync(
   inventory: StoreInventory,
   ledger: ProjectMemorySyncLedger | undefined,
@@ -526,14 +531,13 @@ function storesToSync(
 ): ClaudeProjectMemoryStore[] {
   return inventory.stores.filter((store) => {
     const prior = ledger?.stores[store.id];
-    const retained = prior?.retainedRemovalFingerprint;
-    return force || needsConfirmation(store, prior) || (retained !== undefined && retained !== inventory.fingerprint);
+    return force || needsConfirmation(store, prior) || cleanupDue(inventory, prior);
   });
 }
 
 function waitsForCleanup(inventory: StoreInventory, store: ClaudeProjectMemoryStore, entry?: LedgerStore): boolean {
   return (
-    inventory.missingFolders.length > 0 &&
+    (inventory.missingFolders.length > 0 || cleanupDue(inventory, entry)) &&
     entry?.retainedRemovalFingerprint !== undefined &&
     !needsConfirmation(store, entry)
   );
@@ -824,6 +828,21 @@ function pendingReason(original: string | undefined, current: string | undefined
   return "could not confirm saved text";
 }
 
+/** A row first seen after the save may belong to another writer. Recheck it on a later pass. */
+function hasUnexpectedRow(before: FileRow[], after: FileRow[], pieces: Set<string>): boolean {
+  const known = new Set(before.map((row) => row.id));
+  return after.some((row) => !known.has(row.id) && !pieces.has(memoryPieceKey(row.content)));
+}
+
+function recordUnconfirmedFiles(outcome: StoreOutcome, after: StoreRows, reasons: Map<string, string>): void {
+  const notSure = after.notSure + reasons.size;
+  if (notSure > 0) outcome.notSure = notSure;
+  if (reasons.size) {
+    outcome.unsaved = [...reasons.keys()];
+    outcome.unsavedReasons = Object.fromEntries(reasons);
+  }
+}
+
 /** Save first. A removed source needs no replacement, but its row may still serve another file. */
 async function replaceOldVersions(
   client: MemoryMcpClient,
@@ -838,31 +857,27 @@ async function replaceOldVersions(
   const after = changed.length > 0 ? await storeRows(client, store) : before;
   const verified = await verifyOtherCopies(client, after, refused);
   const plans: FileCleanup[] = [];
+  const retry: string[] = [];
   const reasons = new Map<string, string>();
   for (const name of changed) {
     const text = readMemoryFile(store.directory, name);
     const file = sent.get(name);
+    const previous = before.byFile.get(name) ?? [];
+    const current = after.byFile.get(name) ?? [];
+    if (file && hasUnexpectedRow(previous, current, file.pieces)) retry.push(name);
     const shared = [...after.byFile, ...after.removed].flatMap(([other, rows]) => (other === name ? [] : rows));
     const stale =
       file && file.text === text
-        ? safeOldRows(file.pieces, before.byFile.get(name) ?? [], after.byFile.get(name) ?? [], shared, {
-            refused,
-            verified,
-          })
+        ? safeOldRows(file.pieces, previous, current, shared, { refused, verified })
         : undefined;
     if (stale) plans.push({ path: join(store.directory, name), name, stale });
     else reasons.set(name, pendingReason(file?.text, text));
   }
-  const notSure = after.notSure + reasons.size;
-  if (notSure > 0) outcome.notSure = notSure;
-  if (reasons.size) {
-    outcome.unsaved = [...reasons.keys()];
-    outcome.unsavedReasons = Object.fromEntries(reasons);
-  }
+  recordUnconfirmedFiles(outcome, after, reasons);
   for (const [name, stale] of before.removed) {
     plans.push({ path: join(store.directory, name), name, stale, removed: true });
   }
-  return deleteUnusedRows(client, plans, run, outcome);
+  return retry.concat(await deleteUnusedRows(client, plans, run, outcome));
 }
 
 function hasStableInventory({ inventory, projectsDir, nextStores }: SyncRun): boolean {

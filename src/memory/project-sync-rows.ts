@@ -21,6 +21,7 @@ export function forgetMissingCommand(projectFolder: string): string {
 }
 
 export function waitingCleanupLine(saved: number, missing: number): string {
+  if (!missing) return `${saved} saved, cleanup of old copies waits for the next sync.`;
   return `${saved} saved, cleanup of old copies waits for ${missing} missing folder${missing === 1 ? "" : "s"}.`;
 }
 

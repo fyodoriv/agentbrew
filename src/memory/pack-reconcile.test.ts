@@ -42,7 +42,7 @@ function mockClient(rows: Array<{ id: string; content: string; tags: string[] }>
     bootstrapProfileEnabled: vi.fn(async () => true),
     tagMatch: vi.fn(async () => [...store.values()]),
     memorySearch: vi.fn(async () => []),
-    memoryIngest: vi.fn(async () => ({ chunksStored: 0 })),
+    requireMemoryStore: vi.fn(async () => {}),
     memoryStore: vi.fn(async (content, tags) => {
       const id = `mem-${store.size + 1}`;
       store.set(id, { id, content, tags });

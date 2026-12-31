@@ -1,7 +1,6 @@
 import {
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -14,13 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createFetchMemoryMcpClient,
-  McpToolError,
-  type MemoryIngestOptions,
-  type MemoryIngestResult,
-  type MemoryMcpClient,
-} from "./mcp-client.js";
+import { createFetchMemoryMcpClient, McpToolError, type MemoryMcpClient } from "./mcp-client.js";
 import {
   checkProjectMemorySync,
   claudeProjectDirToSlug,
@@ -56,27 +49,19 @@ function writeStore(projectsDir: string, projectName: string, files: Record<stri
   return store;
 }
 
-function client(
-  options: {
-    initialize?: boolean;
-    chunksStored?: number;
-    ingestError?: boolean;
-    ingest?: (options: MemoryIngestOptions) => Promise<MemoryIngestResult>;
-  } = {},
-): MemoryMcpClient {
-  const ingest: (options: MemoryIngestOptions) => Promise<MemoryIngestResult> =
-    options.ingest ??
-    (async () => {
-      if (options.ingestError) throw new Error("daemon unavailable");
-      return { chunksStored: options.chunksStored ?? 0 };
-    });
+function client(options: { initialize?: boolean; onSave?: (tags: string[]) => Promise<void> } = {}): MemoryMcpClient {
+  const rows: Awaited<ReturnType<MemoryMcpClient["tagMatch"]>> = [];
   return {
     initialize: vi.fn(async () => options.initialize ?? true),
+    requireMemoryStore: vi.fn(async () => {}),
     bootstrapProfileEnabled: vi.fn(async () => true),
-    tagMatch: vi.fn(async () => []),
+    tagMatch: vi.fn(async (tags: string[]) => rows.filter((row) => tags.every((tag) => row.tags.includes(tag)))),
     memorySearch: vi.fn(async () => []),
-    memoryIngest: ingest,
-    memoryStore: vi.fn(async () => undefined),
+    memoryStore: vi.fn<MemoryMcpClient["memoryStore"]>(async (content, tags, _, metadata) => {
+      await options.onSave?.(tags);
+      rows.push({ id: content, content, tags, metadata });
+      return content;
+    }),
     memoryUpdate: vi.fn(async () => undefined),
     memoryDelete: vi.fn(async () => true),
   };
@@ -142,7 +127,7 @@ describe("syncClaudeProjectMemories", () => {
     const root = fixtureRoot();
     const projects = join(root, "projects");
     writeStore(projects, "-proj-alpha", { "fact.md": "alpha" });
-    const memoryClient = client({ ingestError: true });
+    const memoryClient = client();
 
     const result = await syncClaudeProjectMemories({ projectsDir: projects, dryRun: true, client: memoryClient });
 
@@ -155,10 +140,7 @@ describe("syncClaudeProjectMemories", () => {
     const root = fixtureRoot();
     const projects = join(root, "projects");
     const store = writeStore(projects, "-proj-alpha", { "fact.md": "alpha fact" });
-    const ingest = vi.fn<(options: MemoryIngestOptions) => Promise<MemoryIngestResult>>(async () => ({
-      chunksStored: 4,
-    }));
-    const memoryClient = client({ ingest });
+    const memoryClient = client();
     let ledger: ProjectMemorySyncLedger | undefined;
 
     const result = await syncClaudeProjectMemories({
@@ -171,15 +153,12 @@ describe("syncClaudeProjectMemories", () => {
     });
 
     expect(result).toMatchObject({ stores: 1, synced: 1, skipped: 0, status: "ok" });
-    expect(ingest).toHaveBeenCalledWith({
-      directoryPath: store,
-      fileExtensions: ["md"],
-      maxFiles: 1,
-      recursive: false,
-      memoryType: "reference",
-      chunkSize: 2_000,
-      tags: ["claude-project-memory", expect.stringMatching(/^project-source:sha256:/u), "project:proj-alpha"],
-    });
+    expect(memoryClient.memoryStore).toHaveBeenCalledWith(
+      "alpha fact",
+      ["claude-project-memory", expect.stringMatching(/^project-source:sha256:/u), "project:proj-alpha"],
+      expect.any(String),
+      expect.objectContaining({ source: join(store, "fact.md"), position: 0 }),
+    );
     expect(ledger).toMatchObject({
       version: 1,
       status: "ok",
@@ -189,7 +168,7 @@ describe("syncClaudeProjectMemories", () => {
     expect(JSON.stringify(ledger)).not.toContain("alpha fact");
   });
 
-  it("skips unchanged stores without contacting the daemon and force re-ingests them", async () => {
+  it("skips unchanged stores without contacting the daemon and force resends them", async () => {
     const root = fixtureRoot();
     const projects = join(root, "projects");
     writeStore(projects, "-proj-alpha", { "fact.md": "alpha" });
@@ -204,33 +183,30 @@ describe("syncClaudeProjectMemories", () => {
       },
     });
 
-    const unchangedIngest = vi.fn<(options: MemoryIngestOptions) => Promise<MemoryIngestResult>>(async () => ({
-      chunksStored: 0,
-    }));
+    const idleClient = client();
     const unchanged = await syncClaudeProjectMemories({
       projectsDir: projects,
       ledger,
-      client: client({ ingest: unchangedIngest }),
+      client: idleClient,
       writeLedger: () => undefined,
     });
 
     expect(unchanged).toMatchObject({ stores: 2, synced: 0, skipped: 0, unchanged: 2, status: "ok" });
     expect(unchanged.results.map((result) => result.status)).toEqual(["unchanged", "unchanged"]);
-    expect(unchangedIngest).not.toHaveBeenCalled();
+    expect(idleClient.requireMemoryStore).not.toHaveBeenCalled();
+    expect(idleClient.memoryStore).not.toHaveBeenCalled();
 
-    const forceIngest = vi.fn<(options: MemoryIngestOptions) => Promise<MemoryIngestResult>>(async () => ({
-      chunksStored: 0,
-    }));
+    const forcedClient = client();
     const forced = await syncClaudeProjectMemories({
       projectsDir: projects,
       ledger,
       force: true,
-      client: client({ ingest: forceIngest }),
+      client: forcedClient,
       writeLedger: () => undefined,
     });
 
     expect(forced).toMatchObject({ stores: 2, synced: 2, skipped: 0, unchanged: 0, status: "ok" });
-    expect(forceIngest).toHaveBeenCalledTimes(2);
+    expect(forcedClient.memoryStore).toHaveBeenCalledTimes(2);
   });
 
   it("uses distinct hashed provenance tags when readable project labels collide", async () => {
@@ -238,15 +214,14 @@ describe("syncClaudeProjectMemories", () => {
     const projects = join(root, "projects");
     const aliceStore = writeStore(projects, "-Users-alice-apps-shared", { "fact.md": "alice fact" });
     const bobStore = writeStore(projects, "-Users-bob-apps-shared", { "fact.md": "bob fact" });
-    const ingested: MemoryIngestOptions[] = [];
+    const saved: { tags: string[] }[] = [];
     let ledger: ProjectMemorySyncLedger | undefined;
 
     await syncClaudeProjectMemories({
       projectsDir: projects,
       client: client({
-        ingest: async (options) => {
-          ingested.push(options);
-          return { chunksStored: 1 };
+        onSave: async (tags) => {
+          saved.push({ tags });
         },
       }),
       writeLedger: (next) => {
@@ -254,14 +229,14 @@ describe("syncClaudeProjectMemories", () => {
       },
     });
 
-    const sourceTags = ingested.map((options) => options.tags.find((tag) => tag.startsWith("project-source:")));
-    expect(ingested.map((options) => options.tags.at(-1))).toEqual(["project:shared", "project:shared"]);
+    const sourceTags = saved.map((options) => options.tags.find((tag) => tag.startsWith("project-source:")));
+    expect(saved.map((options) => options.tags.at(-1))).toEqual(["project:shared", "project:shared"]);
     expect(sourceTags[0]).toMatch(/^project-source:sha256:/u);
     expect(sourceTags[1]).toMatch(/^project-source:sha256:/u);
     expect(sourceTags[0]).not.toBe(sourceTags[1]);
     expect(projectMemorySourceTag(discoverClaudeProjectMemoryStores(projects)[0]!)).toBe(sourceTags[0]);
 
-    const evidence = JSON.stringify({ ledger, tags: ingested.map((options) => options.tags) });
+    const evidence = JSON.stringify({ ledger, tags: saved.map((options) => options.tags) });
     expect(evidence).not.toContain(aliceStore);
     expect(evidence).not.toContain(bobStore);
     expect(evidence).not.toContain("alice fact");
@@ -288,18 +263,20 @@ describe("syncClaudeProjectMemories", () => {
     expect(ledger).toMatchObject({ status: "degraded" });
   });
 
-  it("reports a memory_ingest tool error as a failure and does not advance the ledger", async () => {
+  it("reports a memory_store tool error as a failure and does not advance the ledger", async () => {
     const root = fixtureRoot();
     const projects = join(root, "projects");
     writeStore(projects, "-proj-alpha", { "fact.md": "alpha" });
     let ledger: ProjectMemorySyncLedger | undefined;
     const memoryClient = createFetchMemoryMcpClient({
       fetchImpl: async (_url, init) => {
-        const request = JSON.parse(String(init?.body)) as { id?: number; params?: { name?: string } };
+        const request = JSON.parse(String(init?.body)) as { id?: number; method?: string; params?: { name?: string } };
         const answer =
-          request.params?.name === "memory_ingest"
-            ? { content: [{ type: "text", text: "embedding model failed to load" }], isError: true }
-            : { content: [{ type: "text", text: JSON.stringify({ memories: [] }) }] };
+          request.method === "tools/list"
+            ? { tools: [{ name: "memory_store" }] }
+            : request.params?.name === "memory_store"
+              ? { content: [{ type: "text", text: "embedding model failed to load" }], isError: true }
+              : { content: [{ type: "text", text: JSON.stringify({ memories: [] }) }] };
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id ?? 1, result: answer }), { status: 200 });
       },
     });
@@ -317,7 +294,7 @@ describe("syncClaudeProjectMemories", () => {
     expect(result.results[0]).toMatchObject({
       status: "skipped",
       detail: "tool-error",
-      error: "memory_ingest failed: embedding model failed to load",
+      error: "memory_store failed: embedding model failed to load",
     });
     expect(ledger).toMatchObject({ status: "degraded" });
     // The store is remembered, but nothing is recorded as synced.
@@ -334,7 +311,7 @@ describe("syncClaudeProjectMemories", () => {
     expect(ledger?.lastSuccessfulAt).toBeUndefined();
   });
 
-  it("does not make a successful ingestion fail when sync evidence cannot be written", async () => {
+  it("does not make a successful save fail when sync evidence cannot be written", async () => {
     const root = fixtureRoot();
     const projects = join(root, "projects");
     writeStore(projects, "-proj-alpha", { "fact.md": "alpha" });
@@ -375,10 +352,9 @@ describe("syncClaudeProjectMemories", () => {
       ledger: previous,
       now: () => new Date("2026-09-24T13:00:00.000Z"),
       client: client({
-        ingest: async () => {
+        onSave: async () => {
           call += 1;
           if (call === 2) throw new Error("daemon unavailable");
-          return { chunksStored: 1 };
         },
       }),
       writeLedger: (next) => {
@@ -459,7 +435,7 @@ describe("syncClaudeProjectMemories", () => {
       const firstProjects = join(root, "first");
       const secondProjects = join(root, "second");
       writeStore(firstProjects, "-proj-alpha", { "fact.md": "alpha" });
-      writeStore(secondProjects, "-proj-beta", { "fact.md": "beta" });
+      writeStore(secondProjects, "-proj-beta", { "fact.md": "beta", "more.md": "other" });
       let releaseFirst: () => void = () => undefined;
       const firstGate = new Promise<void>((resolveGate) => {
         releaseFirst = resolveGate;
@@ -467,15 +443,14 @@ describe("syncClaudeProjectMemories", () => {
       const first = syncClaudeProjectMemories({
         projectsDir: firstProjects,
         client: client({
-          ingest: async () => {
+          onSave: async () => {
             await firstGate;
-            return { chunksStored: 1 };
           },
         }),
       });
       const second = await syncClaudeProjectMemories({
         projectsDir: secondProjects,
-        client: client({ chunksStored: 2 }),
+        client: client(),
       });
       releaseFirst();
       const firstResult = await first;
@@ -495,7 +470,7 @@ describe("stale file versions", () => {
   /** Long enough that the service's chunker keeps it (its minimum is 100 characters). */
   const long = (label: string) => `${label} ${"durable project fact ".repeat(6)}`.trim();
 
-  /** A synthetic memory service: one row per distinct file text. Ingest never retires old rows. */
+  /** A synthetic memory service: one row per distinct file text. Saving never retires old rows. */
   function fakeService() {
     const rows = new Map<string, Row>();
     const save = (directory: string, name: string, tags: string[]) => {
@@ -505,14 +480,9 @@ describe("stale file versions", () => {
     };
     const memoryClient: MemoryMcpClient = {
       ...client(),
-      memoryIngest: async ({ directoryPath, tags, maxFiles = 100 }) => {
-        const names = readdirSync(directoryPath)
-          .filter((file) => file.endsWith(".md"))
-          .sort();
-        for (const name of names.slice(0, maxFiles)) {
-          save(directoryPath, name, tags);
-        }
-        return { chunksStored: rows.size };
+      memoryStore: async (content, tags, _, metadata) => {
+        if (!rows.has(content)) rows.set(content, { id: content, content, tags, metadata: metadata! });
+        return content;
       },
       tagMatch: async (tags) => [...rows.values()].filter((row) => tags.every((tag) => row.tags.includes(tag))),
       memoryDelete: vi.fn(async (id: string) => rows.delete(id)),
@@ -545,6 +515,258 @@ describe("stale file versions", () => {
 
   const contents = (rows: Map<string, Row>) => [...rows.keys()].sort();
 
+  function httpService(mode: "missing" | "supported" | "rpc" | "partial" | "unsupported-copy") {
+    const calls: string[] = [];
+    const writes: { content: string; metadata: { source: string; position?: number; tags: string[] } }[] = [];
+    const rows = new Map<string, (typeof writes)[number]>();
+    const memoryClient = createFetchMemoryMcpClient({
+      fetchImpl: async (_, init) => {
+        const { id, method, params } = JSON.parse(String(init?.body));
+        calls.push(params?.name ?? method);
+        const reply = (result: unknown, error?: unknown) => Response.json({ jsonrpc: "2.0", id, result, error });
+        if (method === "initialize") return reply({ serverInfo: { version: "14.1.0" } });
+        if (method === "tools/list") return reply({ tools: mode === "missing" ? [] : [{ name: "memory_store" }] });
+        if (params?.name === "memory_list")
+          return reply({
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  memories: [...rows].map(([content_hash, { content, metadata }]) => ({
+                    content_hash,
+                    content,
+                    tags: metadata.tags,
+                    metadata,
+                  })),
+                }),
+              },
+            ],
+          });
+        if (params?.name === "memory_delete") {
+          rows.delete(params.arguments.content_hash);
+          return reply({ content: [{ type: "text", text: "Memory deleted successfully" }] });
+        }
+        if (params?.name === "memory_store" && mode !== "rpc") {
+          const piece = params.arguments;
+          writes.push(piece);
+          if (mode === "partial" && writes.length === 2)
+            return reply({ isError: true, content: [{ type: "text", text: "write failed" }] });
+          const existing = [...rows].find(
+            ([, row]) => row.content.trim().toLowerCase() === piece.content.trim().toLowerCase(),
+          );
+          const hash = existing?.[0] ?? String(rows.size + 1).padStart(64, "a");
+          if (existing || mode === "unsupported-copy")
+            return reply({
+              isError: true,
+              content: [{ type: "text", text: "Duplicate content detected (exact match)" }],
+            });
+          rows.set(hash, piece);
+          return reply({ content: [{ type: "text", text: `Memory stored successfully (hash: ${hash})` }] });
+        }
+        if (method === "tools/call")
+          return reply(undefined, { code: -32601, message: `Method not found: ${params.name}` });
+        return reply({});
+      },
+    });
+    return { memoryClient, calls, writes, rows };
+  }
+
+  it.each([
+    "missing",
+    "supported",
+    "rpc",
+  ] as const)("checks once and protects a missing folder when HTTP storage is %s", async (mode) => {
+    const projects = fixtureRoot();
+    const missing = writeStore(projects, "gone", { "old.md": "old" });
+    const first = await sync(projects, fakeService().memoryClient);
+    rmSync(missing, { recursive: true });
+    for (const name of ["alpha", "beta"]) writeStore(projects, name, { "fact.md": long(name) });
+    const { memoryClient, calls, writes } = httpService(mode);
+    const { result, ledger } = await sync(projects, memoryClient, first.ledger);
+    expect(calls.filter((x) => x === "tools/list")).toHaveLength(1);
+    expect(calls).not.toContain("memory_ingest");
+    expect(calls).not.toContain("memory_delete");
+    expect(result.synced).toBe(mode === "supported" ? 2 : 0);
+    expect(checkProjectMemorySync({ projectsDir: projects, ledger })).toMatchObject({
+      stale: mode === "supported" ? 1 : 3,
+      missingFolders: ["gone"],
+    });
+    expect(result.results.filter((r) => r.detail === "daemon-unavailable")).toHaveLength(0);
+    const errors = result.results.flatMap((r) => r.error ?? []);
+    if (mode === "supported") {
+      expect(writes).toHaveLength(2);
+      expect(writes[0]).toMatchObject({
+        conversation_id: expect.any(String),
+        auto_extract: false,
+        metadata: { type: "reference", position: 0 },
+      });
+    } else {
+      expect(errors).toEqual([expect.stringContaining(mode === "rpc" ? "Method not found: memory_store" : "14.1.0")]);
+      expect(errors[0]).toContain("memory_store");
+      expect(calls.filter((x) => x === "memory_store")).toHaveLength(mode === "rpc" ? 1 : 0);
+    }
+  });
+  it("sends no requests to a remote service even with pending edits", async () => {
+    const projectsDir = fixtureRoot();
+    for (const name of ["alpha", "beta"]) writeStore(projectsDir, name, { "fact.md": "private fixture" });
+    const { memoryClient, calls } = httpService("supported");
+    const result = await syncClaudeProjectMemories({
+      projectsDir,
+      client: memoryClient,
+      env: { AGENTBREW_MEMORY_MCP_URL: "https://remote.example.com/mcp" },
+    });
+    expect(calls).toEqual([]);
+    expect(result.results.flatMap((r) => r.error ?? [])).toEqual([expect.stringContaining("on this machine")]);
+    expect(result.synced).toBe(0);
+  });
+
+  it.each(["case", "move", "edit"] as const)("keeps exactly one saved copy after a %s change", async (mode) => {
+    const projects = fixtureRoot();
+    const { memoryClient, rows, calls } = httpService("supported");
+    const original = "use the queue";
+    const store = writeStore(projects, "alpha", { "fact.md": original });
+    const first = await sync(projects, memoryClient);
+    const path = join(store, "fact.md");
+    if (mode === "move") rmSync(path);
+    const next = mode === "edit" ? "use a different queue" : mode === "case" ? "Use The Queue" : "  Use The Queue  ";
+    writeFileSync(mode === "move" ? join(store, "other.md") : path, next);
+    if (mode === "case") utimesSync(path, 100, 100);
+    const second = await sync(projects, memoryClient, first.ledger);
+    expect([...rows.values()].map((row) => row.content)).toEqual([mode === "edit" ? next : original]);
+    expect(second.result.synced).toBe(1);
+    expect(calls.includes("memory_delete")).toBe(mode === "edit");
+  });
+
+  it("does not accept a duplicate refusal without a surviving matching row", async () => {
+    const projects = fixtureRoot();
+    writeStore(projects, "alpha", { "fact.md": "missing copy" });
+    const service = httpService("unsupported-copy");
+    const { result } = await sync(projects, service.memoryClient);
+    expect(result.synced).toBe(0);
+    expect(result.results[0]?.unsaved).toEqual(["fact.md"]);
+  });
+
+  it("confirms a new readable blank note without sending it", async () => {
+    const projects = fixtureRoot();
+    writeStore(projects, "alpha", { "empty.md": " \n " });
+    const { memoryClient, writes } = httpService("supported");
+    const first = await sync(projects, memoryClient);
+    expect(first.result.synced).toBe(1);
+    expect(checkProjectMemorySync({ projectsDir: projects, ledger: first.ledger }).stale).toBe(0);
+    expect(writes).toEqual([]);
+  });
+
+  it("explains why a blank edit keeps old rows and stays pending", async () => {
+    const { projects, first, service } = await edited({ "fact.md": "keep this" }, "");
+    const second = await sync(projects, service.memoryClient, first.ledger);
+    expect(second.result.results[0]).toMatchObject({
+      detail: "not-saved",
+      unsaved: ["fact.md"],
+      unsavedReasons: { "fact.md": "blank file, old rows kept" },
+    });
+    expect(contents(service.rows)).toEqual(["keep this"]);
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+  });
+
+  it("retires old pieces across shifted boundaries only after complete coverage", async () => {
+    const projects = fixtureRoot();
+    const { memoryClient, rows, writes } = httpService("supported");
+    const original = ["a", "b", "c", "d", "e"].map((c) => c.repeat(1000)).join("");
+    const store = writeStore(projects, "alpha", { "fact.md": original });
+    const first = await sync(projects, memoryClient);
+    expect(rows.size).toBe(3);
+    const next = original.slice(0, 10) + "x".repeat(300) + original.slice(10);
+    writeFileSync(join(store, "fact.md"), next);
+    const second = await sync(projects, memoryClient, first.ledger);
+    expect(second.result.synced).toBe(1);
+    expect([...rows.values()].map((row) => row.content)).toEqual(writes.slice(3).map((row) => row.content));
+    expect([...rows.values()].map((row) => row.content).join("")).toBe(next);
+    expect(rows.size).toBe(3);
+  });
+
+  it("keeps every previous piece if shifted replacements have a gap", async () => {
+    const projects = fixtureRoot();
+    const service = fakeService();
+    const original = ["a", "b", "c", "d", "e"].map((c) => c.repeat(1000)).join("");
+    const store = writeStore(projects, "alpha", { "fact.md": original });
+    const first = await sync(projects, service.memoryClient);
+    const previous = contents(service.rows);
+    writeFileSync(join(store, "fact.md"), `${"x".repeat(300)}${original}`);
+    const incomplete: MemoryMcpClient = {
+      ...service.memoryClient,
+      memoryStore: async (...args) => (args[3]?.position === 1 ? undefined : service.memoryClient.memoryStore(...args)),
+    };
+    const second = await sync(projects, incomplete, first.ledger);
+    expect(contents(service.rows)).toEqual(expect.arrayContaining(previous));
+    expect(second.result.synced).toBe(0);
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+  });
+
+  it("keeps an unreadable file pending and sends no replacement", async () => {
+    const { projects, store, first, service } = await edited({ "fact.md": long("old") });
+    const save = vi.spyOn(service.memoryClient, "memoryStore");
+    const client = {
+      ...service.memoryClient,
+      tagMatch: async (tags: string[]) => {
+        rmSync(join(store, "fact.md"), { force: true });
+        return service.memoryClient.tagMatch(tags);
+      },
+    };
+    const second = await sync(projects, client, first.ledger);
+    expect(save).not.toHaveBeenCalled();
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(second.result.results[0]).toMatchObject({ unsavedReasons: { "fact.md": "could not read file" } });
+    expect(second.result.results[0]?.unsaved).toEqual(["fact.md"]);
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+  });
+
+  it("accepts exact text held under other tags without changing its owner", async () => {
+    const projects = fixtureRoot();
+    const { memoryClient, rows, calls } = httpService("supported");
+    for (const name of ["alpha", "beta"]) writeStore(projects, name, { "fact.md": long("shared") });
+    const { result } = await sync(projects, memoryClient);
+    expect(result.synced).toBe(2);
+    expect(rows.size).toBe(1);
+    expect(calls).not.toContain("memory_update");
+  });
+
+  it("does not mark a short note saved when the new row is absent", async () => {
+    const projects = fixtureRoot();
+    writeStore(projects, "alpha", { "fact.md": "tiny" });
+    const { result } = await sync(projects, { ...client(), tagMatch: async () => [] });
+    expect(result.results[0]?.unsaved).toEqual(["fact.md"]);
+  });
+
+  it("keeps every line and the old row through a second-piece failure, then retries without duplicates", async () => {
+    const text = `${"a".repeat(1999)}🎈${"b".repeat(1700)}\n\n## Last\n${"c".repeat(800)}\n\nend`;
+    const { projects, store, first } = await edited({ "fact.md": long("old"), "same.md": "unchanged" }, text);
+    const { memoryClient, rows, writes, calls } = httpService("partial");
+    const source = join(store, "fact.md");
+    const tags = [
+      "claude-project-memory",
+      projectMemorySourceTag(discoverClaudeProjectMemoryStores(projects)[0]!),
+      "project:proj-alpha",
+    ];
+    // Legacy memory_ingest rows had a source path but no piece position.
+    rows.set("abc", { content: long("old"), metadata: { source, tags } });
+    const partial = await sync(projects, memoryClient, first.ledger);
+    expect(writes).toHaveLength(2);
+    expect(rows.has("abc")).toBe(true);
+    expect(partial.ledger.stores).toEqual(first.ledger.stores);
+    const retry = await sync(projects, memoryClient, partial.ledger);
+    expect(retry.result.synced).toBe(1);
+    expect(calls).not.toContain("memory_update");
+    expect(rows.has("abc")).toBe(false);
+    const pieces = [...rows.values()];
+    expect(pieces).toHaveLength(3);
+    for (const [position, piece] of pieces.entries()) {
+      expect(piece.metadata).toMatchObject({ source, tags, position });
+      expect(piece.content.length).toBeLessThanOrEqual(2000);
+      expect(piece.content).not.toMatch(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/u);
+    }
+    expect(pieces.map((p) => p.content).join("")).toBe(text);
+  });
+
   it("leaves one version per file and counts the deleted rows", async () => {
     const appended = `${long("alpha v1")} appended`;
     const { projects, service, first } = await edited(
@@ -568,11 +790,11 @@ describe("stale file versions", () => {
     expect(contents(service.rows)).toEqual([long("alpha v2")]);
   });
 
-  it("deletes nothing when ingest times out", async () => {
+  it("deletes nothing when a save times out", async () => {
     const { projects, service, first } = await edited({ "fact.md": long("alpha v1") });
     const slow: MemoryMcpClient = {
       ...service.memoryClient,
-      memoryIngest: async () => {
+      memoryStore: async () => {
         throw new Error("MCP request timed out after 120000ms");
       },
     };
@@ -594,10 +816,10 @@ describe("stale file versions", () => {
     writeFileSync(join(store, "other.md"), long("beta v2"), "utf-8");
     const partial: MemoryMcpClient = {
       ...service.memoryClient,
-      memoryIngest: async ({ tags }) => {
-        for (const name of saved) service.save(store, name, tags);
-        return { chunksStored: saved.length };
-      },
+      memoryStore: async (...args) =>
+        saved.some((name) => args[3]?.source === join(store, name))
+          ? service.memoryClient.memoryStore(...args)
+          : undefined,
     };
 
     const second = await sync(projects, partial, first.ledger);
@@ -612,8 +834,8 @@ describe("stale file versions", () => {
     const { projects, store, service, first } = await edited({ "fact.md": long("alpha v1") });
     const vanishing: MemoryMcpClient = {
       ...service.memoryClient,
-      memoryIngest: async (options) => {
-        const stored = await service.memoryClient.memoryIngest(options);
+      memoryStore: async (...args) => {
+        const stored = await service.memoryClient.memoryStore(...args);
         rmSync(join(store, "fact.md"));
         return stored;
       },
@@ -627,7 +849,7 @@ describe("stale file versions", () => {
 
   it("does not confirm a save when only punctuation differs", async () => {
     const { projects, service, first } = await edited({ "fact.md": long("API version 1.2") }, long("API version 12"));
-    const rejecting: MemoryMcpClient = { ...service.memoryClient, memoryIngest: async () => ({ chunksStored: 0 }) };
+    const rejecting: MemoryMcpClient = { ...service.memoryClient, memoryStore: async () => undefined };
 
     const second = await sync(projects, rejecting, first.ledger);
 
@@ -636,26 +858,28 @@ describe("stale file versions", () => {
     expect(second.ledger.stores).toEqual(first.ledger.stores);
   });
 
+  function sectionService(service = fakeService()) {
+    const memoryClient: MemoryMcpClient = {
+      ...service.memoryClient,
+      memoryStore: async (content, tags, conversation, metadata) => {
+        for (const section of content.split(/^(?=## )/mu)) {
+          if (section.trim().length >= 100)
+            await service.memoryClient.memoryStore(section.trim(), tags, conversation, metadata);
+        }
+        return content;
+      },
+    };
+    return { rows: service.rows, memoryClient };
+  }
+
   it("deletes nothing when a shortened section is not in any saved row", async () => {
     const projects = join(fixtureRoot(), "projects");
     const kept = `## A\n${long("alpha")}`;
     const old = `## B\n${long("beta listens on port 5")}`;
     const store = writeStore(projects, "-proj-alpha", { "fact.md": `${kept}\n\n${old}` });
     const service = fakeService();
-    // Like the real service: one row per section, and short sections are dropped.
-    const bySection: MemoryMcpClient = {
-      ...service.memoryClient,
-      memoryIngest: async ({ directoryPath, tags }) => {
-        const source = join(directoryPath, "fact.md");
-        const parts = readFileSync(source, "utf-8").split(/^(?=## )/mu);
-        for (const content of parts.map((part) => part.trim()).filter((part) => part.length >= 100)) {
-          if (!service.rows.has(content)) {
-            service.rows.set(content, { id: content, content, tags, metadata: { source } });
-          }
-        }
-        return { chunksStored: service.rows.size };
-      },
-    };
+    // Simulate legacy rows and a service that loses short sections.
+    const bySection = sectionService(service).memoryClient;
     const first = await sync(projects, bySection);
     writeFileSync(join(store, "fact.md"), `${kept}\n\n## B\nport 5`, "utf-8");
 
@@ -669,27 +893,6 @@ describe("stale file versions", () => {
   describe("text that two files share", () => {
     const part = (title: string, label: string) => `## ${title}\n${long(label)}`;
     const shared = part("S", "shared fact");
-
-    /** Like the real service: one row per section, and identical text keeps only its first row. */
-    function sectionService() {
-      const service = fakeService();
-      const memoryClient: MemoryMcpClient = {
-        ...service.memoryClient,
-        memoryIngest: async ({ directoryPath, tags }) => {
-          for (const name of readdirSync(directoryPath).sort()) {
-            const source = join(directoryPath, name);
-            for (const section of readFileSync(source, "utf-8").split(/^(?=## )/mu)) {
-              const content = section.trim();
-              if (content.length >= 100 && !service.rows.has(content)) {
-                service.rows.set(content, { id: content, content, tags, metadata: { source } });
-              }
-            }
-          }
-          return { chunksStored: service.rows.size };
-        },
-      };
-      return { rows: service.rows, memoryClient };
-    }
 
     it("keeps a row another file of the store still holds, and stays current", async () => {
       const projects = join(fixtureRoot(), "projects");
@@ -747,8 +950,8 @@ describe("stale file versions", () => {
       const { projects, beta, service, first } = await twoStores();
       const vanishing: MemoryMcpClient = {
         ...service.memoryClient,
-        memoryIngest: async (options) => {
-          const stored = await service.memoryClient.memoryIngest(options);
+        memoryStore: async (...args) => {
+          const stored = await service.memoryClient.memoryStore(...args);
           rmSync(join(beta, "b.md"), { force: true });
           return stored;
         },
@@ -793,9 +996,9 @@ describe("stale file versions", () => {
       ledger: first.ledger,
       client: {
         ...service.memoryClient,
-        memoryIngest: async (options) => {
+        memoryStore: async (...args) => {
           await attempt();
-          return service.memoryClient.memoryIngest(options);
+          return service.memoryClient.memoryStore(...args);
         },
       },
       writeLedger: () => undefined,
@@ -808,7 +1011,7 @@ describe("stale file versions", () => {
 
   it("shows what a dry run would delete without writing", async () => {
     const { projects, service, first } = await edited({ "fact.md": long("alpha v1") });
-    const ingest = vi.spyOn(service.memoryClient, "memoryIngest");
+    const save = vi.spyOn(service.memoryClient, "memoryStore");
 
     const result = await syncClaudeProjectMemories({
       projectsDir: projects,
@@ -818,7 +1021,7 @@ describe("stale file versions", () => {
     });
 
     expect(result.results[0]?.wouldDelete).toEqual([`fact.md: ${long("alpha v1")}`]);
-    expect(ingest).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
     expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
   });
 
@@ -1225,18 +1428,18 @@ describe("stale file versions", () => {
       writeProjectMemorySyncLedger(old);
     }
     const beta = writeStore(projects, "-proj-beta", { "copy.md": shared });
-    // What is on disk at the first ingest is all that a killed run leaves.
+    // What is on disk at the first save is all that a killed run leaves.
     let atStop: ProjectMemorySyncLedger | undefined;
     const stopping: MemoryMcpClient = {
       ...service.memoryClient,
-      memoryIngest: async (options) => {
+      memoryStore: async (...args) => {
         atStop ??= readProjectMemorySyncLedger() ?? {
           version: 1,
           lastAttemptedAt: new Date(0).toISOString(),
           status: "degraded",
           stores: {},
         };
-        return service.memoryClient.memoryIngest(options);
+        return service.memoryClient.memoryStore(...args);
       },
     };
     await syncClaudeProjectMemories({ projectsDir: projects, client: stopping, force: true });
@@ -1473,7 +1676,7 @@ describe("stale file versions", () => {
       "gone.md": long("removed later"),
     });
     rmSync(join(store, "gone.md"));
-    const rejecting = { ...service.memoryClient, memoryIngest: async () => ({ chunksStored: 0 }) };
+    const rejecting = { ...service.memoryClient, memoryStore: async () => undefined };
 
     const second = await sync(projects, rejecting, first.ledger);
 

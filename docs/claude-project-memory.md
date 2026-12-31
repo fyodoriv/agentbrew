@@ -4,7 +4,7 @@ The [README](../README.md#claude-project-memory-bridge) has the short version.
 
 Claude Code keeps durable project facts in
 `~/.claude/projects/<project>/memory/*.md`. Run
-`agentbrew memory sync-projects` to ingest populated stores through the same
+`agentbrew memory sync-projects` to save changed notes through the same
 session-aware Streamable HTTP client that AgentBrew uses for pack operations.
 Each store is tagged `claude-project-memory` and `project:<slug>`, so all
 primary agents search the same managed daemon while Claude remains the only
@@ -16,9 +16,24 @@ that carry both project-memory tags and record that file's full source path.
 This also works when you remove the last file and leave its memory folder in
 place. Sync keeps the rows if the whole folder is missing.
 
-The service drops sections under its minimum size and can reject small edits
-as duplicates within a day of the last save. Sync keeps old rows for those
-edits and retries later.
+Sync sends note text only to a memory service on this machine. It checks
+`tools/list` once before saving. If `memory_store` is missing, sync reports
+the problem once, exits with an error and leaves the stores pending.
+AgentBrew reads the files itself. The HTTP service does not need file access.
+
+Sync splits notes at headings and paragraphs, cutting long passages into
+pieces of at most 2,000 characters. Each reference carries its full source
+path and position. A conversation ID lets small edits through the similarity
+filter. Sync turns off fact extraction. The service ignores case and outer
+whitespace when comparing pieces, so a case-only edit keeps the original row.
+Sync confirms a duplicate only if it finds a matching row that will stay.
+When edits shift piece boundaries, sync removes obsolete rows only after
+the remaining rows cover every current piece. Otherwise the store waits.
+
+A readable blank file with no saved rows is current. If an edit leaves the
+file blank, sync keeps its old rows and reports why the file is pending.
+An unreadable file also stays pending until sync can read it.
+
 The service keeps one row for identical text. So the sync keeps an old row while
 any current memory file or linked file, in any store, still holds its text.
 If a current file or link cannot be read, sync keeps the rows. Before each
@@ -68,9 +83,9 @@ is stopped partway: the ledger records it before the first service call. A folde
 removed before that is not detected.
 
 Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
-after an upgrade rechecks each store. It can ingest large stores and recover
+after an upgrade rechecks each store. It can save large stores and recover
 files that older syncs missed. Use `--force` for a full
-re-ingest on demand. Each new record also carries a stable
+resend on demand. Each new record also carries a stable
 `project-source:sha256:…` tag. The readable
 `project:<slug>` tag remains a hint and can collide. Recall remains global by
 default; callers can use the source tag when they intentionally need a

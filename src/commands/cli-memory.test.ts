@@ -624,11 +624,11 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
-  it("exits nonzero with the tool text when memory_ingest reports a tool error", async () => {
+  it("exits nonzero with the tool text when memory_store reports a tool error", async () => {
     vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
-      stores: 1,
+      stores: 2,
       synced: 0,
-      skipped: 1,
+      skipped: 2,
       unchanged: 0,
       status: "degraded",
       results: [
@@ -637,8 +637,9 @@ describe("registerMemoryCommands", () => {
           files: 1,
           status: "skipped",
           detail: "tool-error",
-          error: "memory_ingest failed: embedding model failed to load",
+          error: "memory_store failed: embedding model failed to load",
         },
+        { slug: "pending", files: 1, status: "skipped", detail: "tool-error" },
       ],
     });
 
@@ -646,10 +647,34 @@ describe("registerMemoryCommands", () => {
     await program.parseAsync(["node", "test", "memory", "sync-projects"]);
 
     expect(console.log).toHaveBeenCalledWith(
-      "memory-sync: broken — failed: memory_ingest failed: embedding model failed to load",
+      "memory-sync: broken — failed: memory_store failed: embedding model failed to load",
     );
-    expect(console.log).toHaveBeenCalledWith("memory-sync: 0/1 stores synced (1 failed)");
+    expect(console.log).toHaveBeenCalledWith("memory-sync: 0/2 stores synced (2 failed)");
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("pending — failed"));
     expect(process.exitCode).toBe(1);
+  });
+
+  it("explains blank and unreadable notes while keeping their filenames", async () => {
+    vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
+      stores: 1,
+      synced: 0,
+      skipped: 1,
+      unchanged: 0,
+      status: "degraded",
+      results: [
+        {
+          slug: "alpha",
+          files: 2,
+          status: "skipped",
+          detail: "not-saved",
+          unsaved: ["a.md", "b.md"],
+          unsavedReasons: { "a.md": "blank file, old rows kept", "b.md": "could not read file" },
+        },
+      ],
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "sync-projects"]);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("a.md (blank file, old rows kept)"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("b.md (could not read file)"));
   });
 
   it("checks project-memory freshness without ingesting", async () => {

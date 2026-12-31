@@ -47,15 +47,6 @@ describe("memory MCP client response parsing", () => {
     });
 
     await client.tagMatch(["repo-docs", "repo:example"], true);
-    await client.memoryIngest({
-      directoryPath: "/tmp/claude-project/memory",
-      fileExtensions: ["md"],
-      maxFiles: 102,
-      recursive: false,
-      memoryType: "reference",
-      chunkSize: 2_000,
-      tags: ["claude-project-memory", "project:example"],
-    });
     await client.memoryStore("hello", ["pack:test"], "conversation-1");
     await client.memoryUpdate("old-hash", "updated", ["pack:test"]);
     await client.memoryDelete("old-hash");
@@ -68,18 +59,6 @@ describe("memory MCP client response parsing", () => {
           tag_match: "all",
           page: 1,
           page_size: 100,
-        },
-      },
-      {
-        name: "memory_ingest",
-        arguments: {
-          directory_path: "/tmp/claude-project/memory",
-          file_extensions: ["md"],
-          max_files: 102,
-          recursive: false,
-          memory_type: "reference",
-          chunk_size: 2_000,
-          tags: ["claude-project-memory", "project:example"],
         },
       },
       {
@@ -254,20 +233,6 @@ describe("memory MCP client response parsing", () => {
       },
     });
   });
-
-  it("reads structured and text memory_ingest chunk counts", async () => {
-    const { parseMemoryIngestResult } = await import("./mcp-client.js");
-
-    expect(parseMemoryIngestResult({ structuredContent: { chunks_stored: 7 } })).toEqual({ chunksStored: 7 });
-    expect(
-      parseMemoryIngestResult({
-        content: [{ type: "text", text: "Files processed: 2/2; 3 new chunks" }],
-      }),
-    ).toEqual({ chunksStored: 3 });
-    expect(parseMemoryIngestResult({ content: [{ type: "text", text: "Files processed: 1/1" }] })).toEqual({
-      chunksStored: 0,
-    });
-  });
 });
 
 function toolErrorResponse(text: string): Response {
@@ -278,24 +243,12 @@ function toolErrorResponse(text: string): Response {
 }
 
 describe("memory MCP client tool errors (isError)", () => {
-  const ingestOptions = {
-    directoryPath: "/tmp/claude-project/memory",
-    fileExtensions: ["md"],
-    recursive: false,
-    memoryType: "reference",
-    chunkSize: 2_000,
-    tags: ["claude-project-memory"],
-  };
-
   it("throws the tool text from every write call when the result has isError: true", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const client = createFetchMemoryMcpClient({
       fetchImpl: async () => toolErrorResponse("embedding model failed to load"),
     });
 
-    await expect(client.memoryIngest(ingestOptions)).rejects.toThrow(
-      "memory_ingest failed: embedding model failed to load",
-    );
     await expect(client.memoryStore("hello", ["pack:test"])).rejects.toThrow(
       "memory_store failed: embedding model failed to load",
     );
@@ -412,9 +365,6 @@ describe("memory MCP client tool errors (isError)", () => {
     ).rejects.toThrow("memory_update failed");
     await expect(answer("Error: database is locked").memoryDelete("live-id")).rejects.toThrow(
       "memory_delete failed: Error: database is locked",
-    );
-    await expect(answer("Error: Directory not found: /tmp/x").memoryIngest(ingestOptions)).rejects.toThrow(
-      "memory_ingest failed",
     );
   });
 

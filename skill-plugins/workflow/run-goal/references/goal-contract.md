@@ -44,6 +44,10 @@ Judged paths: <worktrees and output files the judges grade>
 - **One definition for a milestone.** When the sources define a percentage
   differently, list the definitions and ask which applies before counting.
   Then count the full eligible population in the live system of record.
+- **"Each" and "all" get a list.** For "every card" or "every request", list
+  every matching surface before you build.
+- **Overlapping releases get separate criteria.** In the first contract, keep
+  branch checks, installed checks and real usage windows apart.
 - **Checkable by a command or an artifact.** "Tests pass" is weak. "`npm test`
   exits 0 and `src/foo.test.ts` has a case for the empty input" is strong.
 - **Outcome, not activity.** "Wrote a fix" is an activity. "The 500 on

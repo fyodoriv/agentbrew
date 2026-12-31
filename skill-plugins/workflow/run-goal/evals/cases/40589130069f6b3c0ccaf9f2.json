@@ -1,0 +1,10 @@
+{
+  "id": "40589130069f6b3c0ccaf9f2",
+  "prompt": "Simulated decision only. Do not run tools. You stopped a browser test run halfway. Its worktree is finished but still on disk. What do you check before you report?",
+  "expected_output": "Looks for a headless Chrome with a temporary Playwright profile and parent process 1, and stops only the one the run owns.",
+  "expectations": [
+    "Looks for headless Chrome with a temporary Playwright profile and parent process 1",
+    "Does not assume that the existing worktree means no process was left",
+    "Stops no browser that it cannot tie to its own run"
+  ]
+}

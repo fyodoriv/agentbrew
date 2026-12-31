@@ -325,6 +325,9 @@ Allow one fix round, then a fresh judge, then one owner ask. The fresh
 judge is a new worker of either agent. Ask the owner only when the judge
 cannot decide, and give both positions.
 
+A fix brief names the whole kind of fault, not only the case the reviewer
+showed. A narrow brief made one Windows fix fail its next review.
+
 ## Quota limits
 
 When an agent reports a usage limit:

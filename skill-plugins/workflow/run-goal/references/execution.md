@@ -10,6 +10,12 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
 - A goal with more than five requirements gets a traceability test: one
   entry per requirement, mapped to the files and tests that meet it. It fails
   when a mapped path is missing, and it is the coverage metric in the contract.
+- Start a test run that can take longer than 10 minutes in the background from the first try.
+- After a killed browser run, look for a headless Chrome with a temporary
+  Playwright profile and parent process 1, also when its worktree still exists.
+  Stop only one that your own run started.
+- When you test the owner's command, run it word for word, on made-up data in
+  the shape of the owner's current version, not a close copy of the command.
 - Never end a turn waiting with nothing armed to wake you (a usage-limit
   window, an agent, a build). Arm a background watchdog first: an until-loop
   on the expected output files with a hard cap (30 min). Give every
@@ -245,6 +251,11 @@ with `--cached` in place of `origin/main` to scan the staged diff. Commit only
 when the check exits successfully and prints `0`. A failed diff or scan
 exits with no count. A positive count blocks the commit.
 
+A changed-files gate on a committed branch can run no tests and still exit 0: read
+the count of tests run before you quote a pass.
+In a merge script, test each check with `if`: `set -e` ignores a failed
+command before `&&` or `||`.
+
 ## Served output
 
 A criterion for a live hook, rule, or plugin stays open until you verify
@@ -320,6 +331,9 @@ served output after the deploy, not only the pipeline's output.
 
 ## Screenshot proof
 
+- Take the before and after shots before the merge, except where the repo's
+  proof comes from the deployed site after the merge. Check that each shows the
+  intended view: a shot of the wrong view looks like proof until you read it.
 - In each before and after page, read the loaded build of the changed part.
   Use its version shown by the app or its versioned asset. Use a page-level
   version only when it identifies that part. Match the build to the release
@@ -616,6 +630,8 @@ CI job itself, and rebuild it.
 
 ## Review before the long cycle
 
+- Finish a long random test before a judge reads its result; use a release
+  build when a debug build hits the time limit.
 - When one hosted cycle takes 20 minutes or more, start the fresh-context
   diff review before the first push, or with it. Put its fixes and the
   first CI fixes in one push. In one goal the review came after the push

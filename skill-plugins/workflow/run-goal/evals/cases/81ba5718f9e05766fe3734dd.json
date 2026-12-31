@@ -1,0 +1,10 @@
+{
+  "id": "81ba5718f9e05766fe3734dd",
+  "prompt": "Simulated decision only. Do not run tools. The goal is: show the price on every card, across two releases that overlap, and confirm it works in real use. Write the done criteria plan.",
+  "expected_output": "Lists every matching card surface before building, and keeps branch checks, installed checks and real usage windows as separate criteria.",
+  "expectations": [
+    "Lists each card surface by name, or names the command that finds them, before building",
+    "Keeps branch checks and installed checks as separate criteria",
+    "Gives the real usage window its own criterion"
+  ]
+}

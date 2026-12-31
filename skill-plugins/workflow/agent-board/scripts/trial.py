@@ -38,6 +38,7 @@ from board import (
     BoardError,
     board_dir,
     brief,
+    display_rows,
     has_secret,
     home,
     load_upstream,
@@ -431,12 +432,37 @@ def session_median(start: dt.datetime, end: dt.datetime) -> dict:
     return {"sessions": len(sessions), "median": statistics.median(sessions.values()) if sessions else None}
 
 
-def shown_chars(start: dt.datetime, end: dt.datetime) -> int:
-    records = jsonl_records(board_dir(), start, '"chars"')
-    return sum(record["chars"] for _, record in records if start <= parse_time(record["at"]) <= end)
+def display_stats(start: dt.datetime, end: dt.datetime) -> tuple[int, str, list]:
+    """Group shown text by UTC day. Damaged lines may have no usable date."""
+    daily = {}
+    starts = []
+    damaged = total = 0
+    for row in display_rows():
+        if row is None:
+            damaged += 1
+            continue
+        at = parse_time(row["at"])
+        if not start <= at <= end:
+            continue
+        day = at.astimezone(dt.timezone.utc).date()
+        stats = daily.setdefault(day, {"chats": set(), "looks": 0, "chars": 0})
+        stats["chats"].add(row["agent"])
+        stats["looks"] += 1
+        stats["chars"] += row["chars"]
+        total += row["chars"]
+        if row.get("start"):
+            starts.append((at, row))
+    days = [
+        f"{day} {s['looks'] / len(s['chats']):.2f} looks/chat, {s['chars'] // CHARS_PER_TOKEN} tokens"
+        for day, s in sorted(daily.items())
+    ]
+    summary = "; ".join(days) or "no looks"
+    if damaged:
+        summary += f" ({damaged} unreadable shown.jsonl row(s) in log)"
+    return total, summary, starts
 
 
-def shown_at_start(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime) -> int:
+def shown_at_start(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime, starts: list) -> int:
     """Useful posts that another session's start note showed within a day."""
     rows = conn.execute("SELECT id, author, kind, created_at FROM entries WHERE author <> ?", (SEEDER,))
     useful = {
@@ -445,8 +471,7 @@ def shown_at_start(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetim
         if row[2] != "answer" and start <= parse_time(row[3]) <= end and now() - parse_time(row[3]) >= dt.timedelta(1)
     }
     seen = set()
-    for _, record in jsonl_records(board_dir(), start, '"start"'):
-        at = parse_time(record["at"])
+    for at, record in starts:
         for entry in record.get("start", []):
             if entry in useful and record["agent"] != useful[entry][0] and at - useful[entry][1] < dt.timedelta(1):
                 seen.add(entry)
@@ -468,9 +493,13 @@ def measure(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime) -> d
         match = USED_RE.match(body)
         if match and authors.get(int(match.group(1)), author) != author:
             used.add((author, int(match.group(1))))
-    chars = shown_chars(start, end) + sum(len(body) for _, body, _ in posts)
-    shown = shown_at_start(conn, start, end)
-    return {"useful": useful, "read": read, "shown": shown, "used": len(used), "board_tokens": chars // CHARS_PER_TOKEN}
+    chars, daily, starts = display_stats(start, end)
+    chars += sum(len(body) for _, body, _ in posts)
+    shown = shown_at_start(conn, start, end, starts)
+    return {
+        "useful": useful, "read": read, "shown": shown, "used": len(used),
+        "board_tokens": chars // CHARS_PER_TOKEN, "daily": daily,
+    }
 
 
 def stored_secrets(conn: sqlite3.Connection) -> int:
@@ -637,6 +666,7 @@ def report() -> None:
                 + (f" = {share:.2%}" if share is not None else "")
                 + f"  [{verdict(share, (share or 0) <= 0.01, (share or 0) > 0.01, done)}; over 1% means remove]"
             )
+            print(f"  Looks per chat and tokens per day (UTC): {values['daily']}")
             print(f"  Secrets stored: {secrets}  [{verdict(secrets, secrets == 0, secrets > 0)}; one means remove]")
             print(median_line(state.get("baseline") or {}, sessions, done))
         print("\nCheck by hand: five used replies are real, and no post was obeyed as an order.")

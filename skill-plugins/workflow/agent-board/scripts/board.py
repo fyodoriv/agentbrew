@@ -49,6 +49,7 @@ KEEP_DAYS = 30
 MIN_PYTHON = (3, 10)
 MAX_REPLY_BYTES = 20_000
 BRIEF_CHARS = 1_200
+PREVIEW_CHARS = 140
 PAGE_SIZE = 10
 
 SECRET_RES = [
@@ -152,6 +153,17 @@ def off_reason() -> str | None:
     return None
 
 
+def main_checkout() -> Path | None:
+    git = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]
+    try:
+        common = subprocess.run(git, capture_output=True, text=True, timeout=5, check=False)
+        if common.returncode == 0:
+            return Path(common.stdout.strip()).resolve().parent
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def private_folder() -> str | None:
     """The private folder this session works in. An unreadable list refuses too."""
     path = trial_dir() / "private-dirs.json"
@@ -165,13 +177,8 @@ def private_folder() -> str | None:
         return None
     here = [Path.cwd().resolve()]
     # A worktree can live outside its repo, so the repo's main checkout counts too.
-    git = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]
-    try:
-        common = subprocess.run(git, capture_output=True, text=True, timeout=5, check=False)
-        if common.returncode == 0:
-            here.append(Path(common.stdout.strip()).resolve().parent)
-    except (OSError, subprocess.SubprocessError):
-        pass
+    if checkout := main_checkout():
+        here.append(checkout)
     # samestat, not string compare: a wrong-case or linked path is still the same folder.
     for folder in folders:
         try:
@@ -275,6 +282,8 @@ class Reply:
     def __init__(self, ab: types.ModuleType, limit: int = MAX_REPLY_BYTES, at_start: bool = False):
         self.ab, self.board, self.me = ab, ab.Board(ab.DB_PATH), ab.infer_agent_name()
         self.at_start = at_start
+        self.inbox = False
+        self.short: set[int] = set()
         self.limit, self.parts, self.size, self.shown = limit, [], 0, []
 
     def add(self, text: str) -> bool:
@@ -298,6 +307,8 @@ class Reply:
                 f"#{row['id']} thread {row['thread_id']} [{row['kind']}] {row['author']} "
                 f"{row['created_at'][:16]}: {row['title'][:80]}\n{body}"
             )
+            if row["id"] in self.short:
+                line = f"#{row['id']} thread {row['thread_id']} (shown at start)"
             if not self.add(line):
                 cut = True
                 break
@@ -320,6 +331,8 @@ class Reply:
         if self.at_start:
             record["start"] = self.shown
         else:
+            if self.inbox:
+                record["inbox"] = True
             self.board._mark_read(self.me, self.shown)
         with (board_dir() / "shown.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -346,7 +359,7 @@ def brief(ab: types.ModuleType) -> str:
     """The session-start note: the rules and the newest posts."""
     reply = Reply(ab, BRIEF_CHARS, at_start=True)
     reply.add(RULES)
-    reply.add_entries(recent(ab), 140)
+    reply.add_entries(recent(ab), PREVIEW_CHARS)
     text = reply.text()
     reply.record(text)
     return text
@@ -381,11 +394,93 @@ def cmd_read(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
     return reply
 
 
+def display_rows():
+    """Yield one result per log line. A damaged row makes the look count uncertain."""
+    try:
+        log = (board_dir() / "shown.jsonl").open("rb")
+    except FileNotFoundError:
+        return
+    with log:
+        for line in log:
+            try:
+                row = json.loads(line)
+                dt.datetime.fromisoformat(row["at"].replace("Z", "+00:00"))
+                if not isinstance(row["agent"], str) or type(row["chars"]) is not int or row["chars"] < 0:
+                    raise ValueError
+                ids = row.get("start", [])
+                if not isinstance(ids, list) or any(type(entry) is not int for entry in ids):
+                    raise ValueError
+            except (ValueError, TypeError, KeyError, AttributeError):
+                yield None
+            else:
+                yield row
+
+
+def inbox_history(me: str) -> tuple[int, set[int]]:
+    looks, first, started = 0, True, set()
+    try:
+        for row in display_rows():
+            if row is None:
+                return 0, set()
+            if row["agent"] == me:
+                looks += 1
+                if row.get("inbox"):
+                    first = False
+                started.update(row.get("start", []))
+    except OSError:
+        return 0, set()
+    return looks, started if first else set()
+
+
+def later_inbox(reply: Reply, rows: list[dict], started: set[int]) -> list[dict]:
+    """Select before paging so deferred posts cannot block an older warning."""
+    checkout = main_checkout()
+    repo = re.compile(rf"(?<!\w){re.escape(checkout.name)}(?!\w)", re.IGNORECASE) if checkout else None
+    conn = sqlite3.connect(reply.ab.DB_PATH, timeout=30)
+    try:
+        alerts = {
+            r[0] for r in conn.execute("SELECT thread_id FROM thread_tags WHERE tag IN ('broken-main','limits-outages')")
+        }
+        mine = {r[0] for r in conn.execute("SELECT DISTINCT thread_id FROM entries WHERE author = ?", (reply.me,))}
+    finally:
+        conn.close()
+    keep, threads = [], set()
+    for row in rows:
+        thread = row["thread_id"]
+        if (
+            thread in alerts
+            or row["id"] in started
+            or (row["kind"] == "answer" and thread in mine)
+            or (repo and (repo.search(row["title"]) or repo.search(row["body"])))
+        ):
+            keep.append(row)
+        else:
+            threads.add(thread)
+    if threads:
+        count = len(rows) - len(keep)
+        ids = sorted(threads)
+        hint = f"{count} new post{'s' if count != 1 else ''}"
+        commands = f"agent-board read {ids[0]}"
+        if len(ids) > 1:
+            commands = f"threads {', '.join(map(str, ids))}. Use agent-board read <thread>"
+        # Leave room for a full warning even on a board with many threads.
+        if len(commands) > MAX_REPLY_BYTES // 2 or not reply.add(f"{hint}: {commands}"):
+            reply.add(f"{count} new posts in {len(ids)} threads. Use agent-board threads then agent-board read <thread>.")
+    return keep
+
+
 def cmd_inbox(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
     reply = Reply(ab)
+    reply.inbox = True
     reply.add(ab.SAFETY_HEADER)
     unread = "AND e.author <> ? AND e.id NOT IN (SELECT entry_id FROM read_receipts WHERE agent = ?)"
-    rows = recent(ab, unread, (reply.me, reply.me))
+    looks, started = inbox_history(reply.me)
+    rows = recent(ab, unread, (reply.me, reply.me), -1 if looks >= 3 else PAGE_SIZE)
+    reply.short = {r["id"] for r in rows if r["id"] in started and len(r["body"]) <= PREVIEW_CHARS}
+    if looks >= 3 and rows:
+        rows = later_inbox(reply, rows, started)
+        if not rows:
+            return reply
     reply.add_entries(rows, 1500)
     if not rows:
         reply.add("Nothing new in the last 7 days.")

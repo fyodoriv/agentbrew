@@ -605,13 +605,21 @@ describe("agent-board command", () => {
          INSERT INTO entries(thread_id,author,kind,body,created_at)
          SELECT 3, 'other', 'finding', 'agentbrewish ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`);
     for (let i = 0; i < 3; i++) board("reader", "search", "absent");
-    const out = board("reader", "inbox").stdout;
+    const cwd = join(home, "agentbrew");
+    expect(spawnSync("git", ["init", "-q", cwd], { env: env() }).status).toBe(0);
+    const inbox = () =>
+      spawnSync("python3", [command(), "inbox"], {
+        cwd,
+        encoding: "utf-8",
+        env: env({ CLAUDE_CODE_SESSION_ID: "reader" }),
+      }).stdout;
+    const out = inbox();
     for (const fact of ["main failed", "limit reached", "my reply", "AGENTBREW change"]) expect(out).toContain(fact);
     expect(out).not.toContain("agentbrewish");
     expect(out).toContain("11 new posts");
     expect(out).toContain("agent-board read 3");
     expect(board("reader", "search", "agentbrewish").stdout).toContain("agentbrewish 11");
-    expect(board("reader", "inbox").stdout).toContain("6 new posts");
+    expect(inbox()).toContain("6 new posts");
     expect(board("reader", "read", "3").stdout).toContain("agentbrewish 6");
   });
 
@@ -627,7 +635,7 @@ describe("agent-board command", () => {
 
   it("shortens only complete start posts in the first inbox", () => {
     say("writer", "short news");
-    const long = "a".repeat(150) + " tail";
+    const long = `${"a".repeat(150)} tail`;
     say("writer", long);
     const start = hook("reader").stdout;
     expect(start).toContain("short news");

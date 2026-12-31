@@ -157,7 +157,7 @@ for raw in sys.stdin.buffer:
     place = row.get("placeId", "")
     if "placeId" in row and (not isinstance(place, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", place)):
         place = "!"  # Invalid IDs must never select the time fallback.
-    if place and row.get("event") == "Stop":
+    if row.get("event") == "Stop":
         place = "stop:" + place
     rows.append(((session, epoch), [ident, str(epoch), ts[:19] + "Z", hook, session,
                  clean(row.get("reason", "")), row["decision"],

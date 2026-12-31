@@ -22,7 +22,9 @@ readonly HOOK_ID="chat-facts"
 export HOOK_EVENT_NAME=Stop
 [ "${HOOK_BYPASS_CHAT_FACTS:-0}" != 1 ] || verdict_bypass "$HOOK_ID" "disabled"
 
-read_hook_stdin >/dev/null || true
+# log_decision reads INPUT in the sourced verdict library.
+# shellcheck disable=SC2034
+INPUT="$(read_hook_stdin)" || INPUT=""
 if [ "${CHAT_FACTS_FOREGROUND:-0}" = 1 ]; then
   hook_python -S "$lib/chat-facts.py" sweep || verdict_bypass "$HOOK_ID" "sweep failed"
 else

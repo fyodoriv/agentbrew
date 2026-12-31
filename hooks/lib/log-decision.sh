@@ -22,7 +22,7 @@
 #     "toolName": "Edit" | "Bash" | ... (when available),
 #     "event": "PreToolUse" | ... (when available),
 #     "latencyMs": int (when measurable),
-#     "placeId": "..." (optional call ID on block or would-block),
+#     "placeId": "..." (optional call ID on block, would-block or chat-facts allow),
 #     "sessionId": "..." (when known) }
 #
 # sessionId comes from HOOK_SESSION_ID, else from `.session_id` in the
@@ -130,6 +130,11 @@ __log_off() {
   [ -z "${HOOK_DECISIONS_LOG:-}" ] && [ -d "$__LOG_LIB_DIR/../checks" ]
 }
 
+# Chat facts records the completed turn on its successful Stop row.
+__log_needs_place() {
+  [[ "$2" == block || "$2" == would-block || ( "$1" == chat-facts && "$2" == allow ) ]]
+}
+
 # Append a decision to the log. All fields except hookId, decision, and
 # reason are optional; populated from env vars set by the calling hook
 # script (HOOK_TOOL_NAME, HOOK_EVENT_NAME, HOOK_LATENCY_MS).
@@ -149,17 +154,19 @@ log_decision() {
   # hook itself stays functional.
   local jq_bin="${DOTFILES_JQ:-$(command -v jq 2>/dev/null || true)}"
   local session_id="${HOOK_SESSION_ID:-}"
-  local place="" transcript="" meta="" session="" event="${HOOK_EVENT_NAME:-}"
+  local place="" stop="" transcript="" meta="" session="" event="${HOOK_EVENT_NAME:-}"
   if [ -n "${INPUT:-}" ] && [ -n "$jq_bin" ]; then
-    if [[ "$decision" == block || "$decision" == would-block ]]; then
+    if __log_needs_place "$hook_id" "$decision"; then
       # Reuse the session lookup for the UTC stamp to offset the tail read. Keep the path local to this invocation.
       meta="$("$jq_bin" -r '
         def field: if type == "string" and (test("[[:cntrl:]]") | not) then . else "" end;
         [(now | strftime("%Y-%m-%dT%H:%M:%S.000Z")), (.session_id | field),
          (if .hook_event_name == "Stop" then "" else (.tool_use_id | field | select(test("^[A-Za-z0-9_-]{1,256}\\z"))) // "" end),
+         (if .hook_event_name == "Stop" then "Stop" else "" end),
          (if .hook_event_name == "Stop" then .transcript_path | field else "" end)]
         | join("\u001f")' <<<"$INPUT" 2>/dev/null)" || meta=""
-      IFS=$'\037' read -r stamp session place transcript <<<"$meta" || true
+      IFS=$'\037' read -r stamp session place stop transcript <<<"$meta" || true
+      event="${stop:-$event}"
       session_id="${session_id:-$session}"
     elif [ -z "$session_id" ]; then
       session_id="$("$jq_bin" -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || true)"
@@ -169,7 +176,6 @@ log_decision() {
   # Redirect stderr first so a failed append cannot print a shell error.
   if [ -n "$jq_bin" ]; then
     if [[ "$transcript" == /* && -f "$transcript" ]]; then
-      event=Stop
       tail -c 65536 "$transcript" 2>/dev/null | __append_decision_row || true
     else
       __append_decision_row </dev/null || true
@@ -181,7 +187,7 @@ log_decision() {
   fi
 }
 
-# Use log_decision's locals. Only Stop blocks supply transcript bytes on stdin.
+# Use log_decision's locals. Only Stop events supply transcript bytes on stdin.
 __append_decision_row() {
   "$jq_bin" -Rnc \
     --arg timestamp "$timestamp" \

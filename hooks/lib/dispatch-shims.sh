@@ -107,7 +107,7 @@ __dispatch_escape() {
 log_decision() {
   local hook_id="$1" decision="$2" reason="${3:-}"
   local session_id="${HOOK_SESSION_ID:-}" place=""
-  if [[ "$decision" == block || "$decision" == would-block ]]; then
+  if __log_needs_place "$hook_id" "$decision"; then
     if [[ "${__HOOK_JSON_CACHE_EVENT:-}" == Stop || "${INPUT:-}" != "${__HOOK_JSON_CACHE_INPUT:-}" ]]; then
       __dispatch_lib_log_decision "$@"
       return

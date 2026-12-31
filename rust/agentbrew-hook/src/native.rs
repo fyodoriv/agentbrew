@@ -481,11 +481,11 @@ fn decision_place(cx: &Cx, event: &mut String) -> Option<String> {
     if text(input.get("hook_event_name")) != Some("Stop") {
         return text(input.get("tool_use_id")).and_then(checked_id).map(str::to_owned);
     }
+    *event = "Stop".into();
     let path = Path::new(text(input.get("transcript_path"))?);
     if !path.is_absolute() || !path.is_file() {
         return None;
     }
-    *event = "Stop".into();
     const LIMIT: u64 = 65536;
     let mut file = fs::File::open(path).ok()?;
     let offset = file.metadata().ok()?.len().saturating_sub(LIMIT);

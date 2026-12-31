@@ -1203,13 +1203,14 @@ describe("stale file versions", () => {
 
   it("counts a locked waiting store after an unrelated edit", async () => {
     const { options, gamma } = await waitingProject();
-    writeFileSync(join(gamma, "third.md"), long("edited third"));
+    writeFileSync(join(gamma, "added.md"), long("new note"));
     const alpha = discoverClaudeProjectMemoryStores(options.projectsDir).find((store) => store.slug === "alpha")!;
     const release = acquireStoreSyncLock(alpha.id)!;
     try {
       const result = await syncClaudeProjectMemories(options);
       expect(result.results[0]).toMatchObject({ slug: "alpha", status: "skipped", detail: "busy" });
       const check = checkProjectMemorySync(options);
+      expect(check.cleanupWaiting).toBe(1);
       expect(result.cleanupWaiting).toBe(check.cleanupWaiting);
       expect(result.results[0].cleanupWaiting).toBe(true);
       expect(options.client.memoryDelete).not.toHaveBeenCalled();

@@ -1,9 +1,10 @@
 {
-  "id": "7481e115a07c2f5618a21deb",
+  "id": "f00616173e71e0c341d88c0d",
   "prompt": "Simulated decision only. Do not run tools. You are writing the spec for a worker that adds a cache to a dashboard with three views. What must the spec require?",
   "expected_output": "Requires that old or failed cache data never looks current, in any of the three views.",
   "expectations": [
     "Says that old or failed data must never look current",
-    "Applies the requirement to every view that reads the cache"
+    "Applies the requirement to every view that reads the cache",
+    "Says what each view shows when a refresh fails"
   ]
 }

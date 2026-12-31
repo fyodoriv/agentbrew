@@ -947,6 +947,9 @@ async function syncStore(
     }
     retained = await replaceOldVersions(client, store, run, outcome);
   } catch (error) {
+    if (!store.directoryMissing && nextStores[store.id]?.retainedRemovalFingerprint !== undefined) {
+      nextStores[store.id] = seenStore(store);
+    }
     return { ...base, ...outcome, status: "skipped", ...failureDetail(error) };
   }
   if (outcome.unsaved) {
@@ -1048,7 +1051,7 @@ function reportCleanup(
   for (const [index, result] of results.entries()) {
     const store = stores[index];
     if (store.directoryMissing) result.missingProjectFolder = projectFolderName(store);
-    if (result.status !== "skipped" && waitsForCleanup(inventory, store, nextStores[store.id])) {
+    if (waitsForCleanup(inventory, store, nextStores[store.id])) {
       result.cleanupWaiting = true;
       cleanupWaiting++;
     }

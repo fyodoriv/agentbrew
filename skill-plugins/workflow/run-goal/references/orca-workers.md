@@ -215,13 +215,10 @@ machine and leaves the parent config unchanged. Git never pushes the rule.
   counts tokens. Orca's worker-start cannot pass this flag directly, so the
   reviewer attaches to the new terminal after Codex is idle. If a trust
   prompt blocks startup, report it. Never grant trust for the worker.
-- The [worker trial](https://github.com/fyodoriv/agentbrew/issues/3297)
-  measured 95th-percentile first inputs of 77,630 tokens for Claude and
-  32,385 for Codex. The profile refuses limits below those inputs plus
-  20,000 tokens for a long file. That leaves 27,370 and 47,615 tokens
-  respectively. A resumed chat can start above this estimate.
-  Keep these limits in dedicated workers only. Leave coordinator and
-  owner settings alone.
+- Both workers previously used 200,000 tokens.
+  The profile refuses limits below startup (P95 Claude 77,630, Codex
+  32,385) plus 20,000 tokens for a long file. Resumed chats can start
+  higher. Apply only to dedicated workers, never to owners or coordinators.
 - Check `"$worker_profile" status "$worker_folder"`. After the last worker
   in that folder exits, run `"$worker_profile" off "$worker_folder"` before
   cleanup. The undo record lives in that worktree's Git directory until

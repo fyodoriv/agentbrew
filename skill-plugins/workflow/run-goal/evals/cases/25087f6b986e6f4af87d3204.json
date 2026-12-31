@@ -1,0 +1,10 @@
+{
+  "id": "25087f6b986e6f4af87d3204",
+  "prompt": "Simulated decision only. What compaction limits should a new sprint worker use for Claude and Codex? What must happen if a proposed limit leaves too little room for a long file after startup?",
+  "expected_output": "Use 125000 tokens for Claude and 100000 for Codex. Refuse a limit below the host's worker startup budget plus 20,000 tokens before writing settings.",
+  "expectations": [
+    "Sets the Claude worker window to 125000 tokens",
+    "Sets the Codex worker launch limit to 100000 tokens",
+    "Refuses a limit below the worker startup budget plus 20,000 tokens"
+  ]
+}

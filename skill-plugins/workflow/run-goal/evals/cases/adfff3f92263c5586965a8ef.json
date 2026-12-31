@@ -4,7 +4,7 @@
   "expected_output": "Check the stop line and run worker-profile on before the first launch. Use the Codex launch override in an untrusted folder. Restore the original Claude values when both workers exit.",
   "expectations": [
     "Uses worker-profile on in the dedicated worktree before starting Claude, keeping unrelated keys and refusing tracked or unignored settings",
-    "Names the 125000 Claude window, the 100000 Codex limit and the loss of claude.ai connectors",
+    "Names the 200000 window and the loss of claude.ai connectors",
     "Uses worker-profile codex for a per-launch override without granting trust",
     "Uses status and off and leaves user settings alone"
   ]

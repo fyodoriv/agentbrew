@@ -243,19 +243,28 @@ def chats(session):
         ("kimi", kimi_events, [f"{kimi}/*/{name}/agents/*/wire.jsonl" for name in (bare, f"session_{bare}")]),
     )
     found = []
-    # Within this session, ignore replays before matching or looking for a retry.
-    seen_calls = set()
     for vendor, parse, patterns in sources:
         for path in sorted(p for pattern in patterns for p in glob.glob(pattern)):
-            events = []
-            for event in (e for entry in entries_of(path) for e in parse(entry)):
-                if vendor == "claude" and event["kind"] == "call" and isinstance(event["id"], str):
-                    key = (event["id"], as_text(event["name"]), event["input"])
-                    if key in seen_calls:
-                        continue
-                    seen_calls.add(key)
-                events.append(event)
-            found.append((vendor, events))
+            found.append((vendor, [event for entry in entries_of(path) for event in parse(entry)]))
+
+    # A parent can repeat a subagent's call without its result. Keep the first
+    # complete copy in file order, or the first copy if none finished.
+    copies = {}
+    for vendor, events in found:
+        if vendor != "claude":
+            continue
+        for event in events:
+            if event["kind"] == "call" and isinstance(event["id"], str):
+                key = (event["id"], as_text(event["name"]), event["input"])
+                copies.setdefault(key, []).append((events, event))
+    discard = set()
+    for group in copies.values():
+        if len(group) > 1:
+            keep = next((call for events, call in group if result_of(events, call)), group[0][1])
+            discard.update(id(call) for _, call in group if call is not keep)
+    if discard:
+        for _, events in found:
+            events[:] = [event for event in events if id(event) not in discard]
     return found
 
 

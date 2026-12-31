@@ -7805,6 +7805,53 @@ hfb_quiet_chat() { # session, seconds of each call...
   [ "$(hfb_marked wrong judge:claude)" -eq 1 ]
 }
 
+hfb_call_copies() { # which files have a result: subagent, both or neither
+  hfb_judge_fixture
+  local project="$HOME/.claude/projects/p"
+  local sub="$project/s1/subagents"
+  mkdir -p "$sub"
+  hfb_audit "detached-start-needs-watch 2026-11-28 2026-12-04"
+  hfb_transcript MAIN-NEXT
+  sed 's/MAIN-NEXT/SUBAGENT-NEXT/' "$project/s1.jsonl" >"$sub/worker.jsonl"
+  if [ "$1" != both ]; then
+    sed -i.bak '3,$d' "$project/s1.jsonl"
+  fi
+  if [ "$1" = neither ]; then
+    # A result in a different file or after another prompt cannot finish either copy.
+    sed -n '3p' "$sub/worker.jsonl" >"$sub/orphan.jsonl"
+    jq -cs '.[0],.[1],.[0],.[2]' "$sub/worker.jsonl" >"$T/later-turn"
+    cp "$T/later-turn" "$sub/worker.jsonl"
+  fi
+  hfb_row 2026-12-01T10:00:00Z detached-start-needs-watch s1 block check Bash "${2-t1}"
+  hfb judge detached-start-needs-watch
+}
+
+@test "hook false blocks: a call ID keeps the subagent copy with its refusal" {
+  hfb_call_copies subagent
+  [ "$status" -eq 0 ]
+  grep -q SUBAGENT-NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: a legacy refusal stays with its subagent call" {
+  hfb_call_copies subagent ""
+  [ "$status" -eq 0 ]
+  grep -q SUBAGENT-NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: two complete copies count once and the first wins" {
+  hfb_call_copies both
+  [ "$status" -eq 0 ]
+  grep -q MAIN-NEXT "$T/sent-claude"
+  ! grep -q SUBAGENT-NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: unfinished copies cannot borrow another result" {
+  hfb_call_copies neither
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not-judged, missing-result"* ]]
+  [ ! -e "$T/sent-claude" ]
+}
+
 @test "hook false blocks: a refusal without a result cannot use a sibling" {
   hfb_judge_fixture
   local hook=detached-start-needs-watch

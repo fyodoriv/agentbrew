@@ -20,9 +20,8 @@ export function forgetMissingCommand(projectFolder: string): string {
   return `agentbrew memory sync-projects --forget-missing='${projectFolder.replaceAll("'", `'\\''`)}'`;
 }
 
-/** The doctor's one line while missing folders pause cleanup. */
-export function pausedCleanupLine(count: number): string {
-  return `cleanup paused, missing project folders: ${count}. Restore them, or if gone for good run ${FORGET_ALL_MISSING_COMMAND} (add --dry-run to list them; ${FORGET_MISSING_WARNING})`;
+export function waitingCleanupLine(saved: number, missing: number): string {
+  return `${saved} saved, cleanup of old copies waits for ${missing} missing folder${missing === 1 ? "" : "s"}.`;
 }
 
 const SHOWN_MISSING_FOLDERS = 3;

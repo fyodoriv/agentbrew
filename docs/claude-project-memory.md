@@ -43,8 +43,12 @@ next run. When the project file tree changes, sync rechecks shared rows from
 edited or removed files. It drops a row once the last copy disappears.
 `sync-projects --dry-run` shows the likely deletes without writing the ledger.
 
-A known missing memory folder pauses cleanup in all projects. The same applies
-when the whole project folder is moved or deleted. Restore the folder if it may
+A missing memory folder that held notes or links pauses cleanup in all
+projects. This also applies when its whole project folder moves or disappears.
+Sync still confirms new notes and records their progress. It keeps old copies
+and retries cleanup when the missing folder returns or you forget it, even
+if no notes changed. A piece that sync cannot confirm stays `not-saved` with
+a reason. Restore the folder if it may
 still hold text you need. If it is gone for good, run
 `agentbrew memory sync-projects --forget-missing=<project-folder>`. Use the
 exact folder name under `~/.claude/projects` that used to contain `memory`.
@@ -68,12 +72,15 @@ of such a root loses its protection.
 Sync skips project folders that are symbolic links. A known project
 replaced by a link pauses cleanup too, whether the link works or not.
 
-`--check` and a `--quiet` run count the missing folders, print the command for up
-to three, and name the command for all. `agentbrew memory doctor` prints the count
-and the command for all. The `SessionEnd` hook
-discards its output, so use one of those to see them. A deleted project folder
-whose `memory` folder held no `.md` file or link does not pause cleanup.
-Removing only an empty `memory` folder still does.
+`sync-projects`, `--check` and `memory doctor` show how many projects are saved
+with cleanup waiting. The missing project itself still needs attention.
+The cleanup note names missing folders and gives recovery commands for up to
+three, plus the command for all. The JSON reports give the saved count in
+`cleanupWaiting` when cleanup waits. The `SessionEnd` hook discards its output.
+
+Removing an empty `memory` folder or its parent does not pause cleanup.
+Sync marks it empty when it sees no Markdown files or links. For older entries
+without that mark, both the file count and saved piece count must be zero.
 
 Sync detects a missing project folder only for stores under the current projects
 root. The ledger keeps the entries of other roots, so switching roots loses

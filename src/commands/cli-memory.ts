@@ -55,6 +55,7 @@ import {
   FORGET_OTHER_ROOTS_WARNING,
   forgetMissingCommand,
   missingFoldersAdvice,
+  waitingCleanupLine,
 } from "../memory/project-sync-rows.js";
 import {
   writeProjectMemorySyncErrorReceipt,
@@ -129,7 +130,13 @@ interface ProjectMemorySyncCommandOptions {
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
   if (result.status === "drifted") reportFinding();
   if (options.json) {
-    printJson({ ...result, daemonHealth: "unchecked" });
+    const forgetCommands = result.missingFolders?.map(forgetMissingCommand);
+    printJson({
+      ...result,
+      daemonHealth: "unchecked",
+      forgetCommands,
+      forgetWarning: forgetCommands && FORGET_MISSING_WARNING,
+    });
     return;
   }
   if (result.status === "none") {
@@ -138,6 +145,9 @@ function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: Proj
     console.log(`memory-sync: ${result.stale}/${result.stores} stores need sync`);
   } else {
     console.log(`memory-sync: ${result.stores} stores up to date`);
+  }
+  if (result.cleanupWaiting && result.missingFolders) {
+    console.log(`memory-sync: ${waitingCleanupLine(result.cleanupWaiting, result.missingFolders.length)}`);
   }
   if (result.missingFolders) console.log(`memory-sync: ${missingFoldersAdvice(result.missingFolders)}`);
   console.log("memory-sync: offline freshness check (daemon health unchecked)");
@@ -198,11 +208,12 @@ function presentOldRowCounts(result: ProjectMemorySyncResult, dryRun: boolean | 
 
 /** A quiet run skips the per-store lines, but must still say why cleanup is paused. */
 function presentProjectMemoryStores(result: ProjectMemorySyncResult, quiet: boolean | undefined): void {
+  const folders = result.results.flatMap((store) => store.missingProjectFolder ?? []);
+  if (result.cleanupWaiting) console.log(`memory-sync: ${waitingCleanupLine(result.cleanupWaiting, folders.length)}`);
   if (!quiet) {
     for (const store of result.results) presentProjectMemoryStore(store);
     return;
   }
-  const folders = result.results.flatMap((store) => store.missingProjectFolder ?? []);
   if (folders.length > 0) console.log(`memory-sync: ${missingFoldersAdvice(folders)}`);
 }
 
@@ -225,12 +236,16 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
   const unavailable = result.results.filter(
     (store) => store.status === "skipped" && store.detail === "daemon-unavailable",
   ).length;
-  const waiting = result.skipped - unavailable - toolErrors.length;
+  const missing = result.results.filter(
+    (store) => store.status === "skipped" && store.detail === "directory-missing",
+  ).length;
+  const waiting = result.skipped - unavailable - toolErrors.length - missing;
+  const absent = missing ? ` (${missing} missing)` : "";
   const pending = waiting > 0 ? ` (${waiting} not confirmed or busy, will retry)` : "";
   const skipped = unavailable > 0 ? ` (${unavailable} skipped — daemon unavailable)` : "";
   const failed = toolErrors.length > 0 ? ` (${toolErrors.length} failed)` : "";
   console.log(
-    `memory-sync: ${result.synced}/${result.stores} stores ${action}${unchanged}${skipped}${pending}${failed}`,
+    `memory-sync: ${result.synced}/${result.stores} stores ${action}${unchanged}${skipped}${absent}${pending}${failed}`,
   );
   presentOldRowCounts(result, options.dryRun);
   for (const store of toolErrors) {

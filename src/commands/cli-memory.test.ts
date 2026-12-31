@@ -720,17 +720,36 @@ describe("registerMemoryCommands", () => {
     expect(forgetMissingProjectMemoryStore).not.toHaveBeenCalled();
   });
 
+  it("reports waiting cleanup and recovery in offline JSON", async () => {
+    vi.mocked(checkProjectMemorySync).mockReturnValueOnce({
+      stores: 2,
+      stale: 1,
+      status: "drifted",
+      cleanupWaiting: 1,
+      missingFolders: ["beta"],
+    });
+    takeFinding();
+    await buildProgram().parseAsync(["node", "test", "memory", "sync-projects", "--check", "--json"]);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"cleanupWaiting": 1'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("--forget-missing='beta'"));
+    takeFinding();
+  });
+
   it("names the missing folder count and the command in --check", async () => {
     vi.mocked(checkProjectMemorySync).mockReturnValueOnce({
       stores: 2,
       stale: 1,
       status: "drifted",
+      cleanupWaiting: 1,
       missingFolders: ["-proj-beta", "-proj-c", "-proj-d", "-proj-e"],
     });
     takeFinding();
 
     await buildProgram().parseAsync(["node", "test", "memory", "sync-projects", "--check"]);
 
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining("1 saved, cleanup of old copies waits for 4 missing folders"),
+    );
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("missing project folders: 4"));
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("and 1 more"));
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("--forget-missing='-proj-beta'"));
@@ -756,12 +775,14 @@ describe("registerMemoryCommands", () => {
 
   it("names the missing folder and the command in a quiet run", async () => {
     vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
-      stores: 1,
-      synced: 0,
+      stores: 2,
+      synced: 1,
+      cleanupWaiting: 1,
       skipped: 1,
       unchanged: 0,
       status: "degraded",
       results: [
+        { slug: "alpha", files: 1, status: "synced", cleanupWaiting: true },
         {
           slug: "proj-beta",
           files: 0,
@@ -774,6 +795,9 @@ describe("registerMemoryCommands", () => {
 
     await buildProgram().parseAsync(["node", "test", "memory", "sync-projects", "--quiet"]);
 
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining("1 saved, cleanup of old copies waits for 1 missing folder"),
+    );
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("--forget-missing='-proj-beta'"));
   });
 

@@ -1109,10 +1109,12 @@ describe("stale file versions", () => {
     rmSync(beta, { recursive: true });
     writeFileSync(join(alpha, "fact.md"), "a".repeat(2400));
     const save = memoryClient.memoryStore;
-    memoryClient.memoryStore = async (...args) => args[3]?.position ? "lost" : save(...args);
+    memoryClient.memoryStore = async (...args) => (args[3]?.position ? "lost" : save(...args));
     const next = await sync(projectsDir, memoryClient, ledger);
     expect(next.result.results[0]).toMatchObject({
-      status: "skipped", detail: "not-saved", unsavedReasons: { "fact.md": "could not confirm saved text" },
+      status: "skipped",
+      detail: "not-saved",
+      unsavedReasons: { "fact.md": "could not confirm saved text" },
     });
     expect(memoryClient.memoryDelete).not.toHaveBeenCalled();
     expect(checkProjectMemorySync({ projectsDir, ledger: next.ledger }).stale).toBe(2);
@@ -1127,14 +1129,21 @@ describe("stale file versions", () => {
     rmSync(beta, { recursive: true });
     writeFileSync(join(alpha, "fact.md"), long("replacement"));
     const options = { projectsDir, ledger, client: memoryClient };
-    await syncClaudeProjectMemories({ ...options, writeLedger: () => { throw new Error("interrupted"); } });
+    await syncClaudeProjectMemories({
+      ...options,
+      writeLedger: () => {
+        throw new Error("interrupted");
+      },
+    });
     expect(contents(rows)).toEqual([long("old"), long("other"), long("replacement")].sort());
     const retry = await sync(projectsDir, memoryClient, ledger);
     expect(retry.result).toMatchObject({ synced: 1, cleanupWaiting: 1 });
     const next = await sync(projectsDir, memoryClient, retry.ledger);
     expect(next.result).toMatchObject({ unchanged: 1, cleanupWaiting: 1 });
     expect(checkProjectMemorySync({ projectsDir, ledger: next.ledger })).toMatchObject({
-      stale: 1, cleanupWaiting: 1, missingFolders: ["beta"],
+      stale: 1,
+      cleanupWaiting: 1,
+      missingFolders: ["beta"],
     });
     expect(memoryClient.memoryDelete).not.toHaveBeenCalled();
     writeStore(projectsDir, "beta", {});

@@ -50,6 +50,7 @@ export interface ProjectMemorySyncStoreResult {
   files: number;
   status: ProjectMemorySyncStoreStatus;
   chunksStored?: number;
+  cleanupWaiting?: true;
   detail?: "daemon-unavailable" | "tool-error" | "not-saved" | "busy" | "directory-missing";
   /** Exact Claude project folder name for the missing-store recovery command. */
   missingProjectFolder?: string;
@@ -68,6 +69,7 @@ export interface ProjectMemorySyncStoreResult {
 
 export interface ProjectMemorySyncResult {
   stores: number;
+  cleanupWaiting?: number;
   synced: number;
   skipped: number;
   unchanged: number;
@@ -77,6 +79,7 @@ export interface ProjectMemorySyncResult {
 
 export interface ProjectMemorySyncCheck {
   stores: number;
+  cleanupWaiting?: number;
   stale: number;
   status: "none" | "ok" | "drifted";
   lastSuccessfulAt?: string;
@@ -161,6 +164,15 @@ function isGoneProjectFolder(path: string): boolean {
   }
 }
 
+function knownEmpty(entry: LedgerStore): boolean {
+  return entry.empty === true || (entry.fileCount === 0 && entry.chunksStored === 0);
+}
+
+/** Include links in ledger counts so a links-only store never looks like an empty legacy entry. */
+function ledgerFileCount(store: ClaudeProjectMemoryStore): number {
+  return store.fileCount + store.linkedFilenames.length;
+}
+
 /**
  * Known stores whose whole project folder is gone. Another root's stores never
  * block cleanup here.
@@ -170,9 +182,9 @@ function missingProjectStores(
   prior: ProjectMemorySyncLedger["stores"] = {},
 ): ClaudeProjectMemoryStore[] {
   return Object.entries(prior).flatMap(([id, entry]) => {
-    const { projectFolder, empty } = entry;
+    const { projectFolder } = entry;
     // A store with no `.md` entry relies on no row, so it never pauses cleanup.
-    if (!projectFolder || empty || !isStoreOfRoot(projectsDir, id, projectFolder)) return [];
+    if (!projectFolder || knownEmpty(entry) || !isStoreOfRoot(projectsDir, id, projectFolder)) return [];
     if (isOfOtherLiveRoot(projectsDir, entry)) return [];
     const directory = join(projectsDir, projectFolder, "memory");
     if (!isGoneProjectFolder(dirname(directory))) return [];
@@ -196,7 +208,7 @@ function missingProjectStores(
  * one the entry holds: an entry that still describes older files is never `empty`.
  */
 function ledgerIdentity(store: ClaudeProjectMemoryStore, fingerprint: string) {
-  const empty = store.fileCount + store.linkedFilenames.length === 0 && fingerprint === store.fingerprint;
+  const empty = ledgerFileCount(store) === 0 && fingerprint === store.fingerprint;
   return {
     projectFolder: projectFolderName(store),
     // A missing memory folder says nothing about what it held, or which root it was in.
@@ -221,6 +233,7 @@ function storeFingerprints(
 }
 
 interface StoreInventory {
+  missingFolders: string[];
   stores: ClaudeProjectMemoryStore[];
   complete: boolean;
   fingerprint: string;
@@ -266,7 +279,7 @@ function scanProjectMemoryStores(projectsDir: string, prior?: ProjectMemorySyncL
           continue;
         }
         const known = prior?.[id];
-        if (!known || isOfOtherLiveRoot(projectsDir, known)) continue;
+        if (!known || knownEmpty(known) || isOfOtherLiveRoot(projectsDir, known)) continue;
         complete = false;
         directoryMissing = true;
         entries = [];
@@ -301,12 +314,14 @@ function scanProjectMemoryStores(projectsDir: string, prior?: ProjectMemorySyncL
   } catch {
     complete = false;
   }
-  const tree = stores.flatMap(({ id, fingerprint: files, directory, linkedFilenames }) => [
+  // A missing store can return empty. Its return must wake retained files too.
+  const tree = stores.flatMap(({ id, fingerprint: files, directory, linkedFilenames, directoryMissing }) => [
     id,
-    files,
+    directoryMissing ? "missing" : files,
     ...linkedFilenames.map((name) => linkedFileFingerprint(join(directory, name))),
   ]);
-  return { stores, complete, fingerprint: fingerprint(tree) };
+  const missingFolders = stores.filter((store) => store.directoryMissing).map(projectFolderName);
+  return { stores, complete, missingFolders, fingerprint: fingerprint(tree) };
 }
 
 /** Discover populated Claude Code project-memory directories without reading their content. */
@@ -506,10 +521,14 @@ function storesToSync(
       !prior?.reconciled ||
       !prior.files ||
       prior.fingerprint !== store.fingerprint ||
-      prior.fileCount !== store.fileCount ||
+      prior.fileCount !== ledgerFileCount(store) ||
       (prior.retainedRemovalFingerprint !== undefined && prior.retainedRemovalFingerprint !== inventory.fingerprint)
     );
   });
+}
+
+function waitsForCleanup(inventory: StoreInventory, entry?: LedgerStore): boolean {
+  return inventory.missingFolders.length > 0 && entry?.retainedRemovalFingerprint === inventory.fingerprint;
 }
 
 function projectMemorySyncStatus(
@@ -520,9 +539,11 @@ function projectMemorySyncStatus(
   const { stores } = inventory;
   if (stores.length === 0) return { stores: 0, stale: 0, status: "none" };
   const stale = storesToSync(inventory, ledger, force).length;
-  const missingFolders = stores.filter((store) => store.directoryMissing).map(projectFolderName);
+  const { missingFolders } = inventory;
+  const cleanupWaiting = stores.filter((store) => waitsForCleanup(inventory, ledger?.stores[store.id])).length;
   return {
     ...(missingFolders.length > 0 ? { missingFolders } : {}),
+    ...(cleanupWaiting ? { cleanupWaiting } : {}),
     stores: stores.length,
     stale,
     status: stale === 0 ? "ok" : "drifted",
@@ -543,7 +564,7 @@ export function checkProjectMemorySync(
 function seenStore(store: ClaudeProjectMemoryStore): ProjectMemorySyncLedger["stores"][string] {
   return {
     fingerprint: "",
-    fileCount: store.fileCount,
+    fileCount: ledgerFileCount(store),
     lastSyncedAt: new Date(0).toISOString(),
     chunksStored: 0,
     projectFolder: projectFolderName(store),
@@ -572,8 +593,8 @@ function nextLedgerStores(
   for (const store of inventory.stores) {
     const prior = stores[store.id];
     // Named even when unchanged, so entries from before this check are covered too.
-    if (prior) stores[store.id] = { ...prior, ...ledgerIdentity(store, prior.fingerprint) };
-    else if (store.fileCount + store.linkedFilenames.length > 0) stores[store.id] = seenStore(store);
+    if (ledgerFileCount(store) > 0 && (!prior || knownEmpty(prior))) stores[store.id] = seenStore(store);
+    else if (prior) stores[store.id] = { ...prior, ...ledgerIdentity(store, prior.fingerprint) };
   }
   return stores;
 }
@@ -855,6 +876,8 @@ async function deleteUnusedRows(
   const candidates = plans.filter((plan) => plan.stale.length > 0);
   if (candidates.length === 0) return [];
 
+  // The new pieces are confirmed. Reuse retained file names to retry cleanup on a tree change.
+  if (run.inventory.missingFolders.length) return candidates.map((plan) => plan.name);
   const files = run.inventory.complete ? readKnownFiles(run.inventory.stores) : undefined;
   if (!files || !hasStableInventory(run)) {
     outcome.unsaved = [...new Set([...(outcome.unsaved ?? []), ...candidates.map((plan) => plan.name)])];
@@ -924,7 +947,7 @@ async function syncStore(
   for (const name of retained) delete files[fingerprint([name])];
   nextStores[store.id] = {
     fingerprint: store.fingerprint,
-    fileCount: store.fileCount,
+    fileCount: ledgerFileCount(store),
     files,
     reconciled: true,
     ...ledgerIdentity(store, store.fingerprint),
@@ -999,6 +1022,27 @@ function combineStoreResults(
   );
 }
 
+/** Include saved stores that did not need another write on this run. */
+function reportCleanup(
+  inventory: StoreInventory,
+  nextStores: ProjectMemorySyncLedger["stores"],
+  results: ProjectMemorySyncStoreResult[],
+): ProjectMemorySyncResult {
+  const { stores } = inventory;
+  let cleanupWaiting = 0;
+  for (const [index, result] of results.entries()) {
+    const store = stores[index];
+    if (store.directoryMissing) result.missingProjectFolder = projectFolderName(store);
+    if (result.status !== "skipped" && waitsForCleanup(inventory, nextStores[store.id])) {
+      result.cleanupWaiting = true;
+      cleanupWaiting++;
+    }
+  }
+  const result = resultFromStoreResults(stores, results);
+  if (cleanupWaiting) result.cleanupWaiting = cleanupWaiting;
+  return result;
+}
+
 function writeSyncEvidence(
   result: ProjectMemorySyncResult,
   previous: ProjectMemorySyncLedger | undefined,
@@ -1028,7 +1072,7 @@ function gainsProtection(
   next: ProjectMemorySyncLedger["stores"][string],
 ): boolean {
   if (!known) return true;
-  return (known.empty === true && !next.empty) || (!known.projectFolder && Boolean(next.projectFolder));
+  return (knownEmpty(known) && !knownEmpty(next)) || (!known.projectFolder && Boolean(next.projectFolder));
 }
 
 /**
@@ -1153,7 +1197,7 @@ export async function syncClaudeProjectMemories(
         : [];
     const skippedAsBusy = targets.filter((store) => !locked.includes(store));
     const results = combineStoreResults(stores, [...locked, ...skippedAsBusy], [...synced, ...busy]);
-    const result = resultFromStoreResults(stores, results);
+    const result = reportCleanup(inventory, nextStores, results);
     writeSyncEvidence(result, previous, nextStores, now, writeLedger);
     return result;
   } finally {

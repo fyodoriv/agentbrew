@@ -872,6 +872,25 @@ describe("stale file versions", () => {
     return { rows: service.rows, memoryClient };
   }
 
+  it("keeps split rows confirmed across unrelated file changes", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const sections = [`## A\n${long("first")}`, `## B\n${long("second")}`];
+    const store = writeStore(projects, "alpha", { "split.md": sections.join("\n\n") });
+    const { memoryClient, rows } = sectionService();
+    let { ledger } = await sync(projects, memoryClient);
+    expect(contents(rows)).toEqual(sections);
+
+    const other = long("unrelated");
+    for (const text of [other, `${other}\n`]) {
+      writeFileSync(join(store, "other.md"), text);
+      const next = await sync(projects, memoryClient, ledger);
+      expect(next.result.results[0].status).toBe("synced");
+      expect(next.result.results[0].unsaved).toBeUndefined();
+      expect(memoryClient.memoryDelete).not.toHaveBeenCalled();
+      ledger = next.ledger;
+    }
+  });
+
   it("deletes nothing when a shortened section is not in any saved row", async () => {
     const projects = join(fixtureRoot(), "projects");
     const kept = `## A\n${long("alpha")}`;

@@ -201,6 +201,10 @@ describe("memory doctor", () => {
     expect(report.ok).toBe(true);
     const cleanup = report.checks.filter((check) => check.name === "project_memory_cleanup");
     expect(cleanup).toEqual(detail ? [{ name: "project_memory_cleanup", ok: true, severity: "advisory", detail }] : []);
+    if (sync.missingFolders?.length) {
+      expect(cleanup[0]?.detail).toContain("--forget-missing='-proj-beta'");
+      expect(cleanup[0]?.detail).toContain("--forget-all-missing");
+    }
   });
 
   it("treats an explicitly disabled maintenance scheduler differently from an unloaded one", async () => {

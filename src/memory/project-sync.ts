@@ -18,6 +18,7 @@ import {
   isRowStillUsed,
   likelyOldRows,
   listStoreRows,
+  memoryPieceKey,
   readMemoryFile,
   type StoreRows,
   safeOldRows,
@@ -58,6 +59,7 @@ export interface ProjectMemorySyncStoreResult {
   notSure?: number;
   /** Changed files whose new text the service did not confirm. */
   unsaved?: string[];
+  unsavedReasons?: Record<string, string>;
   /** Dry run only: rows likely to be deleted, as `file: row ID`. */
   wouldDelete?: string[];
   /** The tool's error text when `detail` is `tool-error`. */
@@ -691,7 +693,10 @@ interface SyncRun {
   force: boolean;
 }
 
-type StoreOutcome = Pick<ProjectMemorySyncStoreResult, "chunksStored" | "deleted" | "notSure" | "unsaved">;
+type StoreOutcome = Pick<
+  ProjectMemorySyncStoreResult,
+  "chunksStored" | "deleted" | "notSure" | "unsaved" | "unsavedReasons"
+>;
 
 function readLinkedMemoryFile(directory: string, name: string): string | undefined {
   try {
@@ -742,25 +747,52 @@ async function saveChangedFiles(
   outcome: StoreOutcome,
 ) {
   const tags = [PROJECT_MEMORY_TAG, projectMemorySourceTag(store), projectMemoryLabelTag(store)];
-  const sent = new Map<string, string>();
-  const exactCopies: string[] = [];
+  const sent = new Map<string, { text: string; pieces: Set<string> }>();
+  const refused = new Set<string>();
   for (const name of changed) {
     const text = readMemoryFile(store.directory, name);
-    if (!text?.trim()) continue;
-    sent.set(name, text);
+    if (text === undefined) continue;
+    const pieces = new Set<string>();
+    sent.set(name, { text, pieces });
     const source = resolve(store.directory, name);
     let position = 0;
     for (const piece of notePieces(text)) {
-      if (!piece.trim()) continue;
+      const key = memoryPieceKey(piece);
+      if (!key) continue;
+      pieces.add(key);
       const id = await client.memoryStore(piece, tags, projectMemorySourceTag(store), {
         source,
         position: position++,
-        onExact: () => exactCopies.push(piece),
+        onExact: () => refused.add(key),
       });
       if (id) outcome.chunksStored = (outcome.chunksStored ?? 0) + 1;
     }
   }
-  return { sent, exactCopies };
+  return { sent, refused };
+}
+
+/** A duplicate reply is not proof. Look outside this store only for missing copies. */
+async function verifyOtherCopies(client: MemoryMcpClient, after: StoreRows, refused: Set<string>) {
+  const missing = new Set(refused);
+  const verified = new Set<string>();
+  if (!missing.size) return verified;
+  for (const rows of [...after.byFile.values(), ...after.removed.values()]) {
+    for (const row of rows) missing.delete(memoryPieceKey(row.content));
+  }
+  if (missing.size) {
+    for (const row of await client.tagMatch([PROJECT_MEMORY_TAG], true)) {
+      const key = memoryPieceKey(row.content);
+      if (missing.has(key) && row.tags.includes(PROJECT_MEMORY_TAG)) verified.add(key);
+    }
+  }
+  return verified;
+}
+
+function pendingReason(original: string | undefined, current: string | undefined) {
+  if (original === undefined || current === undefined) return "could not read file";
+  if (original !== current) return "file changed during sync";
+  if (!current.trim()) return "blank file, old rows kept";
+  return "could not confirm saved text";
 }
 
 /** Save first. A removed source needs no replacement, but its row may still serve another file. */
@@ -773,23 +805,31 @@ async function replaceOldVersions(
   const prior = run.nextStores[store.id];
   const changed = changedFiles(store, run.force ? undefined : prior);
   const before = await storeRows(client, store);
-  const { sent, exactCopies } = await saveChangedFiles(client, store, changed, outcome);
+  const { sent, refused } = await saveChangedFiles(client, store, changed, outcome);
   const after = changed.length > 0 ? await storeRows(client, store) : before;
+  const verified = await verifyOtherCopies(client, after, refused);
   const plans: FileCleanup[] = [];
-  const unsaved: string[] = [];
+  const reasons = new Map<string, string>();
   for (const name of changed) {
     const text = readMemoryFile(store.directory, name);
-    const shared = [...after.byFile, ...after.removed].flatMap(([file, rows]) => (file === name ? [] : rows));
+    const file = sent.get(name);
+    const shared = [...after.byFile, ...after.removed].flatMap(([other, rows]) => (other === name ? [] : rows));
     const stale =
-      text === undefined || sent.get(name) !== text
-        ? undefined
-        : safeOldRows(text, before.byFile.get(name) ?? [], after.byFile.get(name) ?? [], shared, exactCopies);
+      file && file.text === text
+        ? safeOldRows(file.pieces, before.byFile.get(name) ?? [], after.byFile.get(name) ?? [], shared, {
+            refused,
+            verified,
+          })
+        : undefined;
     if (stale) plans.push({ path: join(store.directory, name), name, stale });
-    else unsaved.push(name);
+    else reasons.set(name, pendingReason(file?.text, text));
   }
-  const notSure = after.notSure + unsaved.length;
+  const notSure = after.notSure + reasons.size;
   if (notSure > 0) outcome.notSure = notSure;
-  if (unsaved.length > 0) outcome.unsaved = unsaved;
+  if (reasons.size) {
+    outcome.unsaved = [...reasons.keys()];
+    outcome.unsavedReasons = Object.fromEntries(reasons);
+  }
   for (const [name, stale] of before.removed) {
     plans.push({ path: join(store.directory, name), name, stale, removed: true });
   }

@@ -153,46 +153,47 @@ function isCovered(section: string, contents: string[]): boolean {
   return section.slice(end).trim() === "";
 }
 
-/** Old rows whose text left the file, or now sits inside a newly saved row. */
-function oldVersionRows(text: string, before: FileRow[], after: FileRow[]): FileRow[] {
-  const current = normalize(text);
-  const oldIds = new Set(before.map((row) => row.id));
-  const added = after.filter((row) => !oldIds.has(row.id)).map((row) => normalize(row.content));
-  return before.filter((row) => {
-    const content = normalize(row.content);
-    return !current.includes(content) || added.some((next) => next !== content && next.includes(content));
-  });
+/** The service ignores case and outer whitespace when comparing entire pieces. */
+export function memoryPieceKey(text: string): string {
+  return text.trim().toLowerCase();
 }
 
-/**
- * The old rows of one file that are safe to delete, or undefined when some part
- * of its current text, short or long, would be in no remaining row. `shared` are
- * the rows of the store's other files: the service keeps one row for identical
- * text, so such a row can be the only saved copy of this file's text.
+/** Only current pieces and newly stored rows can replace this file's previous rows.
+ * Another file's copy stays protected by isRowStillUsed at deletion time.
  */
 export function safeOldRows(
-  text: string,
+  pieces: Set<string>,
   before: FileRow[],
   after: FileRow[],
   shared: FileRow[],
-  exactCopies: string[] = [],
+  copies: { refused: Set<string>; verified: Set<string> },
 ): FileRow[] | undefined {
-  const current = normalize(text);
-  if (current === "") return undefined;
-  const stale = oldVersionRows(text, before, after);
+  if (!pieces.size) return before.length || after.length ? undefined : [];
+  const stale = before.filter((row) => !pieces.has(memoryPieceKey(row.content)));
   const staleIds = new Set(stale.map((row) => row.id));
-  const remaining = [...after, ...shared].filter((row) => !staleIds.has(row.id)).map((row) => normalize(row.content));
-  return isCovered(current, [...remaining, ...exactCopies.map(normalize)].filter(Boolean)) ? stale : undefined;
+  const remaining = [...after, ...shared].filter((row) => !staleIds.has(row.id));
+  const keys = new Set(remaining.map((row) => memoryPieceKey(row.content)));
+  for (const piece of pieces) {
+    if (keys.has(piece)) continue;
+    if (copies.refused.has(piece)) {
+      if (!copies.verified.has(piece)) return undefined;
+      continue;
+    }
+    // Older services can split the submitted text into smaller sections.
+    if (!isCovered(normalize(piece), [...keys].map(normalize).filter(Boolean))) return undefined;
+  }
+  return stale;
 }
 
 /** True when the row's text is still in one of these texts, so deleting it would lose that copy. */
 export function isRowStillUsed(row: FileRow, texts: string[]): boolean {
-  const content = normalize(row.content);
-  return texts.some((text) => normalize(text).includes(content));
+  const content = normalize(memoryPieceKey(row.content));
+  return texts.some((text) => normalize(memoryPieceKey(text)).includes(content));
 }
 
 /** Dry-run estimate, made before the new text is saved: rows that are not a whole current section. */
 export function likelyOldRows(text: string, before: FileRow[]): FileRow[] {
-  const whole = new Set([text, ...sections(text)].map(normalize));
-  return before.filter((row) => !whole.has(normalize(row.content)));
+  if (!text.trim()) return [];
+  const whole = new Set([text, ...sections(text)].map(memoryPieceKey));
+  return before.filter((row) => !whole.has(memoryPieceKey(row.content)));
 }

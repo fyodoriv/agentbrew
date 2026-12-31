@@ -24,8 +24,15 @@ AgentBrew reads the files itself. The HTTP service does not need file access.
 Sync splits notes at headings and paragraphs, cutting long passages into
 pieces of at most 2,000 characters. Each reference carries its full source
 path and position. A conversation ID lets small edits through the similarity
-filter. Sync turns off fact extraction and keeps exact duplicates as shared
-copies. If any piece is missing, the store waits for another attempt.
+filter. Sync turns off fact extraction. The service ignores case and outer
+whitespace when comparing pieces, so a case-only edit keeps the original row.
+Sync confirms a duplicate only if it finds a matching row that will stay.
+When edits shift piece boundaries, sync removes obsolete rows only after
+the remaining rows cover every current piece. Otherwise the store waits.
+
+A readable blank file with no saved rows is current. If an edit leaves the
+file blank, sync keeps its old rows and reports why the file is pending.
+An unreadable file also stays pending until sync can read it.
 
 The service keeps one row for identical text. So the sync keeps an old row while
 any current memory file or linked file, in any store, still holds its text.

@@ -684,6 +684,24 @@ describe("stale file versions", () => {
     expect(rows.size).toBe(3);
   });
 
+  it("keeps every previous piece if shifted replacements have a gap", async () => {
+    const projects = fixtureRoot();
+    const service = fakeService();
+    const original = ["a", "b", "c", "d", "e"].map((c) => c.repeat(1000)).join("");
+    const store = writeStore(projects, "alpha", { "fact.md": original });
+    const first = await sync(projects, service.memoryClient);
+    const previous = contents(service.rows);
+    writeFileSync(join(store, "fact.md"), `${"x".repeat(300)}${original}`);
+    const incomplete: MemoryMcpClient = {
+      ...service.memoryClient,
+      memoryStore: async (...args) => (args[3]?.position === 1 ? undefined : service.memoryClient.memoryStore(...args)),
+    };
+    const second = await sync(projects, incomplete, first.ledger);
+    expect(contents(service.rows)).toEqual(expect.arrayContaining(previous));
+    expect(second.result.synced).toBe(0);
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+  });
+
   it("keeps an unreadable file pending and sends no replacement", async () => {
     const { projects, store, first, service } = await edited({ "fact.md": long("old") });
     const save = vi.spyOn(service.memoryClient, "memoryStore");

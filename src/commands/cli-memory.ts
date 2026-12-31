@@ -171,7 +171,12 @@ function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
   } else if (store.detail === "tool-error") {
     if (store.error) console.log(`memory-sync: ${store.slug} — failed: ${store.error}`);
   } else if (store.detail === "not-saved") {
-    const files = store.unsaved?.join(", ") ?? "";
+    const files = (store.unsaved ?? [])
+      .map((name) => {
+        const reason = store.unsavedReasons?.[name];
+        return reason ? `${name} (${reason})` : name;
+      })
+      .join(", ");
     console.log(`memory-sync: ${store.slug} — could not confirm sync (${files}), will retry`);
   } else if (store.detail === "busy") {
     console.log(`memory-sync: ${store.slug} — another sync is running, skipped`);

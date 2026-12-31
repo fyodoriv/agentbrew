@@ -7386,10 +7386,10 @@ split_long_pr() {
 
 # -- hook false blocks before each M6 port (#1675) ----------------------------
 hfb() { run bash "$REAL_DIR/hook-false-blocks.sh" "$@"; }
-hfb_row() { # timestamp hook [session] [decision] [reason] [tool]: one decision-log row
+hfb_row() { # timestamp hook [session] [decision] [reason] [tool] [place]: one decision-log row
   mkdir -p "$T/home/.cache/agentbrew"
-  jq -nc --arg t "$1" --arg h "$2" --arg s "${3-s1}" --arg d "${4:-would-block}" --arg r "${5:-blocked: rm -rf ~/scratch/x}" --arg n "${6-}" \
-    '{timestamp: $t, hookId: $h, decision: $d, reason: $r} + (if $s == "" then {} else {sessionId: $s} end) + (if $n == "" then {} else {toolName: $n} end)' \
+  jq -nc --arg t "$1" --arg h "$2" --arg s "${3-s1}" --arg d "${4:-would-block}" --arg r "${5:-blocked: rm -rf ~/scratch/x}" --arg n "${6-}" --arg place "${7-}" \
+    '{timestamp: $t, hookId: $h, decision: $d, reason: $r} + (if $s == "" then {} else {sessionId: $s} end) + (if $n == "" then {} else {toolName: $n} end) + (if $place == "" then {} else {placeId: $place} end)' \
     >>"$T/home/.cache/agentbrew/hook-decisions.jsonl"
 }
 hfb_weeks() { # "hook since until"...
@@ -7667,6 +7667,52 @@ hfb_quiet_chat() { # session, seconds of each call...
       {type: "assistant", timestamp: $t, cwd: $cwd, message: {content: [{type: "tool_use", id: $id, name: "Bash", input: {command: $id}}]}},
       {type: "user", timestamp: $t, message: {content: [{type: "tool_result", tool_use_id: $id, content: $out}]}}'
   done >"$T/home/.claude/projects/p/$session.jsonl"
+}
+
+@test "hook false blocks: a Stop place survives busy turns and simultaneous hooks without guessing" {
+  hfb_judge_fixture
+  local hook=verify-before-completion stamp=2026-12-01T10:00:07.000Z
+  hfb_weeks "$hook 2026-11-28 2026-12-04"
+  hfb_quiet_chat busy 01 02 03
+  hfb_row "$stamp" "$hook" busy would-block check "" t3
+  hfb_row "$stamp" another-hook busy would-block
+  hfb_codex_chat rollout
+  hfb_row "$stamp" "$hook" rollout would-block check "" c2
+  hfb_quiet_chat single 01
+  hfb_row "$stamp" "$hook" single would-block check "" t3
+  hfb_row "$stamp" "$hook" single would-block legacy
+  hfb_quiet_chat duplicate 01 02
+  sed -i.bak 's/t2/t1/g' "$T/home/.claude/projects/p/duplicate.jsonl"
+  hfb_row "$stamp" "$hook" duplicate would-block check "" t1
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not-judged, id-not-found"* && "$output" == *"not-judged, id-not-unique"* ]]
+  grep -q RESULT-3 "$T/sent-claude"
+  grep -q CODEX-NEXT "$T/sent-codex"
+  [ "$(hfb_marked wrong judge:claude)" -eq 2 ]
+  [ "$(hfb_marked wrong judge:codex)" -eq 1 ]
+}
+
+@test "hook false blocks: only refusal and report rows carry a bounded host call ID" {
+  export HOOK_DECISIONS_LOG="$T/rows"
+  source "$REAL_DIR/../hooks/lib/log-decision.sh"
+  local chat="$T/synthetic.jsonl" INPUT id
+  for id in toolu_01ABC call_123; do
+    INPUT="$(jq -nc --arg id "$id" '{hook_event_name:"PreToolUse",session_id:"s",tool_use_id:$id,tool_name:"Bash",tool_input:{command:"SENTINEL"}}')"
+    log_decision example block check
+    log_decision example allow check
+  done
+  INPUT="$(jq -nc --arg path "$chat" '{hook_event_name:"Stop",session_id:"s",transcript_path:$path,stop_hook_active:false}')"
+  log_decision example block check
+  printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"SENTINEL"}]}}' >"$chat"
+  printf '{"type":' >>"$chat"
+  log_decision example would-block check
+  printf '%070000d\n' 0 >>"$chat"
+  log_decision example block check
+  printf '%s\n' '{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"SENTINEL"}}' >>"$chat"
+  log_decision example would-block check
+  jq -es 'map(.placeId) == ["toolu_01ABC",null,"call_123",null,null,"t1",null,"c1"]' "$T/rows"
+  ! grep -Eq 'SENTINEL|synthetic.jsonl|Bash' "$T/rows"
 }
 
 @test "hook false blocks: a would-block is placed by session and time, or not judged" {

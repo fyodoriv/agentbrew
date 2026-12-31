@@ -773,14 +773,33 @@ interface FileCleanup {
   removed?: true;
 }
 
+/** Split once, preserving the original text even when there is no word break. */
+function splitHiddenPiece(text: string): string[] {
+  const middle = text.length / 2;
+  let cut = 0;
+  for (const match of text.matchAll(/\s+/gu)) {
+    const end = match.index + match[0].length;
+    if (match.index && end < text.length && Math.abs(end - middle) < Math.abs(cut - middle)) cut = end;
+  }
+  if (!cut) {
+    const chars = [...text.trim()];
+    if (chars.length < 2) return [];
+    cut = text.length - text.trimStart().length + chars.slice(0, Math.ceil(chars.length / 2)).join("").length;
+  }
+  return [text.slice(0, cut), text.slice(cut)];
+}
+
 async function saveChangedFiles(
   client: MemoryMcpClient,
   store: ClaudeProjectMemoryStore,
   changed: string[],
+  before: StoreRows,
   outcome: StoreOutcome,
 ) {
   const tags = [PROJECT_MEMORY_TAG, projectMemorySourceTag(store), projectMemoryLabelTag(store)];
   const sent = new Map<string, { text: string; pieces: Set<string> }>();
+  const duplicates: Array<(missing: Set<string>, rows: StoreRows) => Promise<void>> = [];
+  const hidden = new Set<string>();
   const refused = new Set<string>();
   for (const name of changed) {
     const text = readMemoryFile(store.directory, name);
@@ -789,26 +808,49 @@ async function saveChangedFiles(
     sent.set(name, { text, pieces });
     const source = resolve(store.directory, name);
     let position = 0;
-    for (const piece of notePieces(text)) {
+    async function save(piece: string, retry = false) {
       const key = memoryPieceKey(piece);
-      if (!key) continue;
+      if (!key) return;
       pieces.add(key);
       const id = await client.memoryStore(piece, tags, projectMemorySourceTag(store), {
         source,
         position: position++,
-        onExact: () => refused.add(key),
+        onExact: () => {
+          refused.add(key);
+          if (!retry) duplicates.push((missing, rows) => retryHidden(piece, key, missing, rows));
+        },
       });
       if (id) outcome.chunksStored = (outcome.chunksStored ?? 0) + 1;
+      else if (retry) refused.add(key);
     }
+    async function retryHidden(piece: string, key: string, missing: Set<string>, rows: StoreRows) {
+      if (!missing.has(key)) return;
+      hidden.add(name);
+      const parts = splitHiddenPiece(piece);
+      if (!parts.length || !pieces.delete(key)) return;
+      for (const part of parts) {
+        const partKey = memoryPieceKey(part);
+        if (rows.byFile.get(name)?.some((row) => memoryPieceKey(row.content) === partKey)) pieces.add(partKey);
+        else await save(part, true);
+      }
+    }
+    for (const piece of notePieces(text)) await save(piece);
   }
-  return { sent, refused };
+  let after = changed.length > 0 ? await storeRows(client, store) : before;
+  let copies = await verifyOtherCopies(client, after, refused);
+  for (const retry of duplicates) await retry(copies.missing, after);
+  if (hidden.size) {
+    after = await storeRows(client, store);
+    copies = await verifyOtherCopies(client, after, refused);
+  }
+  return { sent, refused, after, verified: copies.verified, hidden };
 }
 
 /** A duplicate reply is not proof. Look outside this store only for missing copies. */
 async function verifyOtherCopies(client: MemoryMcpClient, after: StoreRows, refused: Set<string>) {
   const missing = new Set(refused);
   const verified = new Set<string>();
-  if (!missing.size) return verified;
+  if (!missing.size) return { verified, missing };
   for (const rows of [...after.byFile.values(), ...after.removed.values()]) {
     for (const row of rows) missing.delete(memoryPieceKey(row.content));
   }
@@ -818,13 +860,15 @@ async function verifyOtherCopies(client: MemoryMcpClient, after: StoreRows, refu
       if (missing.has(key) && row.tags.includes(PROJECT_MEMORY_TAG)) verified.add(key);
     }
   }
-  return verified;
+  for (const key of verified) missing.delete(key);
+  return { verified, missing };
 }
 
-function pendingReason(original: string | undefined, current: string | undefined) {
+function pendingReason(original: string | undefined, current: string | undefined, hidden: boolean) {
   if (original === undefined || current === undefined) return "could not read file";
   if (original !== current) return "file changed during sync";
   if (!current.trim()) return "blank file, old rows kept";
+  if (hidden) return "Only an older, replaced copy was found. Edit the note and run agentbrew memory sync-projects.";
   return "could not confirm saved text";
 }
 
@@ -855,9 +899,7 @@ async function replaceOldVersions(
   const prior = run.nextStores[store.id];
   const changed = changedFiles(store, run.force ? undefined : prior);
   const before = await storeRows(client, store);
-  const { sent, refused } = await saveChangedFiles(client, store, changed, outcome);
-  const after = changed.length > 0 ? await storeRows(client, store) : before;
-  const verified = await verifyOtherCopies(client, after, refused);
+  const { sent, refused, after, verified, hidden } = await saveChangedFiles(client, store, changed, before, outcome);
   const plans: FileCleanup[] = [];
   const retry: string[] = [];
   const reasons = new Map<string, string>();
@@ -873,7 +915,7 @@ async function replaceOldVersions(
         ? safeOldRows(file.pieces, previous, current, shared, { refused, verified })
         : undefined;
     if (stale) plans.push({ path: join(store.directory, name), name, stale });
-    else reasons.set(name, pendingReason(file?.text, text));
+    else reasons.set(name, pendingReason(file?.text, text, hidden.has(name)));
   }
   recordUnconfirmedFiles(outcome, after, reasons);
   for (const [name, stale] of before.removed) {

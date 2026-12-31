@@ -27,6 +27,11 @@ path and position. A conversation ID lets small edits through the similarity
 filter. Sync turns off fact extraction. The service ignores case and outer
 whitespace when comparing pieces, so a case-only edit keeps the original row.
 Sync confirms a duplicate only if it finds a matching row that will stay.
+An older, replaced copy can block an exact save even when normal search
+hides it. If no readable project copy exists, sync splits the refused piece
+once near the middle and checks the saved parts again. It keeps readable
+parts on later runs. If a part is still missing, edit the note and run
+`agentbrew memory sync-projects` again. Sync leaves the replaced copy alone.
 When edits shift piece boundaries, sync removes obsolete rows only after
 the remaining rows cover every current piece. Otherwise the store waits.
 

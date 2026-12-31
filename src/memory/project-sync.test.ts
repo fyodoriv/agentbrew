@@ -681,6 +681,21 @@ describe("stale file versions", () => {
     expect([...rows.values()].map((r) => r.content)).toEqual([long("replacement")]);
   });
 
+  it("restores a missing half without splitting a surrogate pair or rewriting the surviving half", async () => {
+    const projects = fixtureRoot();
+    const text = "abc🌱def";
+    writeStore(projects, "alpha", { "fact.md": text });
+    const { memoryClient, writes, rows } = httpService("supported", [text]);
+    const first = await sync(projects, memoryClient);
+    expect(first.result.synced).toBe(1);
+    expect(writes.slice(1).map((w) => w.content)).toEqual(["abc🌱", "def"]);
+    rows.delete([...rows.keys()][0]);
+    const next = await sync(projects, memoryClient);
+    expect(next.result.synced).toBe(1);
+    expect(writes.slice(3).map((w) => w.content)).toEqual([text, "abc🌱"]);
+    expect(rows.size).toBe(2);
+  });
+
   it("keeps both halves when another file still uses the hidden text", async () => {
     const projects = fixtureRoot();
     const dir = writeStore(projects, "alpha", { "fact.md": hidden });

@@ -277,6 +277,7 @@ fn report(late: &str, ids: &[String], event: &[u8], limit: &Limit) -> ExitCode {
             log: true,
             block: None,
         },
+        &text_field(event, "tool_use_id"),
     );
     if refuse {
         let _ = writeln!(

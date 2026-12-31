@@ -16,13 +16,13 @@ if [ "${HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS=1"
 fi
 
-input="$(read_hook_stdin)"
+INPUT="$(read_hook_stdin)"
 export HOOK_EVENT_NAME HOOK_TOOL_NAME
-HOOK_EVENT_NAME="$(json_get "$input" '.hook_event_name')"
-HOOK_TOOL_NAME="$(json_get "$input" '.tool_name')"
+HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name')"
+HOOK_TOOL_NAME="$(json_get "$INPUT" '.tool_name')"
 [ "$HOOK_TOOL_NAME" = Bash ] || verdict_bypass "$HOOK_ID" "tool is not Bash"
 
-command_text="$(json_get "$input" '.tool_input.command')"
+command_text="$(json_get "$INPUT" '.tool_input.command')"
 # Screen only for possible matches. Pass the original words to the lexer.
 screen="${command_text//\'/}"
 screen="${screen//\"/}"

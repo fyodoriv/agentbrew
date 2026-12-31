@@ -413,9 +413,10 @@ pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool
 }
 
 /// Appends the runner's own row about `hook_id` to the decision log.
-pub fn record(hook_id: &str, decision: &Decision) {
+pub fn record(hook_id: &str, decision: &Decision, tool_use_id: &str) {
     if let Some(log) = log_path(&|name| std::env::var_os(name)) {
-        append_log(&log, &log_line(hook_id, decision, now_secs(), None));
+        let place = checked_id(tool_use_id).filter(|_| decision.decision == "block");
+        append_log(&log, &log_line(hook_id, decision, now_secs(), place));
     }
 }
 
@@ -468,15 +469,17 @@ fn jq_str(text: &str) -> String {
     out
 }
 
+fn checked_id(id: &str) -> Option<&str> {
+    ((1..=256).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+        .then_some(id)
+}
+
 /// Match log-decision.jq. A failed lookup never changes the verdict.
 fn decision_place(cx: &Cx, event: &mut String) -> Option<String> {
     use crate::scan::{blocks, kind, lines, text};
-    let valid = |id: &&str| {
-        (1..=256).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    };
     let input = cx.root().ok()?;
     if text(input.get("hook_event_name")) != Some("Stop") {
-        return text(input.get("tool_use_id")).filter(valid).map(str::to_owned);
+        return text(input.get("tool_use_id")).and_then(checked_id).map(str::to_owned);
     }
     let path = Path::new(text(input.get("transcript_path"))?);
     if !path.is_absolute() || !path.is_file() {
@@ -490,13 +493,20 @@ fn decision_place(cx: &Cx, event: &mut String) -> Option<String> {
     let mut tail = Vec::new();
     file.take(LIMIT).read_to_end(&mut tail).ok()?;
     for row in lines(&tail).rev().filter_map(json::parse) {
+        if crate::scan::starts_turn(&row) {
+            return None;
+        }
         if kind(&row) == "user" {
             if let Some(result) = blocks(&row).filter(|b| kind(b) == "tool_result").last() {
-                return text(result.get("tool_use_id")).filter(valid).map(str::to_owned);
+                return text(result.get("tool_use_id")).and_then(checked_id).map(str::to_owned);
             }
         } else if kind(&row) == "response_item" {
-            if let Some(body) = row.get("payload").filter(|b| kind(b).ends_with("_call_output")) {
-                return text(body.get("call_id")).filter(valid).map(str::to_owned);
+            let Some(body) = row.get("payload") else { continue };
+            if kind(body) == "message" && text(body.get("role")) == Some("user") {
+                return None;
+            }
+            if kind(body).ends_with("_call_output") {
+                return text(body.get("call_id")).and_then(checked_id).map(str::to_owned);
             }
         }
     }
@@ -513,7 +523,7 @@ pub fn log_line(hook_id: &str, decision: &Decision, secs: u64, place: Option<&st
         jq_str(&decision.reason)
     );
     for (key, value) in [("toolName", &decision.tool), ("event", &decision.event), ("sessionId", &decision.session)] {
-        if !value.is_empty() {
+        if !value.is_empty() && !(key == "sessionId" && value.chars().any(char::is_control)) {
             line.push_str(&format!(",\"{key}\":{}", jq_str(value)));
         }
     }
@@ -626,6 +636,29 @@ mod tests {
 
     fn no_env(_: &str) -> Option<OsString> {
         None
+    }
+
+    #[test]
+    fn stop_places_end_at_user_messages_on_both_hosts() {
+        let path = std::env::temp_dir().join(format!("agentbrew-turn-{}", std::process::id()));
+        let raw = format!(r#"{{"hook_event_name":"Stop","transcript_path":{}}}"#, jq_str(path.to_str().unwrap()));
+        let cx = Cx::new(&no_env, raw.as_bytes());
+        for (result, prompt) in [
+            (
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}"#,
+                r#"{"type":"user","message":{"content":[{"type":"text","text":"next"}]}}"#,
+            ),
+            (
+                r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"t1"}}"#,
+                r#"{"type":"response_item","payload":{"type":"message","role":"user"}}"#,
+            ),
+        ] {
+            fs::write(&path, result).unwrap();
+            assert_eq!(decision_place(&cx, &mut String::new()).as_deref(), Some("t1"));
+            fs::write(&path, format!("{result}\n{prompt}\n")).unwrap();
+            assert_eq!(decision_place(&cx, &mut String::new()), None);
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

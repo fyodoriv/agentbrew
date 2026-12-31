@@ -118,7 +118,11 @@ __prepare_log_append() {
       [ -z "$timestamp" ] || return 0
     fi
   fi
-  timestamp="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z" 2>/dev/null || date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)" || timestamp=""
+  if [ -n "${1:-}" ]; then
+    timestamp="$1"
+  else
+    timestamp="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z" 2>/dev/null || date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)" || timestamp=""
+  fi
   [ -z "$timestamp" ] || __rotate_log "$timestamp"
 }
 
@@ -138,8 +142,7 @@ log_decision() {
   local decision="$2"
   local reason="${3:-}"
 
-  local timestamp
-  __prepare_log_append
+  local timestamp stamp=""
 
   # Build the JSON line via jq -nc (compact, single-line, escaped). Falling
   # back to printf if jq isn't available — log lines may be ugly but the
@@ -149,19 +152,20 @@ log_decision() {
   local place="" transcript="" meta="" session="" event="${HOOK_EVENT_NAME:-}"
   if [ -n "${INPUT:-}" ] && [ -n "$jq_bin" ]; then
     if [[ "$decision" == block || "$decision" == would-block ]]; then
-      # Reuse the session lookup. Keep the path local to this invocation.
+      # Reuse the session lookup for the UTC stamp to offset the tail read. Keep the path local to this invocation.
       meta="$("$jq_bin" -r '
         def field: if type == "string" and (test("[[:cntrl:]]") | not) then . else "" end;
-        [(.session_id | field),
+        [(now | strftime("%Y-%m-%dT%H:%M:%S.000Z")), (.session_id | field),
          (if .hook_event_name == "Stop" then "" else (.tool_use_id | field | select(test("^[A-Za-z0-9_-]{1,256}\\z"))) // "" end),
          (if .hook_event_name == "Stop" then .transcript_path | field else "" end)]
         | join("\u001f")' <<<"$INPUT" 2>/dev/null)" || meta=""
-      IFS=$'\037' read -r session place transcript <<<"$meta" || true
+      IFS=$'\037' read -r stamp session place transcript <<<"$meta" || true
       session_id="${session_id:-$session}"
     elif [ -z "$session_id" ]; then
       session_id="$("$jq_bin" -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || true)"
     fi
   fi
+  __prepare_log_append "$stamp"
   # Redirect stderr first so a failed append cannot print a shell error.
   if [ -n "$jq_bin" ]; then
     if [[ "$transcript" == /* && -f "$transcript" ]]; then

@@ -27,14 +27,14 @@ if [ "${HOOK_BYPASS_PR_MERGE_REVIEW_RECORD:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_PR_MERGE_REVIEW_RECORD=1"
 fi
 
-input="$(read_hook_stdin)"
+INPUT="$(read_hook_stdin)"
 export HOOK_EVENT_NAME HOOK_TOOL_NAME
-HOOK_EVENT_NAME="$(json_get "$input" '.hook_event_name')"
-HOOK_TOOL_NAME="$(json_get "$input" '.tool_name')"
+HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name')"
+HOOK_TOOL_NAME="$(json_get "$INPUT" '.tool_name')"
 [ "$HOOK_EVENT_NAME" = PreToolUse ] && [ "$HOOK_TOOL_NAME" = Bash ] ||
   verdict_bypass "$HOOK_ID" "not a Bash pre-tool event"
 
-screen="$(json_get "$input" '.tool_input.command')"
+screen="$(json_get "$INPUT" '.tool_input.command')"
 screen="${screen//\'/}"
 screen="${screen//\"/}"
 screen="${screen//\\/}"
@@ -43,7 +43,7 @@ case "$screen" in
   *) verdict_allow "$HOOK_ID" "no pull request merge to check" ;;
 esac
 
-if ! decision="$(printf '%s' "$input" | hook_python -S "$lib/merge-guard.py" 2>/dev/null)"; then
+if ! decision="$(printf '%s' "$INPUT" | hook_python -S "$lib/merge-guard.py" 2>/dev/null)"; then
   decision=""
 fi
 

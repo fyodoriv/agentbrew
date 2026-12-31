@@ -669,9 +669,12 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
   the hook's `INPUT` variable. Name the stdin variable `INPUT` in new hooks.
 - A `block` or `would-block` row can include `placeId`. Both [Claude Code](https://code.claude.com/docs/en/hooks)
   and [Codex](https://developers.openai.com/codex/hooks/) supply `tool_use_id`
-  on tool events. Stop reads only the last 64 KiB of the transcript and uses
+  on tool events, including calls refused at the deadline. IDs use ASCII letters,
+  digits, underscores and hyphens, up to 256 characters. The logger omits
+  session IDs with control characters. Stop reads only the last 64 KiB and uses
   the last Claude tool result's `tool_use_id` or Codex call output's `call_id`.
-  Only the ID is copied. Missing files and incomplete records need no repair.
+  A new user message clears the previous result. Only the ID is copied.
+  Missing files and incomplete records need no repair.
   See [how the judge uses the ID](../revamp/METRICS.md#hook-false-blocks).
 - `agentbrew metrics` counts only rows with a `sessionId`. Rows from older
   hooks or fixture runs without one are skipped.

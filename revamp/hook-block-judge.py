@@ -273,7 +273,11 @@ def fits(call, tool, epoch):
     return (tool == "-" or call["name"] in names) and call["t"] is not None and 0 <= epoch - call["t"] <= WINDOW
 
 
-def refusal_places(found, hook, epoch, tool):
+def refusal_result(event, vendor, marker):
+    return event["kind"] == "result" and marker in event["text"] and (event["error"] or vendor != "claude")
+
+
+def refusal_places(found, hook, epoch, tool, stop_after=None):
     """Each place that can be the refusal a `block` row records."""
     marker = f"[hook {hook}]"
     refused, named, unnamed = [], [], []
@@ -283,7 +287,9 @@ def refusal_places(found, hook, epoch, tool):
         for index, event in enumerate(events):
             if event.get("t") is None or not epoch - 1 <= event["t"] <= epoch + 10:
                 continue
-            if event["kind"] == "result" and marker in event["text"] and (event["error"] or vendor != "claude"):
+            if stop_after is not None and (index <= stop_after or turn[index] != turn[stop_after] or event["kind"] != "stop"):
+                continue
+            if refusal_result(event, vendor, marker):
                 at, call = calls.get(event["id"], (None, None))
                 if call and turn[at] == turn[index] and fits(call, tool, epoch):
                     refused.append((vendor, events, index, call, event["text"]))
@@ -408,14 +414,22 @@ def decide(row):
             return "not-judged:no-single-place"
         vendor, events, index, call = matches[0]
         reason = ""
+        result = result_of(events, call)
         if stop:
-            # Parallel calls can finish out of order. Look ahead from the result.
-            result = result_of(events, call)
+            if any(e["kind"] == "user" and e["t"] is not None and e["t"] <= epoch for e in events[index + 1:]):
+                return "not-judged:wrong-turn"
             if not result:
                 return "not-judged:missing-result"
+        # A parallel sibling started before the result is not a retry.
+        if result and (stop or decision == "block"):
             index = next(i for i, event in enumerate(events) if event is result)
-            if decision == "block":
+            if decision == "block" and stop:
                 call = None  # The hook refused the stop, not the completed tool.
+                feedback = refusal_places([(vendor, events)], hook, epoch, "-", stop_after=index)
+                if len(feedback) == 1:
+                    _, _, index, _, reason = feedback[0]
+            elif decision == "block" and refusal_result(result, vendor, f"[hook {hook}]"):
+                reason = result["text"]
     else:
         if decision != "block" and crowded == "1":
             return "not-judged:two-hooks-in-one-second"

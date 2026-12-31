@@ -18,7 +18,8 @@ if [ -z "${ALWAYS_ON_DIR:-}" ] || [ -z "${ALWAYS_ON_PROJECTS:-}" ]; then
   [ -f "${HOME:-}/.config/agentbrew/always-on-watch.json" ] || verdict_bypass "$HOOK_ID" "not enrolled"
 fi
 
-if ! decision="$(hook_python -S "$lib/always-on-watch-stop.py" 2>/dev/null)"; then
+INPUT="$(read_hook_stdin)"
+if ! decision="$(hook_python -S "$lib/always-on-watch-stop.py" <<<"$INPUT" 2>/dev/null)"; then
   verdict_bypass "$HOOK_ID" "watch evidence unavailable"
 fi
 case "$decision" in

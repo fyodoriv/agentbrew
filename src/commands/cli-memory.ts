@@ -169,7 +169,7 @@ function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
   } else if (store.status === "unchanged") {
     console.log(`memory-sync: ${store.slug} — up to date`);
   } else if (store.detail === "tool-error") {
-    console.log(`memory-sync: ${store.slug} — failed: ${store.error ?? "tool error"}`);
+    if (store.error) console.log(`memory-sync: ${store.slug} — failed: ${store.error}`);
   } else if (store.detail === "not-saved") {
     const files = store.unsaved?.join(", ") ?? "";
     console.log(`memory-sync: ${store.slug} — could not confirm sync (${files}), will retry`);
@@ -229,7 +229,7 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
   );
   presentOldRowCounts(result, options.dryRun);
   for (const store of toolErrors) {
-    if (options.quiet) console.error(`memory-sync: ${store.slug} — failed: ${store.error ?? "tool error"}`);
+    if (options.quiet && store.error) console.error(`memory-sync: ${store.slug} — failed: ${store.error}`);
   }
 }
 

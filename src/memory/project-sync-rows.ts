@@ -6,8 +6,6 @@ import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { MemoryMcpClient } from "./mcp-client.js";
 
-/** The service's chunker drops any section shorter than this. */
-const MIN_CHUNK_CHARS = 100;
 /** The section starts the service's Markdown chunker splits at. */
 const SECTION_START = /^(#{1,6}\s+|Chapter\s+\d+|Section\s+\d+|Part\s+\d+|\d+\.\s+)/gim;
 
@@ -177,16 +175,14 @@ export function safeOldRows(
   before: FileRow[],
   after: FileRow[],
   shared: FileRow[],
+  exactCopies: string[] = [],
 ): FileRow[] | undefined {
-  // A new file too small for the service has no rows and nothing to delete.
-  const tooSmall = sections(text).every((section) => section.length < MIN_CHUNK_CHARS);
-  if (before.length === 0 && after.length === 0 && tooSmall) return [];
   const current = normalize(text);
   if (current === "") return undefined;
   const stale = oldVersionRows(text, before, after);
   const staleIds = new Set(stale.map((row) => row.id));
   const remaining = [...after, ...shared].filter((row) => !staleIds.has(row.id)).map((row) => normalize(row.content));
-  return isCovered(current, remaining.filter(Boolean)) ? stale : undefined;
+  return isCovered(current, [...remaining, ...exactCopies.map(normalize)].filter(Boolean)) ? stale : undefined;
 }
 
 /** True when the row's text is still in one of these texts, so deleting it would lose that copy. */

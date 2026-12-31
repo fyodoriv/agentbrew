@@ -17,26 +17,12 @@ export interface MemoryMcpMemoryRow {
   metadata?: Record<string, unknown>;
 }
 
-export interface MemoryIngestOptions {
-  directoryPath: string;
-  fileExtensions: string[];
-  maxFiles?: number;
-  recursive: boolean;
-  memoryType: string;
-  chunkSize: number;
-  tags: string[];
-}
-
 /**
  * Why the bootstrap tool is not serving a profile.
  * `profile-failed`: the server raised while it built the profile. Upstream
  * hides the error behind a "No data available yet." profile and logs it.
  */
 export type MemoryBootstrapProbe = { ok: true } | { ok: false; reason: "disabled" | "profile-failed" | "unavailable" };
-
-export interface MemoryIngestResult {
-  chunksStored: number;
-}
 
 export interface MemoryMcpClient {
   initialize(): Promise<boolean>;
@@ -45,8 +31,14 @@ export interface MemoryMcpClient {
   bootstrapProfileProbe?(): Promise<MemoryBootstrapProbe>;
   tagMatch(tags: string[], matchAll?: boolean): Promise<MemoryMcpMemoryRow[]>;
   memorySearch(query: string, mode?: "semantic" | "exact" | "hybrid" | "ranked"): Promise<MemoryMcpMemoryRow[]>;
-  memoryIngest(options: MemoryIngestOptions): Promise<MemoryIngestResult>;
-  memoryStore(content: string, tags: string[], conversationId?: string): Promise<string | undefined>;
+  readonly endpoint?: string;
+  requireMemoryStore(): Promise<void>;
+  memoryStore(
+    content: string,
+    tags: string[],
+    conversationId?: string,
+    project?: { source: string; position: number; onExact: () => void },
+  ): Promise<string | undefined>;
   memoryUpdate(
     id: string,
     content: string,
@@ -245,6 +237,7 @@ async function sendMcpRequest(options: {
       method: "POST",
       headers: options.headers,
       body: JSON.stringify(options.payload),
+      redirect: "error",
       signal,
     });
     return { response, body: await response.text() };
@@ -329,7 +322,11 @@ function parseMcpResult(response: Response, body: string, toolName?: string, exp
   const frame = parseMcpResponseBody(body);
   if (!frame) throw new Error("empty MCP response");
   if (expectedId !== undefined && frame.id !== expectedId) throw new Error("MCP response ID did not match");
-  if (frame.error) throw new McpRpcResponseError(frame.error.message ?? "MCP error");
+  if (frame.error) {
+    const message = frame.error.message ?? "MCP error";
+    if (toolName) throw new McpToolError(toolName, message);
+    throw new McpRpcResponseError(message);
+  }
   // MCP reports a failed tool as a result with isError: true, not as a
   // JSON-RPC error. Upstream 12.9.0 raises on failed writes to set it.
   if (toolName && (frame.result as { isError?: unknown } | undefined)?.isError === true) {
@@ -497,7 +494,7 @@ export interface BuildMemoryTransportReportOptions {
   state?: Pick<AgentBrewState, "agents" | "mcpServers">;
 }
 
-function isLoopbackHost(host: string): boolean {
+export function isLoopbackHost(host: string): boolean {
   return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
 }
 
@@ -743,29 +740,6 @@ function toolResultText(result: unknown): string {
   return content.map((block) => block.text ?? "").join("\n");
 }
 
-function chunkCountFromValue(value: unknown): number | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const record = value as Record<string, unknown>;
-  for (const key of ["chunks_stored", "chunksStored", "stored_chunks"]) {
-    const candidate = record[key];
-    if (typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0) return candidate;
-  }
-  return undefined;
-}
-
-export function parseMemoryIngestResult(result: unknown): MemoryIngestResult {
-  const root = result as { structuredContent?: unknown } | undefined;
-  const structured = chunkCountFromValue(root?.structuredContent) ?? chunkCountFromValue(result);
-  if (structured !== undefined) return { chunksStored: structured };
-
-  const text = toolResultText(result);
-  const match =
-    text.match(/\bchunks?\s+stored\s*:\s*(\d+)\b/i) ??
-    text.match(/\bstored\s+(\d+)\s+chunks?\b/i) ??
-    text.match(/\b(\d+)\s+new\s+chunks?\b/i);
-  return { chunksStored: match ? Number.parseInt(match[1], 10) : 0 };
-}
-
 function extractMemoryId(result: unknown): string | undefined {
   if (!result || typeof result !== "object") return undefined;
   const obj = result as Record<string, unknown>;
@@ -811,17 +785,16 @@ export function classifyBootstrapProfileText(text: string): MemoryBootstrapProbe
 
 const DUPLICATE_STORE = /duplicate content detected/i;
 const SIMILAR_STORE = /similar to ([a-f0-9]+)/i;
-const PLAIN_TEXT_ERROR = /^\s*Error\b/i;
 const PLAIN_TEXT_UPDATE_FAILURE = /^\s*(?:Error|Failed)\b/i;
 /** A refused call answers `{"error": …}` as text. */
-const PLAIN_TEXT_DELETE_FAILURE = /^\s*(?:Error\b|Failed\b|\{\s*"error")/i;
+const PLAIN_TEXT_WRITE_FAILURE = /^\s*(?:Error\b|Failed\b|\{\s*"error")/i;
 /** Upstream 12.9.0 says "Memory with hash <hash> not found". */
 const MISSING_ROW = /^\s*Error:\s*Memory (?:with hash \S+ )?not found\b/i;
 
 /**
  * Upstream 12.9.0 still answers some write failures as plain text without
  * isError: memory_update ("Failed versioned update: …", "Error: …"), and
- * memory_delete and memory_ingest ("Error: …"). Treat that text as a failure.
+ * memory_delete ("Error: …"). Treat that text as a failure.
  */
 function throwOnPlainTextFailure(tool: string, result: unknown, pattern: RegExp): void {
   const text = toolResultText(result);
@@ -861,6 +834,40 @@ function responseErrorText(error: unknown): string {
   return "";
 }
 
+function callName(method: string, params?: Record<string, unknown>) {
+  return method === "tools/call" && typeof params?.name === "string" ? params.name : undefined;
+}
+
+// Project rows can belong to another file. Never retag them as pack rows.
+function projectStoreId(result: unknown, onExact: () => void) {
+  const text = toolResultText(result);
+  if (DUPLICATE_STORE.test(text)) {
+    if (/duplicate content detected \(exact match\)/i.test(text)) onExact();
+    return undefined;
+  }
+  throwOnPlainTextFailure("memory_store", result, PLAIN_TEXT_WRITE_FAILURE);
+  return extractMemoryId(result);
+}
+
+async function packStoreId(client: MemoryMcpClient, result: unknown, content: string, tags: string[]) {
+  const text = toolResultText(result);
+  const similar = DUPLICATE_STORE.test(text) ? text.match(SIMILAR_STORE) : null;
+  if (similar?.[1]) throw new MemoryStoreSimilarError(similar[1]);
+  const memoryId = extractMemoryId(result);
+  if (memoryId) return memoryId;
+  if (DUPLICATE_STORE.test(text)) {
+    const rows = await client.memorySearch(content.slice(0, 180), "exact");
+    // Adopt only a row with the same content. A row without a pack tag may
+    // be the user's own memory, so keep its earlier version.
+    const exact = rows.find((row) => row.content.trim() === content.trim());
+    if (exact?.id) {
+      const packRow = exact.tags.some((tag) => tag.startsWith("pack:id:"));
+      return (await client.memoryUpdate(exact.id, content, tags, { versioned: !packRow })) ?? exact.id;
+    }
+  }
+  return undefined;
+}
+
 export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions = {}): MemoryMcpClient &
   Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> & {
     callRenamedTool(name: RenamedMemoryTool, args: Record<string, unknown>): Promise<unknown>;
@@ -868,6 +875,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
   const url = options.url ?? MEMORY_MCP_URL;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_MEMORY_OPERATION_TIMEOUT_MS;
+  let serverVersion: string | undefined;
   let requestId = 0;
   let sessionId: string | undefined;
 
@@ -891,7 +899,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       });
       const responseSession = responseSessionId(response);
       if (responseSession) sessionId = responseSession;
-      const toolName = method === "tools/call" && typeof params?.name === "string" ? params.name : undefined;
+      const toolName = method === "tools/list" ? method : callName(method, params);
       return parseMcpResult(response, body, toolName, matchId ? id : undefined);
     } catch (error) {
       if (error instanceof McpRequestTimeoutError) throw new Error(`MCP request timed out after ${timeoutMs}ms`);
@@ -916,14 +924,17 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
   }
 
   return {
+    endpoint: url,
     callRenamedTool,
     async initialize() {
       try {
-        await post("initialize", {
+        const hello = await post("initialize", {
           protocolVersion: "2025-06-18",
           capabilities: {},
           clientInfo: { name: "agentbrew-memory", version: "1" },
         });
+        const info = isRecord(hello) ? hello.serverInfo : undefined;
+        serverVersion = isRecord(info) && typeof info.version === "string" ? info.version : undefined;
         await post("notifications/initialized");
         return true;
       } catch {
@@ -970,47 +981,36 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       });
       return parseMemorySearchResults(toolResultText(result));
     },
-    async memoryIngest(options) {
-      const result = await post("tools/call", {
-        name: "memory_ingest",
-        arguments: {
-          directory_path: options.directoryPath,
-          file_extensions: options.fileExtensions,
-          max_files: options.maxFiles,
-          recursive: options.recursive,
-          memory_type: options.memoryType,
-          chunk_size: options.chunkSize,
-          tags: options.tags,
-        },
-      });
-      throwOnPlainTextFailure("memory_ingest", result, PLAIN_TEXT_ERROR);
-      return parseMemoryIngestResult(result);
+    async requireMemoryStore() {
+      const result = await post("tools/list", {});
+      if (
+        isRecord(result) &&
+        Array.isArray(result.tools) &&
+        result.tools.some((tool) => isRecord(tool) && tool.name === "memory_store")
+      )
+        return;
+      const version = serverVersion ? ` ${serverVersion}` : "";
+      throw new McpToolError(
+        "memory_store",
+        `Memory service${version} does not offer memory_store. Run agentbrew memory doctor.`,
+      );
     },
-    async memoryStore(content, tags, conversationId) {
+    async memoryStore(content, tags, conversationId, project) {
       const argumentsPayload: Record<string, unknown> = {
         content,
-        metadata: { tags, type: "reference" },
+        metadata: {
+          tags,
+          type: "reference",
+          ...(project ? { source: project.source, position: project.position } : {}),
+        },
+        ...(project ? { auto_extract: false } : {}),
       };
       if (conversationId) argumentsPayload.conversation_id = conversationId;
       const result = await allowDuplicateStore(
         post("tools/call", { name: "memory_store", arguments: argumentsPayload }),
       );
-      const text = toolResultText(result);
-      const similar = DUPLICATE_STORE.test(text) ? text.match(SIMILAR_STORE) : null;
-      if (similar?.[1]) throw new MemoryStoreSimilarError(similar[1]);
-      const memoryId = extractMemoryId(result);
-      if (memoryId) return memoryId;
-      if (DUPLICATE_STORE.test(text)) {
-        const rows = await this.memorySearch(content.slice(0, 180), "exact");
-        // Adopt only a row with the same content. A row without a pack tag may
-        // be the user's own memory, so keep its earlier version.
-        const exact = rows.find((row) => row.content.trim() === content.trim());
-        if (exact?.id) {
-          const packRow = exact.tags.some((tag) => tag.startsWith("pack:id:"));
-          return (await this.memoryUpdate(exact.id, content, tags, { versioned: !packRow })) ?? exact.id;
-        }
-      }
-      return undefined;
+      if (project) return projectStoreId(result, project.onExact);
+      return packStoreId(this, result, content, tags);
     },
     async memoryUpdate(id, content, tags, options = {}) {
       const result = await post("tools/call", {
@@ -1031,7 +1031,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       });
       // A row that is already gone is not a failed delete: report it as not deleted.
       if (MISSING_ROW.test(toolResultText(result))) return false;
-      throwOnPlainTextFailure("memory_delete", result, PLAIN_TEXT_DELETE_FAILURE);
+      throwOnPlainTextFailure("memory_delete", result, PLAIN_TEXT_WRITE_FAILURE);
       return true;
     },
   };

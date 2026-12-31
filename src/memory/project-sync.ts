@@ -3,12 +3,7 @@ import { type Dirent, existsSync, lstatSync, readdirSync, realpathSync, statSync
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { MEMORY_MCP_URL } from "./constants.js";
-import {
-  createFetchMemoryMcpClient,
-  McpToolError,
-  type MemoryIngestOptions,
-  type MemoryMcpClient,
-} from "./mcp-client.js";
+import { createFetchMemoryMcpClient, isLoopbackHost, McpToolError, type MemoryMcpClient } from "./mcp-client.js";
 import {
   acquireStoreSyncLock,
   type ProjectMemorySyncLedger,
@@ -32,15 +27,13 @@ const PROJECT_MEMORY_TAG = "claude-project-memory";
 const PROJECT_MEMORY_SOURCE_TAG_PREFIX = "project-source:";
 const DEFAULT_SYNC_TIMEOUT_MS = 120_000;
 /** Directory limit used before AgentBrew sent max_files. */
-const LEGACY_INGEST_FILE_LIMIT = 100;
+const LEGACY_LEDGER_CAP = 100;
 
 export interface ClaudeProjectMemoryStore {
   directory: string;
   id: string;
   slug: string;
   fileCount: number;
-  /** Count every Markdown directory entry so service-side discovery cannot hit the limit early. */
-  ingestFileLimit: number;
   fingerprint: string;
   filenames: string[];
   linkedFilenames: string[];
@@ -92,7 +85,7 @@ export interface ProjectMemorySyncCheck {
 export interface ProjectMemorySyncOptions {
   projectsDir?: string;
   dryRun?: boolean;
-  /** Re-ingest every discovered store, bypassing metadata delta detection. */
+  /** Resend every discovered store, bypassing metadata delta detection. */
   force?: boolean;
   client?: MemoryMcpClient;
   createClient?: (options: { url: string; timeoutMs: number }) => MemoryMcpClient;
@@ -187,7 +180,6 @@ function missingProjectStores(
         id,
         slug: claudeProjectDirToSlug(projectFolder),
         fileCount: 0,
-        ingestFileLimit: 0,
         filenames: [],
         linkedFilenames: [],
         directoryMissing: true as const,
@@ -202,7 +194,7 @@ function missingProjectStores(
  * one the entry holds: an entry that still describes older files is never `empty`.
  */
 function ledgerIdentity(store: ClaudeProjectMemoryStore, fingerprint: string) {
-  const empty = store.ingestFileLimit === 0 && fingerprint === store.fingerprint;
+  const empty = store.fileCount + store.linkedFilenames.length === 0 && fingerprint === store.fingerprint;
   return {
     projectFolder: projectFolderName(store),
     // A missing memory folder says nothing about what it held, or which root it was in.
@@ -288,7 +280,6 @@ function scanProjectMemoryStores(projectsDir: string, prior?: ProjectMemorySyncL
           id,
           slug,
           fileCount: filenames.length,
-          ingestFileLimit: markdown.length,
           filenames,
           linkedFilenames: markdown
             .filter((entry) => entry.isSymbolicLink())
@@ -481,16 +472,23 @@ export function projectMemoryLabelTag(store: Pick<ClaudeProjectMemoryStore, "slu
   return `project:${store.slug}`;
 }
 
-function ingestOptions(store: ClaudeProjectMemoryStore): MemoryIngestOptions {
-  return {
-    directoryPath: store.directory,
-    fileExtensions: ["md"],
-    maxFiles: store.ingestFileLimit,
-    recursive: false,
-    memoryType: "reference",
-    chunkSize: 2_000,
-    tags: [PROJECT_MEMORY_TAG, projectMemorySourceTag(store), projectMemoryLabelTag(store)],
-  };
+/** Prefer a paragraph or heading break. Leave room for a short final line. */
+function* notePieces(text: string) {
+  const limit = 2000;
+  const minimum = 100;
+  let start = 0;
+  while (text.length - start > limit) {
+    let end = Math.min(start + limit, text.length - minimum);
+    const window = text.slice(start, end + 1);
+    const breaks = window.matchAll(/\n(?=\r?\n|#{1,6}[ \t])/gu);
+    for (const match of breaks) {
+      if (match.index >= minimum && match.index < window.length - 1) end = start + match.index + 1;
+    }
+    if (/[\uD800-\uDBFF]/u.test(text.charAt(end - 1))) end--;
+    yield text.slice(start, end);
+    start = end;
+  }
+  if (start < text.length) yield text.slice(start);
 }
 
 function storesToSync(
@@ -573,7 +571,7 @@ function nextLedgerStores(
     const prior = stores[store.id];
     // Named even when unchanged, so entries from before this check are covered too.
     if (prior) stores[store.id] = { ...prior, ...ledgerIdentity(store, prior.fingerprint) };
-    else if (store.ingestFileLimit > 0) stores[store.id] = seenStore(store);
+    else if (store.fileCount + store.linkedFilenames.length > 0) stores[store.id] = seenStore(store);
   }
   return stores;
 }
@@ -624,7 +622,14 @@ async function dryRunResult(
 ): Promise<ProjectMemorySyncResult> {
   const { stores } = inventory;
   const targets = new Set(storesToSync(inventory, ledger, force).map((store) => store.id));
-  const candidate = targets.size > 0 ? createProjectMemoryClient(options, env) : undefined;
+  let candidate: MemoryMcpClient | undefined;
+  try {
+    if (targets.size > 0) candidate = createProjectMemoryClient(options, env);
+  } catch (error) {
+    if (!(error instanceof McpToolError)) throw error;
+    const pending = stores.filter((store) => targets.has(store.id));
+    return resultFromStoreResults(stores, combineStoreResults(stores, pending, pendingResults(pending, error.message)));
+  }
   const client = candidate && (await initializeClient(candidate)) ? candidate : undefined;
   const results: ProjectMemorySyncStoreResult[] = [];
   for (const store of stores) {
@@ -666,7 +671,7 @@ function changedFiles(
   store: ClaudeProjectMemoryStore,
   prior: ProjectMemorySyncLedger["stores"][string] | undefined,
 ): string[] {
-  if (!prior?.reconciled && (prior?.fileCount ?? 0) > LEGACY_INGEST_FILE_LIMIT) return store.filenames;
+  if (!prior?.reconciled && (prior?.fileCount ?? 0) > LEGACY_LEDGER_CAP) return store.filenames;
   return store.filenames.filter((name) => {
     const key = fingerprint([name]);
     return store.files[key] !== prior?.files?.[key];
@@ -730,6 +735,34 @@ interface FileCleanup {
   removed?: true;
 }
 
+async function saveChangedFiles(
+  client: MemoryMcpClient,
+  store: ClaudeProjectMemoryStore,
+  changed: string[],
+  outcome: StoreOutcome,
+) {
+  const tags = [PROJECT_MEMORY_TAG, projectMemorySourceTag(store), projectMemoryLabelTag(store)];
+  const sent = new Map<string, string>();
+  const exactCopies: string[] = [];
+  for (const name of changed) {
+    const text = readMemoryFile(store.directory, name);
+    if (!text?.trim()) continue;
+    sent.set(name, text);
+    const source = resolve(store.directory, name);
+    let position = 0;
+    for (const piece of notePieces(text)) {
+      if (!piece.trim()) continue;
+      const id = await client.memoryStore(piece, tags, projectMemorySourceTag(store), {
+        source,
+        position: position++,
+        onExact: () => exactCopies.push(piece),
+      });
+      if (id) outcome.chunksStored = (outcome.chunksStored ?? 0) + 1;
+    }
+  }
+  return { sent, exactCopies };
+}
+
 /** Save first. A removed source needs no replacement, but its row may still serve another file. */
 async function replaceOldVersions(
   client: MemoryMcpClient,
@@ -738,14 +771,9 @@ async function replaceOldVersions(
   outcome: StoreOutcome,
 ): Promise<string[]> {
   const prior = run.nextStores[store.id];
-  const changed = changedFiles(store, prior);
+  const changed = changedFiles(store, run.force ? undefined : prior);
   const before = await storeRows(client, store);
-  if (
-    store.fileCount > 0 &&
-    (run.force || changed.length > 0 || !prior?.reconciled || prior.fingerprint !== store.fingerprint)
-  ) {
-    outcome.chunksStored = (await client.memoryIngest(ingestOptions(store))).chunksStored;
-  }
+  const { sent, exactCopies } = await saveChangedFiles(client, store, changed, outcome);
   const after = changed.length > 0 ? await storeRows(client, store) : before;
   const plans: FileCleanup[] = [];
   const unsaved: string[] = [];
@@ -753,9 +781,9 @@ async function replaceOldVersions(
     const text = readMemoryFile(store.directory, name);
     const shared = [...after.byFile, ...after.removed].flatMap(([file, rows]) => (file === name ? [] : rows));
     const stale =
-      text === undefined
+      text === undefined || sent.get(name) !== text
         ? undefined
-        : safeOldRows(text, before.byFile.get(name) ?? [], after.byFile.get(name) ?? [], shared);
+        : safeOldRows(text, before.byFile.get(name) ?? [], after.byFile.get(name) ?? [], shared, exactCopies);
     if (stale) plans.push({ path: join(store.directory, name), name, stale });
     else unsaved.push(name);
   }
@@ -867,13 +895,34 @@ async function syncStore(
   return { ...base, ...outcome, status: "synced" };
 }
 
-async function ingestStores(
+function pendingResults(stores: ClaudeProjectMemoryStore[], message?: string): ProjectMemorySyncStoreResult[] {
+  return stores.map((store) => {
+    const base = { slug: store.slug, files: store.fileCount, status: "skipped" as const };
+    if (store.directoryMissing) return { ...base, ...missingProjectDetails(store) };
+    const error = message;
+    message = undefined;
+    return { ...base, detail: "tool-error", error };
+  });
+}
+
+async function saveStores(
   client: MemoryMcpClient,
   stores: ClaudeProjectMemoryStore[],
   run: SyncRun,
 ): Promise<ProjectMemorySyncStoreResult[]> {
   const results: ProjectMemorySyncStoreResult[] = [];
-  for (const store of stores) results.push(await syncStore(client, store, run));
+  const reported = new Set<string>();
+  for (const store of stores) {
+    const result = await syncStore(client, store, run);
+    results.push(result);
+    if (!result.error) continue;
+    if (/method not found|unknown tool|tool not available over this transport/i.test(result.error)) {
+      results.push(...pendingResults(stores.slice(results.length)));
+      break;
+    }
+    if (reported.has(result.error)) delete result.error;
+    else reported.add(result.error);
+  }
   return results;
 }
 
@@ -968,12 +1017,15 @@ function recordProtectedStores(
 }
 
 function createProjectMemoryClient(options: ProjectMemorySyncOptions, env: NodeJS.ProcessEnv): MemoryMcpClient {
-  if (options.client) return options.client;
-  const createClient = options.createClient ?? ((clientOptions) => createFetchMemoryMcpClient(clientOptions));
-  return createClient({
-    url: resolveMcpUrl(env),
-    timeoutMs: resolveSyncTimeoutMs(env),
-  });
+  const url = resolveMcpUrl(env);
+  const local = (address: string) => isLoopbackHost(URL.parse(address)?.hostname ?? "");
+  const remote = () =>
+    new McpToolError("memory_store", "Project notes are saved only to a memory service on this machine.");
+  if (!local(url)) throw remote();
+  const createClient = options.createClient ?? createFetchMemoryMcpClient;
+  const client = options.client ?? createClient({ url, timeoutMs: resolveSyncTimeoutMs(env) });
+  if (client.endpoint && !local(client.endpoint)) throw remote();
+  return client;
 }
 
 async function syncStoreResults(
@@ -984,9 +1036,13 @@ async function syncStoreResults(
 ): Promise<ProjectMemorySyncStoreResult[]> {
   try {
     const client = createProjectMemoryClient(options, env);
-    return (await initializeClient(client)) ? await ingestStores(client, stores, run) : unavailableResults(stores);
-  } catch {
-    return unavailableResults(stores);
+    if (!(await initializeClient(client))) return unavailableResults(stores);
+    if (stores.some((store) => changedFiles(store, run.force ? undefined : run.nextStores[store.id]).length > 0)) {
+      await client.requireMemoryStore();
+    }
+    return await saveStores(client, stores, run);
+  } catch (error) {
+    return error instanceof McpToolError ? pendingResults(stores, error.message) : unavailableResults(stores);
   }
 }
 

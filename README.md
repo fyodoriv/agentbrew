@@ -685,9 +685,9 @@ agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap,
 agentbrew memory doctor --round-trip # also store, recall and delete one synthetic record
 agentbrew memory transport-report --json # read-only compatibility evidence before a security migration
 agentbrew memory fix          # repair the LaunchAgent, wait for discovery readiness, then maintain and back up the store
-agentbrew memory sync-projects # ingest Claude project-memory files through the managed MCP client
+agentbrew memory sync-projects # save changed Claude project notes to the local memory service
 agentbrew memory sync-projects --check # check project-store freshness offline
-agentbrew memory sync-projects --force # deliberately re-ingest every discovered store
+agentbrew memory sync-projects --force # resend every discovered store
 agentbrew sync                # keeps the daemon definition and every agent's MCP URL converged
 ```
 

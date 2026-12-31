@@ -247,8 +247,8 @@ def chats(session):
         for path in sorted(p for pattern in patterns for p in glob.glob(pattern)):
             found.append((vendor, [event for entry in entries_of(path) for event in parse(entry)]))
 
-    # A parent can repeat a subagent's call without its result. Keep the first
-    # complete copy in file order, or the first copy if none finished.
+    # Prefer the first complete copy for placement. All copies remain in
+    # their own files as evidence of what happened after another call.
     copies = {}
     for vendor, events in found:
         if vendor != "claude":
@@ -257,14 +257,12 @@ def chats(session):
             if event["kind"] == "call" and isinstance(event["id"], str):
                 key = (event["id"], as_text(event["name"]), event["input"])
                 copies.setdefault(key, []).append((events, event))
-    discard = set()
     for group in copies.values():
         if len(group) > 1:
             keep = next((call for events, call in group if result_of(events, call)), group[0][1])
-            discard.update(id(call) for _, call in group if call is not keep)
-    if discard:
-        for _, events in found:
-            events[:] = [event for event in events if id(event) not in discard]
+            for _, call in group:
+                if call is not keep:
+                    call["copy"] = True
     return found
 
 
@@ -299,6 +297,10 @@ def turns(events):
     return out
 
 
+def placement_call(event):
+    return event["kind"] == "call" and not event.get("copy")
+
+
 def fits(call, tool, epoch):
     """A call of the row's tool, at most WINDOW seconds before the row."""
     names = {"Bash", "exec", "exec_command", "shell", "shell_command"} if tool == "Bash" else {tool}
@@ -315,7 +317,7 @@ def refusal_places(found, hook, epoch, tool, stop_after=None, stop_only=False):
     refused, named, unnamed = [], [], []
     for vendor, events in found:
         turn = turns(events)
-        calls = {e["id"]: (i, e) for i, e in enumerate(events) if e["kind"] == "call"}
+        calls = {e["id"]: (i, e) for i, e in enumerate(events) if placement_call(e)}
         for index, event in enumerate(events):
             if event.get("t") is None or not epoch - 1 <= event["t"] <= epoch + 10:
                 continue
@@ -342,7 +344,7 @@ def would_block_places(found, epoch, tool):
     for vendor, events in found:
         now = sum(e["kind"] == "user" and e["t"] is not None and e["t"] <= epoch for e in events)
         for index, (event, turn) in enumerate(zip(events, turns(events))):
-            if event["kind"] == "call" and turn == now and fits(event, tool, epoch):
+            if placement_call(event) and turn == now and fits(event, tool, epoch):
                 places.append((vendor, events, index, event, ""))
     return places
 
@@ -444,7 +446,7 @@ def decide(row):
         ident = place.removeprefix("stop:")
         matches = [(vendor, events, i, event) for vendor, events in found
                    for i, event in enumerate(events)
-                   if event["kind"] == "call" and event["id"] == ident]
+                   if placement_call(event) and event["id"] == ident]
         if not matches or ident == "!":
             return "not-judged:id-not-found"
         if len(matches) != 1:

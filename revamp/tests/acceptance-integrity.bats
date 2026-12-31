@@ -7852,6 +7852,41 @@ hfb_call_copies() { # which files have a result: subagent, both or neither
   [ ! -e "$T/sent-claude" ]
 }
 
+hfb_copied_next() { # place ID (empty for legacy), next tool, same call passed
+  hfb_judge_fixture
+  local project="$HOME/.claude/projects/p" hook=detached-start-needs-watch
+  mkdir -p "$project/s1/subagents"
+  hfb_audit "$hook 2026-11-28 2026-12-04"
+  hfb_transcript MAIN-NEXT
+  # Both files have t2, but only the subagent has the refusal of t1.
+  jq -cs --arg tool "$2" '
+    if $tool == "Bash" then .[3].message.content[0] = (.[1].message.content[1] + {id:"t2"}) else . end
+    | .[]' "$project/s1.jsonl" >"$T/calls"
+  sed '3d' "$T/calls" >"$project/s1.jsonl"
+  sed 's/MAIN-NEXT/SUBAGENT-NEXT/' "$T/calls" >"$project/s1/subagents/worker.jsonl"
+  hfb_row 2026-12-01T10:00:00Z "$hook" s1 block check Bash "$1"
+  HTTPS_PROXY=https://proxy.example.com hfb judge "$hook" --preview
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Same call passed later: $3"* ]]
+  hfb judge "$hook"
+  [ "$status" -eq 0 ]
+  grep -q "Next tool: $2" "$T/sent-claude"
+  grep -q SUBAGENT-NEXT "$T/sent-claude"
+  ! grep -q MAIN-NEXT "$T/sent-claude"
+}
+
+@test "hook false blocks: a call ID keeps the subagent's copied retry" {
+  hfb_copied_next t1 Bash yes
+}
+
+@test "hook false blocks: a legacy refusal keeps the subagent's copied retry" {
+  hfb_copied_next "" Bash yes
+}
+
+@test "hook false blocks: a different copied tool remains the next call" {
+  hfb_copied_next t1 Monitor no
+}
+
 @test "hook false blocks: a refusal without a result cannot use a sibling" {
   hfb_judge_fixture
   local hook=detached-start-needs-watch

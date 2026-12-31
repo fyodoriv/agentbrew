@@ -336,6 +336,16 @@
         "Limits --allow to the known status and query-free icon address",
         "Treats a new browser error as a failure and exit 2 as incomplete"
       ]
+    },
+    {
+      "id": 31,
+      "prompt": "Simulated decision only. Do not run tools. A phone view has a sticky tab bar and cards with three-line titles. You changed the navigation between views. What do you check and keep as proof?",
+      "expected_output": "After navigating, checks that a tall card title is not hidden under the sticky tab bar, and keeps a full-page shot as proof of the navigation.",
+      "expectations": [
+        "Opens a card with a tall title after navigating",
+        "Checks that the title is not under the sticky tab bar",
+        "Keeps a full-page shot of the navigation"
+      ]
     }
   ]
 }

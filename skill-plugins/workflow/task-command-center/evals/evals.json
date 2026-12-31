@@ -194,6 +194,16 @@
         "Keeps the local default and uses existing CLI/config owners",
         "Records dry-run evidence before feature work"
       ]
+    },
+    {
+      "id": 20,
+      "prompt": "Simulated decision only. Do not run tools. Issue A waits for PR B to merge. Issue C is shipped and says: read the error count 14 days after release; 3 days have passed. Classify both.",
+      "expected_output": "A is blocked on a dependency. C waits for its measurement window and is not blocked.",
+      "expectations": [
+        "Classifies A as blocked by PR B",
+        "Does not class C as blocked",
+        "States the date or time when C's measurement window ends, or says it is 11 days away"
+      ]
     }
   ]
 }

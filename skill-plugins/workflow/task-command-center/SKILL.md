@@ -67,7 +67,8 @@ the proposed fix:
 6. **Validation and rollout** — only the test layers and rollout checks needed
    to prove the requested result. End-to-end coverage is not a default.
 7. **Dependencies and links** — only real delivery blockers and deliberately
-   excluded work.
+   excluded work. A measurement window that has not elapsed is not a dependency:
+   class that issue as waiting to measure, not blocked.
 
 Use headings such as `## Evidence`, `## Root cause`, `## Scope`,
 `## Acceptance criteria`, and `## Validation`. A task is not ready to create

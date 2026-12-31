@@ -46,7 +46,10 @@ Use `yarn <script>` on Yarn 2+, never `yarn -s <script>`.
 
 Save the gate output outside the repo. Read `rc=$?` from the gate itself;
 never take a pipe or a trailing echo's success as the gate result. Report
-command, exit code and the relevant pass or failure lines. Mark anything
+command, exit code and the relevant pass or failure lines. The Stop hook does
+not see a gate inside a wrapper such as `ship.sh` or in a compound line that
+writes a log: before the last reply, also run the fast gate alone, unpiped, in
+the foreground. Mark anything
 not run explicitly. A failing gate is not a passing verification.
 
 In a multi-repo change, verify every changed worktree and report each repo.

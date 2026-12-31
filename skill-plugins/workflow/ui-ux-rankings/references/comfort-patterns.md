@@ -32,6 +32,8 @@ Pin it as a test in the repo's gate, on phone and desktop, light and dark:
   already has an inline composer.
 - **The view title sits in the top bar**, and the context switcher (who, which project) is a pill
   there too. Developer controls (fetch, pause, debug) move to their own view, out of the header.
+- **Open a card after navigation and look at its title.** A tall card title can hide under a
+  sticky tab bar. Keep one full-page shot as proof of the navigation.
 - **Sheets for choices.** A bottom sheet on phones and a centered panel on desktop, with a
   labelled dialog, Escape to close, and focus on its first input.
 

@@ -84,7 +84,11 @@ description: Find and use an installed skill by exact name when it is missing fr
 Run agentbrew doctor --find <name> with the exact requested name as a single quoted argument.
 Read only the returned SKILL.md for that request. If several paths match, ask which to use.
 Do not enable plugins or change settings.
+On no match, say that no synced source has it: an app may bundle it (such as Orca's orchestration skill).
 `;
+
+// Sync rewrites this exact earlier text. Any other text belongs to the owner.
+const earlierFinder = finder.replace(/On no match,.*\n/, "");
 
 export function configText(home: string) {
   const path = join(home, "config.toml");
@@ -125,9 +129,11 @@ function ensureFinder(home: string) {
     mkdirSync(join(home, "skills"), { recursive: true });
     mkdirSync(folder);
     writeFileSync(path, finder, { flag: "wx" });
-  } else if (readFileSync(path, "utf8") !== finder) {
-    throw new Error("Finder already exists");
+    return;
   }
+  const current = readFileSync(path, "utf8");
+  if (current === earlierFinder) atomicWrite(path, finder, { mode: 0o644 });
+  else if (current !== finder) throw new Error("Finder already exists");
 }
 
 export function applyCodexBudget(

@@ -137,11 +137,34 @@ function report(
       };
     });
   const usage = { daily, [mode]: 1 };
+  const clock = [];
+  if (mode.startsWith("sync-")) {
+    // Keep the finished sync in the past even when CI runs just after UTC midnight.
+    clock.push("--import", `data:text/javascript,Date.now=()=>${Date.parse(date(0)) + 43200000}`);
+    const time = mode === "sync-early" ? "02:59" : mode === "sync-future" ? "13:00" : "03:01";
+    const status = { last_sync: `${date(0)}T${time}:00Z`, archive_stale: mode === "sync-stale" };
+    writeFileSync(
+      join(dir, "curl"),
+      `#!/bin/sh
+echo request >> "$HOME/requests"
+case "$*" in
+ *"http://127.0.0.1:8080/api/v1/sync/status") echo '${JSON.stringify(status)}' ;;
+ *) exit 1 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+  }
   writeFileSync(
     join(dir, "agentsview"),
     `#!/bin/sh
+if [ "$*" = "daemon status" ]; then
+ [ "$MODE" = stale ] && exit 1
+ echo 'agentsview running at http://127.0.0.1:8080'
+ exit 0
+fi
 case "$MODE" in
- stale) echo 'Archive results may be stale.' >&2 ;;
+ stale|sync-*) echo 'Archive results may be stale.' >&2 ;;
  missing) exit 1 ;;
 esac
 case "$*" in
@@ -155,7 +178,7 @@ esac
     { mode: 0o755 },
   );
   fakeGh(mode);
-  return execFileSync(process.execPath, ["revamp/token-usage.mjs", ...(json ? ["--json"] : [])], {
+  return execFileSync(process.execPath, [...clock, "revamp/token-usage.mjs", ...(json ? ["--json"] : [])], {
     encoding: "utf8",
     env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, MODE: mode, REVAMP_TOKEN_REPOS: repos, GH_HOST: host },
   });
@@ -637,6 +660,17 @@ test.each([
 ])("a day without an archive row, with %i sessions, gives %o", (sessions, expected) => {
   const output = JSON.parse(report("gap", true, "fyodoriv/agentbrew", undefined, emptyDayWith(sessions)));
   expect(output[0]).toMatchObject(expected);
+});
+
+test("one finished sync covers both weekly reports despite archive warnings", () => {
+  const [week, prior] = JSON.parse(report("sync-late"));
+  expect(week).toMatchObject({ total: 112, tokensPerPR: 56, warnings: [] });
+  expect(prior).toMatchObject({ total: 161, tokensPerPR: 40.25, warnings: [] });
+  expect(readFileSync(join(dir, "requests"), "utf8")).toBe("request\n");
+});
+
+test.each(["sync-early", "sync-stale", "sync-future"])("%s cannot prove coverage", (mode) => {
+  expect(JSON.parse(report(mode))[0]).toMatchObject({ total: null, tokensPerPR: null });
 });
 
 test.each(["missing", "stale", "planOnlySessions", "partlyCapturedSessions"])("%s coverage cannot pass", (mode) => {

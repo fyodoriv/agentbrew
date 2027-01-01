@@ -3,19 +3,20 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import semver from "semver";
+import { cacheGitEnv } from "../mcp/git-ref.js";
 import { findNativeHookBinary } from "./native-entry.js";
 
 const tap = "fyodoriv/tap";
 const formula = `${tap}/agentbrew-hook`;
 const repair = `brew upgrade ${formula}`;
 
-function run(program: string, args: string[], timeout = 5000): string | undefined {
+function run(program: string, args: string[], timeout = 5000, env = process.env): string | undefined {
   const result = spawnSync(program, args, {
     encoding: "utf8",
     timeout,
     killSignal: "SIGKILL",
     stdio: ["ignore", "pipe", "ignore"],
-    env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1", GIT_TERMINAL_PROMPT: "0" },
+    env: { ...env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" },
   });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
@@ -34,7 +35,12 @@ function upgradeAvailable(binary: string, timeout: number): boolean {
   try {
     let { text, version } = readFormula(repo);
     if (version && !semver.gt(version, current)) {
-      const pull = run("git", ["-C", repo, "pull", "--ff-only", "--quiet"], Math.min(timeout, 20_000));
+      const pull = run(
+        "git",
+        ["-C", repo, "pull", "--ff-only", "--quiet"],
+        Math.min(timeout, 20_000),
+        cacheGitEnv({ unattended: true }),
+      );
       if (pull === undefined) return false;
       ({ text, version } = readFormula(repo));
     }

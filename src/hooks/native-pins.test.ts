@@ -43,6 +43,12 @@ esac`,
   file(
     "git",
     `#!/bin/sh
+case "$1" in
+  rev-parse) echo GIT_DIR; echo GIT_WORK_TREE; exit 0 ;;
+  config) exit 1 ;;
+esac
+case "$GIT_SSH_COMMAND" in *BatchMode=yes*) ssh=batch ;; *) ssh=interactive ;; esac
+echo "\${GIT_DIR+set}|\${GIT_WORK_TREE+set}|$GIT_TERMINAL_PROMPT|$ssh" > "$FIX/pull-env"
 echo "git $GIT_TERMINAL_PROMPT $*" >> "$FIX/calls"
 [ ! -f "$FIX/next" ] || /bin/cp "$FIX/next" "$FIX/Formula/agentbrew-hook.rb"
 [ ! -f "$FIX/offline" ] || exit 1
@@ -96,6 +102,16 @@ it("refreshes a stale tap once and upgrades during the same sync", () => {
   expect(readFileSync(join(root, "calls"), "utf8")).toBe(
     `1 1 --cellar\n1 1 --repository fyodoriv/tap\ngit 0 -C ${root} pull --ff-only --quiet\n1 1 upgrade fyodoriv/tap/agentbrew-hook\n`,
   );
+});
+
+it("isolates the tap pull from the caller repository and disables prompts", () => {
+  vi.stubEnv("GIT_DIR", join(root, "caller/.git"));
+  vi.stubEnv("GIT_WORK_TREE", join(root, "caller"));
+  vi.stubEnv("GIT_SSH_COMMAND", "ssh");
+  vi.stubEnv("GIT_SSH_VARIANT", "ssh");
+  release("1.9.0");
+  check("sync");
+  expect(readFileSync(join(root, "pull-env"), "utf8")).toBe("||0|batch\n");
 });
 
 it.each(["offline", "slow", "source"])("keeps the warning after refresh (%s)", (kind) => {

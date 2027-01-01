@@ -18,12 +18,19 @@ const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const sum = (values) => values.reduce((a, b) => a + b, 0);
 
 // gh exits 1 when GraphQL lacks one entry, and still prints the rest. keepFailed reads that answer.
-async function read(program, args, parse = JSON.parse, keepFailed = false, { deadline = Infinity, onError } = {}) {
-  const timeout = Math.min(120000, deadline - Date.now());
+async function read(program, args, parse = JSON.parse, keepFailed = false, options = {}) {
+  const { deadline = Infinity, onError, until } = options;
+  if (until) syncTime ??= finishedSync().catch(() => NaN);
+  const finished = until ? await syncTime : NaN;
+  const started = Date.now();
+  const timeout = Math.min(120000, deadline - started);
   if (timeout <= 0) return null;
   try {
     const { stdout, stderr } = await run(program, args, { timeout, maxBuffer: 32 * 1024 * 1024 });
-    if (/stale/i.test(stderr)) return { stale: true };
+    if (/stale/i.test(stderr)) {
+      if (!until || stderr.trim() !== "Archive results may be stale.") return { stale: true };
+      if (!(finished > Date.parse(until) + syncMargin && finished <= started)) return { stale: true };
+    }
     return parse(stdout);
   } catch (error) {
     onError?.(error.stderr?.split(/\r?\n/, 1)[0]);
@@ -35,9 +42,32 @@ async function read(program, args, parse = JSON.parse, keepFailed = false, { dea
   }
 }
 
+// Three hours covers the longest observed sync (9,414 seconds).
+const syncMargin = 3 * 60 * 60 * 1000;
+// Reports can trigger a sync. Share one lookup per script process before any report starts.
+let syncTime;
+
+async function finishedSync() {
+  const options = { signal: AbortSignal.timeout(5000) };
+  const daemon = await run("agentsview", ["daemon", "status"], options);
+  const first = daemon.stdout.split(/\r?\n/, 1)[0];
+  const address = /^agentsview running at (http:\/\/127\.0\.0\.1:\d{1,5})$/.exec(first)?.[1];
+  if (!address) return NaN;
+  const url = `${address}/api/v1/sync/status`;
+  const { stdout } = await run("curl", ["-q", "--noproxy", "*", "-fsS", "-w", "%{http_code}", url], options);
+  if (!stdout.endsWith("200")) return NaN;
+  const { archive_stale, last_sync } = JSON.parse(stdout.slice(0, -3));
+  const timestamp = /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
+  if (archive_stale !== false || typeof last_sync !== "string" || !timestamp.test(last_sync)) return NaN;
+  const day = last_sync.slice(0, 10);
+  if (!new Date(day).toISOString().startsWith(day)) return NaN;
+  return Date.parse(last_sync);
+}
+
 function archive(report, days, end, ...extra) {
   const args = ["report", ...report, "--since", days, "--json", "--timezone", "UTC"];
-  return read("agentsview", [...args, "--until", `${date(end)}T00:00:00Z`, ...extra]);
+  const until = `${date(end)}T00:00:00Z`;
+  return read("agentsview", [...args, "--until", until, ...extra], JSON.parse, false, { until });
 }
 
 const publicHost = "github.com";
@@ -345,9 +375,11 @@ function tokens(usage, inside, end, warnings) {
 }
 
 // A day without a row is a real zero only when the archive counts 0 sessions on it.
-async function isEmptyDay(day) {
-  const args = ["report", "usage", "daily", "--since", day, "--json", "--timezone", "UTC", "--until", day];
-  const usage = await read("agentsview", [...args, "--offline", "--no-sync"]);
+async function isEmptyDay(dayDate) {
+  const args = ["report", "usage", "daily", "--since", dayDate, "--json", "--timezone", "UTC", "--until", dayDate];
+  // The date-only report includes this day. Coverage ends at the next UTC midnight.
+  const until = new Date(Date.parse(dayDate) + day).toISOString().replace(".000Z", "Z");
+  const usage = await read("agentsview", [...args, "--offline", "--no-sync"], JSON.parse, false, { until });
   return (
     Boolean(usage) && ![usage, usage.sessionCounts, usage.totals].some(partial) && usage.sessionCounts?.total === 0
   );

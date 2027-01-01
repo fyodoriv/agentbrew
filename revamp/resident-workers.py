@@ -30,6 +30,7 @@ def measure():
     if snapshot["unattributedTerminalCount"] != 0 or snapshot["processMemoryMetric"] not in ("rss", "footprint"):
         raise ValueError
     sizes = {}
+    unkeyed_trees = set()
     for tree in snapshot["worktrees"]:
         tree_id = key(tree["worktreeId"])
         for kind, field, records in (
@@ -39,9 +40,15 @@ def measure():
             if not isinstance(records, list):
                 raise ValueError
             for item in records:
-                identity = (tree_id, kind, key(item[field]))
                 size = item["memory"]
-                if type(size) is not int or size < 0 or identity in sizes:
+                if type(size) is not int or size < 0:
+                    raise ValueError
+                if kind == "sessions" and item[field] is None:
+                    if size > 0:
+                        unkeyed_trees.add(tree_id)
+                    continue
+                identity = (tree_id, kind, key(item[field]))
+                if identity in sizes:
                     raise ValueError
                 sizes[identity] = size
 
@@ -58,7 +65,10 @@ def measure():
                 kind, field = "chats", "orcaSessionId"
             else:
                 kind, field = "sessions", "paneKey"
-            identity = (key(tree["worktreeId"]), kind, key(agent[field]))
+            tree_id = key(tree["worktreeId"])
+            identity = (tree_id, kind, key(agent[field]))
+            if kind == "sessions" and identity not in sizes and tree_id in unkeyed_trees:
+                raise ValueError
             # Sleeping panes remain in the listing after their processes exit.
             if sizes.get(identity, 0) > 0:
                 stale.add(identity)

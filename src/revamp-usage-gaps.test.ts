@@ -962,6 +962,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     const worker = { worktreeId: "w", path: "repo/sprint-test", cliCreated: true, agents };
     const worktrees = [
       worker,
+      { ...worker, worktreeId: "idle", agents: [] },
       { ...worker, cliCreated: false, worktreeId: "personal" },
       { ...worker, path: "repo/other", worktreeId: "other" },
     ];
@@ -971,7 +972,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       worktrees: worktrees.map(({ worktreeId }) => ({
         worktreeId,
         chats: [{ agentSessionId: "live", memory: 1024 }],
-        sessions: ["recent", "busy"].map((paneKey) => ({ paneKey, memory: 256 })),
+        sessions: ["recent", "busy"].map((paneKey: string | null) => ({ paneKey, memory: 256 })),
       })),
     };
     const install = () =>
@@ -988,6 +989,19 @@ fi\n`,
       install();
       const { rows } = run(root, home, bin);
       expect(rows.get("G14")?.[2]).toBe("1");
+      const terminal = { paneKey: null, memory: 256 };
+      snapshot.worktrees[1].sessions.push(terminal);
+      install();
+      expect(run(root, home, bin).rows.get("G14")?.[2]).toBe("1");
+      snapshot.worktrees[1].sessions.pop();
+      snapshot.worktrees[0].sessions.push(terminal);
+      install();
+      expect(run(root, home, bin).rows.get("G14")?.[5]).toBe("not readable");
+      snapshot.worktrees[0].sessions.pop();
+      snapshot.worktrees[1].sessions.push({ paneKey: "", memory: 256 });
+      install();
+      expect(run(root, home, bin).rows.get("G14")?.[5]).toBe("not readable");
+      snapshot.worktrees[1].sessions.pop();
       snapshot.worktrees[0].chats[0].memory = 0;
       install();
       expect(run(root, home, bin).rows.get("G14")?.slice(1, 3)).toEqual(["closed", "0"]);

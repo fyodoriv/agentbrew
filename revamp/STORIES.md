@@ -421,6 +421,7 @@ The volume is the workspace census. The limit stays at zero.
 for all resident chats past the cutoff and for the worker subset. It joins
 the worktree and chat or terminal identities in memory for one read.
 A sleeping terminal can stay listed as done after its process exits.
+A terminal without a tab makes the count unknown only if it uses memory and a terminal agent in the same workspace finished over a day ago and has no matching memory record.
 An incomplete census or unattributed terminal makes the reading unknown.
 
 [Orca Chat UI](https://api.onorca.dev/docs/agents/native-chat) can stop idle

@@ -229,7 +229,7 @@ When only an external wait remains, [start or reuse a live watch](references/ext
 - Then read [references/execution.md](references/execution.md) and follow every bullet of your route (on the Orca route, skip those marked "Outside Orca or opted out"): live-tool probes, test loops, commits, subagents, workers, restarts, secrets, web facts.
 - A tool's "fixed" or "auto-fixed" line is a claim. Verify it with a fresh
   read-only run. Investigate repeated auto-fixes as bugs.
-  A doctor hint is also a claim. Try the command or look up the app before
+  A doctor hint is also a claim. Try its read-only command or look up the app before
   calling a check human-only. If the app was renamed, rerun the read-only check
   under its new name and file an issue for the stale hint.
 - Never write a result before it exists. A reviewer verdict, a check

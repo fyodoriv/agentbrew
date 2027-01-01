@@ -141,14 +141,22 @@ function report(
   if (mode.startsWith("sync-")) {
     // Keep the finished sync in the past even when CI runs just after UTC midnight.
     clock.push("--import", `data:text/javascript,Date.now=()=>${Date.parse(date(0)) + 43200000}`);
-    const time = mode === "sync-early" ? "02:59" : mode === "sync-future" ? "13:00" : "03:01";
-    const status = { last_sync: `${date(0)}T${time}:00Z`, archive_stale: mode === "sync-stale" };
+    const times: Record<string, string> = {
+      "sync-early": "02:59:00Z",
+      "sync-boundary": "03:00:00Z",
+      "sync-future": "13:00:00Z",
+      "sync-invalid": "06:01:00",
+    };
+    const status = {
+      last_sync: `${date(0)}T${times[mode] ?? "04:01:00+01:00"}`,
+      archive_stale: mode === "sync-missing" ? undefined : mode === "sync-stale",
+    };
     writeFileSync(
       join(dir, "curl"),
       `#!/bin/sh
 echo request >> "$HOME/requests"
 case "$*" in
- *"http://127.0.0.1:8080/api/v1/sync/status") echo '${JSON.stringify(status)}' ;;
+ *"http://127.0.0.1:8080/api/v1/sync/status") printf '%s200' '${JSON.stringify(status)}' ;;
  *) exit 1 ;;
 esac
 `,
@@ -160,7 +168,7 @@ esac
     `#!/bin/sh
 if [ "$*" = "daemon status" ]; then
  [ "$MODE" = stale ] && exit 1
- echo 'agentsview running at http://127.0.0.1:8080'
+ echo 'agentsview running at http://${mode === "sync-remote" ? "viewer.example.com" : "127.0.0.1"}:8080'
  exit 0
 fi
 case "$MODE" in
@@ -669,8 +677,19 @@ test("one finished sync covers both weekly reports despite archive warnings", ()
   expect(readFileSync(join(dir, "requests"), "utf8")).toBe("request\n");
 });
 
-test.each(["sync-early", "sync-stale", "sync-future"])("%s cannot prove coverage", (mode) => {
+test.each(["sync-early", "sync-boundary"])("%s covers only the earlier stats window", (mode) => {
+  const [week, prior] = JSON.parse(report(mode));
+  expect(week).toMatchObject({ total: null, tokensPerPR: null, calls: null });
+  expect(prior.calls).toBe(2);
+});
+
+test.each(["sync-stale", "sync-future", "sync-invalid", "sync-missing"])("%s cannot prove coverage", (mode) => {
   expect(JSON.parse(report(mode))[0]).toMatchObject({ total: null, tokensPerPR: null });
+});
+
+test("never requests sync status from a remote address", () => {
+  expect(JSON.parse(report("sync-remote"))[0].total).toBeNull();
+  expect(existsSync(join(dir, "requests"))).toBe(false);
 });
 
 test.each(["missing", "stale", "planOnlySessions", "partlyCapturedSessions"])("%s coverage cannot pass", (mode) => {

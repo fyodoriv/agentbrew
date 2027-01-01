@@ -18,12 +18,17 @@ const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const sum = (values) => values.reduce((a, b) => a + b, 0);
 
 // gh exits 1 when GraphQL lacks one entry, and still prints the rest. keepFailed reads that answer.
-async function read(program, args, parse = JSON.parse, keepFailed = false, { deadline = Infinity, onError } = {}) {
+async function read(program, args, parse = JSON.parse, keepFailed = false, options = {}) {
+  const { deadline = Infinity, onError, until } = options;
   const timeout = Math.min(120000, deadline - Date.now());
   if (timeout <= 0) return null;
   try {
     const { stdout, stderr } = await run(program, args, { timeout, maxBuffer: 32 * 1024 * 1024 });
-    if (/stale/i.test(stderr)) return { stale: true };
+    if (/stale/i.test(stderr)) {
+      if (!until || !stderr.includes("Archive results may be stale.")) return { stale: true };
+      syncTime ??= finishedSync().catch(() => NaN);
+      if (!((await syncTime) > Date.parse(until) + syncMargin)) return { stale: true };
+    }
     return parse(stdout);
   } catch (error) {
     onError?.(error.stderr?.split(/\r?\n/, 1)[0]);
@@ -35,9 +40,32 @@ async function read(program, args, parse = JSON.parse, keepFailed = false, { dea
   }
 }
 
+// Three hours covers the longest observed sync (9,414 seconds).
+const syncMargin = 3 * 60 * 60 * 1000;
+let syncTime; // One pending or completed lookup per script process, including failures.
+
+async function finishedSync() {
+  const options = { signal: AbortSignal.timeout(5000) };
+  const daemon = await run("agentsview", ["daemon", "status"], options);
+  const first = daemon.stdout.split(/\r?\n/, 1)[0];
+  const address = /^agentsview running at (http:\/\/127\.0\.0\.1:\d{1,5})$/.exec(first)?.[1];
+  if (!address) return NaN;
+  const url = `${address}/api/v1/sync/status`;
+  const { stdout } = await run("curl", ["-q", "--noproxy", "*", "-fsS", "-w", "%{http_code}", url], options);
+  if (!stdout.endsWith("200")) return NaN;
+  const { archive_stale, last_sync } = JSON.parse(stdout.slice(0, -3));
+  const timestamp = /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
+  if (archive_stale !== false || typeof last_sync !== "string" || !timestamp.test(last_sync)) return NaN;
+  const day = last_sync.slice(0, 10);
+  if (!new Date(day).toISOString().startsWith(day)) return NaN;
+  const finished = Date.parse(last_sync);
+  return finished <= Date.now() ? finished : NaN;
+}
+
 function archive(report, days, end, ...extra) {
   const args = ["report", ...report, "--since", days, "--json", "--timezone", "UTC"];
-  return read("agentsview", [...args, "--until", `${date(end)}T00:00:00Z`, ...extra]);
+  const until = `${date(end)}T00:00:00Z`;
+  return read("agentsview", [...args, "--until", until, ...extra], JSON.parse, false, { until });
 }
 
 const publicHost = "github.com";

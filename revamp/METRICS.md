@@ -481,7 +481,7 @@ limit, a failed page, a changed count or an export deadline. Missing merge
 evidence or conflicting first parents still give `unreadable`.
 
 AgentsView supplies daily new input, cache writes, cache reads and output.
-After a stale archive warning, use the report only if the local viewer says the archive is current and its last sync finished more than three hours after the report window ended.
+Accept a lone stale archive warning only if the local status read before the first report shows a current archive and a sync that finished more than three hours after the requested window ended and no later than the report started.
 Add each once. The agent and model totals are separate views of that sum.
 Mean context estimates input per tool call by dividing the first three kinds
 by the stats report's tool count. It is a ratio, not a per-request trace.

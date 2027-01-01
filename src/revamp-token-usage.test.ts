@@ -142,15 +142,11 @@ function report(
   if (mode.startsWith("sync-")) {
     // Keep the finished sync in the past even when CI runs just after UTC midnight.
     const noon = Date.parse(date(0)) + 43200000;
-    // For the race, advance from noon to 12:02 when daemon discovery starts.
-    const advance = mode === "sync-race" ? " + (existsSync(process.env.HOME+'/lookup') ? 120000 : 0)" : "";
-    const setup = `import {existsSync} from 'node:fs';Date.now=()=>${noon}${advance}`;
-    clock.push("--import", `data:text/javascript,${encodeURIComponent(setup)}`);
+    clock.push("--import", `data:text/javascript,Date.now=()=>${noon}`);
     const times: Record<string, string> = {
       "sync-early": "02:59:00Z",
       "sync-boundary": "03:00:00Z",
       "sync-future": "13:00:00Z",
-      "sync-race": "12:01:00Z",
       "sync-invalid": "06:01:00",
     };
     const status = {
@@ -161,6 +157,11 @@ function report(
       join(dir, "curl"),
       `#!/bin/sh
 echo request >> "$HOME/requests"
+if [ "$MODE" = sync-on-report ]; then
+  reports=$(wc -c < "$HOME/reports")
+  printf '{"last_sync":"${date(0)}T12:%02d:00Z","archive_stale":false}200' "$((reports * 2))"
+  exit 0
+fi
 case "$*" in
  *"http://127.0.0.1:8080/api/v1/sync/status") printf '%s200' '${JSON.stringify(status)}' ;;
  *) exit 1 ;;
@@ -173,11 +174,11 @@ esac
     join(dir, "agentsview"),
     `#!/bin/sh
 if [ "$*" = "daemon status" ]; then
- [ "$MODE" = stale ] && exit 1
- [ "$MODE" = sync-race ] && : > "$HOME/lookup"
+ case "$MODE" in sync-*) ;; *) exit 1 ;; esac
  echo 'agentsview running at http://${mode === "sync-remote" ? "viewer.example.com" : "127.0.0.1"}:8080'
  exit 0
 fi
+[ "$MODE" = sync-on-report ] && printf x >> "$HOME/reports"
 case "$MODE" in
  sync-gap-old) [ "$4" = "--since" ] && [ "$5" = "${date(14)}" ] && echo 'Archive results may be stale.' >&2 ;;
  stale|sync-*) echo 'Archive results may be stale.' >&2 ;;
@@ -710,8 +711,12 @@ test("a second warning prevents acceptance of a covered archive", () => {
   expect(JSON.parse(report("sync-extra"))[0].total).toBeNull();
 });
 
-test("a sync finished between report start and status lookup cannot vouch for the report", () => {
-  expect(JSON.parse(report("sync-race"))[0].total).toBeNull();
+test("each warned report advances the viewer sync by two minutes", () => {
+  writeFileSync(join(dir, "reports"), "");
+  const [week, prior] = JSON.parse(report("sync-on-report"));
+  expect(week).toMatchObject({ total: 112, tokensPerPR: 56, warnings: [] });
+  expect(prior).toMatchObject({ total: 161, tokensPerPR: 40.25, warnings: [] });
+  expect(readFileSync(join(dir, "reports"), "utf8")).toBe("xxx");
   expect(readFileSync(join(dir, "requests"), "utf8")).toBe("request\n");
 });
 

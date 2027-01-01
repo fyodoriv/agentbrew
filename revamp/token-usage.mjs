@@ -20,6 +20,8 @@ const sum = (values) => values.reduce((a, b) => a + b, 0);
 // gh exits 1 when GraphQL lacks one entry, and still prints the rest. keepFailed reads that answer.
 async function read(program, args, parse = JSON.parse, keepFailed = false, options = {}) {
   const { deadline = Infinity, onError, until } = options;
+  if (until) syncTime ??= finishedSync().catch(() => NaN);
+  const finished = until ? await syncTime : NaN;
   const started = Date.now();
   const timeout = Math.min(120000, deadline - started);
   if (timeout <= 0) return null;
@@ -27,8 +29,6 @@ async function read(program, args, parse = JSON.parse, keepFailed = false, optio
     const { stdout, stderr } = await run(program, args, { timeout, maxBuffer: 32 * 1024 * 1024 });
     if (/stale/i.test(stderr)) {
       if (!until || stderr.trim() !== "Archive results may be stale.") return { stale: true };
-      syncTime ??= finishedSync().catch(() => NaN);
-      const finished = await syncTime;
       if (!(finished > Date.parse(until) + syncMargin && finished <= started)) return { stale: true };
     }
     return parse(stdout);
@@ -44,7 +44,8 @@ async function read(program, args, parse = JSON.parse, keepFailed = false, optio
 
 // Three hours covers the longest observed sync (9,414 seconds).
 const syncMargin = 3 * 60 * 60 * 1000;
-let syncTime; // One pending or completed lookup per script process, including failures.
+// Reports can trigger a sync. Share one lookup per script process before any report starts.
+let syncTime;
 
 async function finishedSync() {
   const options = { signal: AbortSignal.timeout(5000) };

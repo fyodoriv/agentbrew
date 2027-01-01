@@ -98,7 +98,7 @@ it("refreshes a stale tap once and upgrades during the same sync", () => {
   );
 });
 
-it.each(["offline", "slow", "source"])("keeps the warning after a %s refresh", (kind) => {
+it.each(["offline", "slow", "source"])("keeps the warning after refresh (%s)", (kind) => {
   file("next", readFileSync(join(root, "Formula/agentbrew-hook.rb"), "utf8"));
   release("1.8.0");
   if (kind === "source") file("next", 'version "2.0.0"\n  def install\n    system "make"\n  end');

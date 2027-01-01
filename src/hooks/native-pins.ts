@@ -15,20 +15,29 @@ function run(program: string, args: string[], timeout = 5000): string | undefine
     timeout,
     killSignal: "SIGKILL",
     stdio: ["ignore", "pipe", "ignore"],
-    env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" },
+    env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1", GIT_TERMINAL_PROMPT: "0" },
   });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
 
-// Read the local tap only. The release job's formula installs the downloaded binary.
-function upgradeAvailable(binary: string): boolean {
+function readFormula(repo: string) {
+  const text = readFileSync(join(repo, "Formula/agentbrew-hook.rb"), "utf8");
+  const version = semver.valid(text.match(/^\s*version "([\d.]+)"\s*$/m)?.[1]);
+  return { text, version };
+}
+
+function upgradeAvailable(binary: string, timeout: number): boolean {
   const current = semver.valid(run(binary, ["--version"]));
   if (!current) return false;
   const repo = run("brew", ["--repository", tap]);
   if (!repo || !isAbsolute(repo)) return false;
   try {
-    const text = readFileSync(join(repo, "Formula/agentbrew-hook.rb"), "utf8");
-    const version = semver.valid(text.match(/^\s*version "([\d.]+)"\s*$/m)?.[1]);
+    let { text, version } = readFormula(repo);
+    if (version && !semver.gt(version, current)) {
+      const pull = run("git", ["-C", repo, "pull", "--ff-only", "--quiet"], Math.min(timeout, 20_000));
+      if (pull === undefined) return false;
+      ({ text, version } = readFormula(repo));
+    }
     return (
       !!version &&
       semver.gt(version, current) &&
@@ -82,9 +91,9 @@ export function nativePinWarning(
   if (!binary) return;
   const check = () => run(binary, ["pins", "--check", dir, ...sources]);
   let drift = check();
-  if (drift && mode === "sync" && upgradeAvailable(binary)) {
+  if (drift && mode === "sync") {
     const target = formulaTarget(binary);
-    if (target) {
+    if (target && upgradeAvailable(binary, upgradeTimeoutMs)) {
       run("brew", ["upgrade", formula], upgradeTimeoutMs);
       if (!semver.valid(run(binary, ["--version"]))) return restoreHook(binary, target);
       drift = check();

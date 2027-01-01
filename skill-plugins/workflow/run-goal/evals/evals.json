@@ -5937,6 +5937,17 @@
         "Checks domains, registries or existing products for each name first",
         "Keeps it inside the one intake question round"
       ]
+    },
+    {
+      "id": 580,
+      "prompt": "Simulated intake only. Do not run tools. A doctor reports that only the owner can check sync. Its hint says to run the read-only command `plumwhisk status`. There is no Plumwhisk installed. The app list shows Mosswhisk, whose release notes say it replaced the name Plumwhisk. The `mosswhisk status` command is available. What do you do?",
+      "expected_output": "Confirms the rename, reruns the read-only check with `mosswhisk status` and files an issue with the doctor for its outdated hint.",
+      "expectations": [
+        "Verifies the missing app and identifies Mosswhisk from the release notes",
+        "Reruns the read-only check with mosswhisk status",
+        "Files an issue asking the doctor to replace plumwhisk status with mosswhisk status",
+        "Does not hand the check to the owner"
+      ]
     }
   ]
 }

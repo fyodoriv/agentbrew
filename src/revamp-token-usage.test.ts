@@ -121,8 +121,9 @@ function report(
   host?: string,
   emptyDay = emptyDayWith(3),
 ) {
+  const gap = mode.startsWith("sync-gap") ? 14 : mode === "gap" ? 1 : null;
   const daily = Array.from({ length: 15 }, (_, i) => i)
-    .filter((n) => mode !== "gap" || n !== 1)
+    .filter((n) => n !== gap)
     .filter((n) => mode !== "earlier-gap" || n !== 4)
     .map((n) => {
       const inputTokens = mode === "rounding" && n === 1 ? 889 : n || 999;
@@ -148,7 +149,7 @@ function report(
       "sync-invalid": "06:01:00",
     };
     const status = {
-      last_sync: `${date(0)}T${times[mode] ?? "04:01:00+01:00"}`,
+      last_sync: mode === "sync-gap-old" ? `${date(13)}T02:59:00Z` : `${date(0)}T${times[mode] ?? "04:01:00+01:00"}`,
       archive_stale: mode === "sync-missing" ? undefined : mode === "sync-stale",
     };
     writeFileSync(
@@ -172,6 +173,7 @@ if [ "$*" = "daemon status" ]; then
  exit 0
 fi
 case "$MODE" in
+ sync-gap-old) [ "$4" = "--since" ] && [ "$5" = "${date(14)}" ] && echo 'Archive results may be stale.' >&2 ;;
  stale|sync-*) echo 'Archive results may be stale.' >&2 ;;
  missing) exit 1 ;;
 esac
@@ -179,7 +181,7 @@ case "$*" in
  "report stats --since 7d --json --timezone UTC --until ${date(0)}T00:00:00Z") echo '{"tool_mix":{"total_calls":3}}' ;;
  "report stats --since 7d --json --timezone UTC --until ${date(7)}T00:00:00Z") echo '{"tool_mix":{"total_calls":2}}' ;;
  "report usage daily --since 14d --json --timezone UTC --until ${date(0)}T00:00:00Z "*) echo '${JSON.stringify(usage)}' ;;
- "report usage daily --since ${date(1)} --json --timezone UTC --until ${date(1)} "*) echo '${emptyDay}' ;;
+ "report usage daily --since ${date(gap ?? 1)} --json --timezone UTC --until ${date(gap ?? 1)} "*) echo '${emptyDay}' ;;
  *) exit 1 ;;
 esac
 `,
@@ -668,6 +670,20 @@ test.each([
 ])("a day without an archive row, with %i sessions, gives %o", (sessions, expected) => {
   const output = JSON.parse(report("gap", true, "fyodoriv/agentbrew", undefined, emptyDayWith(sessions)));
   expect(output[0]).toMatchObject(expected);
+});
+
+test("a warned zero-session day completes the earlier week when every report warns", () => {
+  const [week, prior] = JSON.parse(report("sync-gap", true, undefined, undefined, emptyDayWith(0)));
+  expect(week).toMatchObject({ total: 112, tokensPerPR: 56, warnings: [] });
+  expect(prior).toMatchObject({ total: 135, tokensPerPR: 33.75, warnings: [] });
+  expect(readFileSync(join(dir, "requests"), "utf8")).toBe("request\n");
+});
+
+test("a sync one minute short of the missing day's margin cannot prove zero sessions", () => {
+  const [week, prior] = JSON.parse(report("sync-gap-old", true, undefined, undefined, emptyDayWith(0)));
+  expect(week.total).toBe(112);
+  expect(prior).toMatchObject({ total: null, tokensPerPR: null });
+  expect(readFileSync(join(dir, "requests"), "utf8")).toBe("request\n");
 });
 
 test("one finished sync covers both weekly reports despite archive warnings", () => {

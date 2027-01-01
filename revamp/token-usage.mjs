@@ -373,9 +373,11 @@ function tokens(usage, inside, end, warnings) {
 }
 
 // A day without a row is a real zero only when the archive counts 0 sessions on it.
-async function isEmptyDay(day) {
-  const args = ["report", "usage", "daily", "--since", day, "--json", "--timezone", "UTC", "--until", day];
-  const usage = await read("agentsview", [...args, "--offline", "--no-sync"]);
+async function isEmptyDay(dayDate) {
+  const args = ["report", "usage", "daily", "--since", dayDate, "--json", "--timezone", "UTC", "--until", dayDate];
+  // The date-only report includes this day. Coverage ends at the next UTC midnight.
+  const until = new Date(Date.parse(dayDate) + day).toISOString().replace(".000Z", "Z");
+  const usage = await read("agentsview", [...args, "--offline", "--no-sync"], JSON.parse, false, { until });
   return (
     Boolean(usage) && ![usage, usage.sessionCounts, usage.totals].some(partial) && usage.sessionCounts?.total === 0
   );

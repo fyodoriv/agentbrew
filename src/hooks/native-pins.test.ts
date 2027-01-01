@@ -41,6 +41,14 @@ esac`,
   );
   symlinkSync(`${keg}/agentbrew-hook`, join(root, "agentbrew-hook"));
   file(
+    "git",
+    `#!/bin/sh
+echo "git $GIT_TERMINAL_PROMPT $*" >> "$FIX/calls"
+[ ! -f "$FIX/next" ] || /bin/cp "$FIX/next" "$FIX/Formula/agentbrew-hook.rb"
+[ ! -f "$FIX/offline" ] || exit 1
+[ ! -f "$FIX/slow" ] || exec /bin/sleep 30`,
+  );
+  file(
     "brew",
     `#!/bin/sh
 echo "$HOMEBREW_NO_AUTO_UPDATE $HOMEBREW_NO_INSTALL_CLEANUP $*" >> "$FIX/calls"
@@ -81,10 +89,30 @@ it("warns on drift without touching brew during doctor and preview", () => {
   expect(existsSync(join(root, "calls"))).toBe(false);
 });
 
+it("refreshes a stale tap once and upgrades during the same sync", () => {
+  file("next", readFileSync(join(root, "Formula/agentbrew-hook.rb"), "utf8"));
+  release("1.9.0");
+  expect(check("sync")).toBeUndefined();
+  expect(readFileSync(join(root, "calls"), "utf8")).toBe(
+    `1 1 --cellar\n1 1 --repository fyodoriv/tap\ngit 0 -C ${root} pull --ff-only --quiet\n1 1 upgrade fyodoriv/tap/agentbrew-hook\n`,
+  );
+});
+
+it.each(["offline", "slow", "source"])("keeps the warning after a %s refresh", (kind) => {
+  file("next", readFileSync(join(root, "Formula/agentbrew-hook.rb"), "utf8"));
+  release("1.8.0");
+  if (kind === "source") file("next", 'version "2.0.0"\n  def install\n    system "make"\n  end');
+  else file(kind, "");
+  expect(nativePinWarning(root, "sync", [], 500)).toBe(`2 hooks run slowly via Bash. Run: ${upgrade}`);
+  expect(readFileSync(join(root, "calls"), "utf8")).toBe(
+    `1 1 --cellar\n1 1 --repository fyodoriv/tap\ngit 0 -C ${root} pull --ff-only --quiet\n`,
+  );
+});
+
 it("upgrades from newer local tap data and checks again", () => {
   expect(check("sync")).toBeUndefined();
   expect(readFileSync(join(root, "calls"), "utf8")).toBe(
-    "1 1 --repository fyodoriv/tap\n1 1 --cellar\n1 1 upgrade fyodoriv/tap/agentbrew-hook\n",
+    "1 1 --cellar\n1 1 --repository fyodoriv/tap\n1 1 upgrade fyodoriv/tap/agentbrew-hook\n",
   );
 });
 
@@ -105,7 +133,8 @@ it.each([
     symlinkSync(`${keg}/manual`, link);
   } else if (folder !== "standalone") symlinkSync(name, link);
   expect(check("sync")).toBe(`2 hooks run slowly via Bash. Run: ${upgrade}`);
-  expect(readFileSync(join(root, "calls"), "utf8")).not.toContain("upgrade");
+  if (folder === "standalone") expect(existsSync(join(root, "calls"))).toBe(false);
+  else expect(readFileSync(join(root, "calls"), "utf8")).toBe("1 1 --cellar\n");
 });
 
 it.each(["missing", "equal", "older", "source", "failure", "still behind"])("keeps the warning for %s", (kind) => {

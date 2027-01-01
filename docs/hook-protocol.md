@@ -2639,11 +2639,15 @@ affects each hook that uses it. The command runs no scripts.
 
 Before deployment, sync passes the source hooks directory and
 `id=source` arguments for the resolved manifest, including overlay paths.
-A match skips Homebrew. On drift, sync reads the local tap without
-refreshing it. It attempts `brew upgrade fyodoriv/tap/agentbrew-hook`
-only for a newer binary-only formula when the executable link resolves
-inside `<brew --cellar>/agentbrew-hook/<version>/`. Sync resolves the
-Cellar too. Other installations get advice only. Sync disables
+A match skips Homebrew and Git. On drift, sync first checks that the
+executable link resolves inside `<brew --cellar>/agentbrew-hook/<version>/`.
+Sync resolves the Cellar too. Other installations get advice only.
+If the local formula version is equal to or older than the installed
+version, sync tries one fast-forward pull of `fyodoriv/tap` with a 20-second
+limit. The pull asks no questions by default. A BatchMode option in the
+SSH command itself takes precedence. On failure, sync warns and continues. On success,
+it reads the formula again. Sync attempts `brew upgrade fyodoriv/tap/agentbrew-hook`
+only for a newer binary-only formula. Sync disables
 Homebrew cleanup, records the link target and verifies the program with
 `--version` even on failure or timeout. If the program no longer runs,
 sync restores the previous link and verifies it before continuing.

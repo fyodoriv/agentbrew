@@ -1,34 +1,50 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import semver from "semver";
+import { cacheGitEnv } from "../mcp/git-ref.js";
 import { findNativeHookBinary } from "./native-entry.js";
 
 const tap = "fyodoriv/tap";
 const formula = `${tap}/agentbrew-hook`;
 const repair = `brew upgrade ${formula}`;
 
-function run(program: string, args: string[], timeout = 5000): string | undefined {
+function run(program: string, args: string[], timeout = 5000, env = process.env): string | undefined {
   const result = spawnSync(program, args, {
     encoding: "utf8",
     timeout,
     killSignal: "SIGKILL",
     stdio: ["ignore", "pipe", "ignore"],
-    env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" },
+    env: { ...env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" },
   });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
 
-// Read the local tap only. The release job's formula installs the downloaded binary.
-function upgradeAvailable(binary: string): boolean {
+function readFormula(repo: string) {
+  const text = readFileSync(join(repo, "Formula/agentbrew-hook.rb"), "utf8");
+  const version = semver.valid(text.match(/^\s*version "([\d.]+)"\s*$/m)?.[1]);
+  return { text, version };
+}
+
+function upgradeAvailable(binary: string, timeout: number): boolean {
   const current = semver.valid(run(binary, ["--version"]));
   if (!current) return false;
   const repo = run("brew", ["--repository", tap]);
   if (!repo || !isAbsolute(repo)) return false;
   try {
-    const text = readFileSync(join(repo, "Formula/agentbrew-hook.rb"), "utf8");
-    const version = semver.valid(text.match(/^\s*version "([\d.]+)"\s*$/m)?.[1]);
+    let { text, version } = readFormula(repo);
+    if (version && !semver.gt(version, current)) {
+      const pull = run(
+        "git",
+        ["-C", repo, "pull", "--ff-only", "--quiet"],
+        Math.min(timeout, 20_000),
+        // A tap without its own .git must not pull an enclosing repository.
+        { ...cacheGitEnv({ unattended: true }), GIT_CEILING_DIRECTORIES: dirname(realpathSync(repo)) },
+      );
+      if (pull === undefined) return false;
+      ({ text, version } = readFormula(repo));
+    }
     return (
       !!version &&
       semver.gt(version, current) &&
@@ -82,9 +98,9 @@ export function nativePinWarning(
   if (!binary) return;
   const check = () => run(binary, ["pins", "--check", dir, ...sources]);
   let drift = check();
-  if (drift && mode === "sync" && upgradeAvailable(binary)) {
+  if (drift && mode === "sync") {
     const target = formulaTarget(binary);
-    if (target) {
+    if (target && upgradeAvailable(binary, upgradeTimeoutMs)) {
       run("brew", ["upgrade", formula], upgradeTimeoutMs);
       if (!semver.valid(run(binary, ["--version"]))) return restoreHook(binary, target);
       drift = check();

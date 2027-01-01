@@ -141,11 +141,16 @@ function report(
   const clock = [];
   if (mode.startsWith("sync-")) {
     // Keep the finished sync in the past even when CI runs just after UTC midnight.
-    clock.push("--import", `data:text/javascript,Date.now=()=>${Date.parse(date(0)) + 43200000}`);
+    const noon = Date.parse(date(0)) + 43200000;
+    // For the race, advance from noon to 12:02 when daemon discovery starts.
+    const advance = mode === "sync-race" ? " + (existsSync(process.env.HOME+'/lookup') ? 120000 : 0)" : "";
+    const setup = `import {existsSync} from 'node:fs';Date.now=()=>${noon}${advance}`;
+    clock.push("--import", `data:text/javascript,${encodeURIComponent(setup)}`);
     const times: Record<string, string> = {
       "sync-early": "02:59:00Z",
       "sync-boundary": "03:00:00Z",
       "sync-future": "13:00:00Z",
+      "sync-race": "12:01:00Z",
       "sync-invalid": "06:01:00",
     };
     const status = {
@@ -169,6 +174,7 @@ esac
     `#!/bin/sh
 if [ "$*" = "daemon status" ]; then
  [ "$MODE" = stale ] && exit 1
+ [ "$MODE" = sync-race ] && : > "$HOME/lookup"
  echo 'agentsview running at http://${mode === "sync-remote" ? "viewer.example.com" : "127.0.0.1"}:8080'
  exit 0
 fi
@@ -177,6 +183,7 @@ case "$MODE" in
  stale|sync-*) echo 'Archive results may be stale.' >&2 ;;
  missing) exit 1 ;;
 esac
+[ "$MODE" = sync-extra ] && echo 'Some results are incomplete.' >&2
 case "$*" in
  "report stats --since 7d --json --timezone UTC --until ${date(0)}T00:00:00Z") echo '{"tool_mix":{"total_calls":3}}' ;;
  "report stats --since 7d --json --timezone UTC --until ${date(7)}T00:00:00Z") echo '{"tool_mix":{"total_calls":2}}' ;;
@@ -697,6 +704,15 @@ test.each(["sync-early", "sync-boundary"])("%s covers only the earlier stats win
   const [week, prior] = JSON.parse(report(mode));
   expect(week).toMatchObject({ total: null, tokensPerPR: null, calls: null });
   expect(prior.calls).toBe(2);
+});
+
+test("a second warning prevents acceptance of a covered archive", () => {
+  expect(JSON.parse(report("sync-extra"))[0].total).toBeNull();
+});
+
+test("a sync finished between report start and status lookup cannot vouch for the report", () => {
+  expect(JSON.parse(report("sync-race"))[0].total).toBeNull();
+  expect(readFileSync(join(dir, "requests"), "utf8")).toBe("request\n");
 });
 
 test.each(["sync-stale", "sync-future", "sync-invalid", "sync-missing"])("%s cannot prove coverage", (mode) => {

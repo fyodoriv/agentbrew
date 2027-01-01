@@ -20,14 +20,16 @@ const sum = (values) => values.reduce((a, b) => a + b, 0);
 // gh exits 1 when GraphQL lacks one entry, and still prints the rest. keepFailed reads that answer.
 async function read(program, args, parse = JSON.parse, keepFailed = false, options = {}) {
   const { deadline = Infinity, onError, until } = options;
-  const timeout = Math.min(120000, deadline - Date.now());
+  const started = Date.now();
+  const timeout = Math.min(120000, deadline - started);
   if (timeout <= 0) return null;
   try {
     const { stdout, stderr } = await run(program, args, { timeout, maxBuffer: 32 * 1024 * 1024 });
     if (/stale/i.test(stderr)) {
-      if (!until || !stderr.includes("Archive results may be stale.")) return { stale: true };
+      if (!until || stderr.trim() !== "Archive results may be stale.") return { stale: true };
       syncTime ??= finishedSync().catch(() => NaN);
-      if (!((await syncTime) > Date.parse(until) + syncMargin)) return { stale: true };
+      const finished = await syncTime;
+      if (!(finished > Date.parse(until) + syncMargin && finished <= started)) return { stale: true };
     }
     return parse(stdout);
   } catch (error) {
@@ -58,8 +60,7 @@ async function finishedSync() {
   if (archive_stale !== false || typeof last_sync !== "string" || !timestamp.test(last_sync)) return NaN;
   const day = last_sync.slice(0, 10);
   if (!new Date(day).toISOString().startsWith(day)) return NaN;
-  const finished = Date.parse(last_sync);
-  return finished <= Date.now() ? finished : NaN;
+  return Date.parse(last_sync);
 }
 
 function archive(report, days, end, ...extra) {

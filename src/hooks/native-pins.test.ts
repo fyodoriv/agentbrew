@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -60,7 +60,7 @@ echo "git $GIT_TERMINAL_PROMPT $*" >> "$FIX/calls"
 echo "$HOMEBREW_NO_AUTO_UPDATE $HOMEBREW_NO_INSTALL_CLEANUP $*" >> "$FIX/calls"
 case "$1" in
   --cellar) echo "$FIX/cellar-link" ;;
-  --repository) echo "$FIX" ;;
+  --repository) if [ -L "$FIX/tap" ]; then echo "$FIX/tap"; else echo "$FIX"; fi ;;
   upgrade) [ -f "$FIX/fail" ] && exit 1
     if [ -f "$FIX/remove" ]; then
       /bin/rm "$FIX/agentbrew-hook" || exit 1
@@ -109,9 +109,10 @@ it("isolates the tap pull from the caller repository and disables prompts", () =
   vi.stubEnv("GIT_WORK_TREE", join(root, "caller"));
   vi.stubEnv("GIT_SSH_COMMAND", "ssh");
   vi.stubEnv("GIT_SSH_VARIANT", "ssh");
+  symlinkSync(root, join(root, "tap"));
   release("1.9.0");
   check("sync");
-  expect(readFileSync(join(root, "pull-env"), "utf8")).toBe(`||0|batch|${dirname(root)}\n`);
+  expect(readFileSync(join(root, "pull-env"), "utf8")).toBe(`||0|batch|${dirname(fs.realpathSync(root))}\n`);
 });
 
 it.each(["offline", "slow", "source"])("keeps the warning after refresh (%s)", (kind) => {

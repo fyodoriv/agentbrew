@@ -40,7 +40,7 @@ function upgradeAvailable(binary: string, timeout: number): boolean {
         ["-C", repo, "pull", "--ff-only", "--quiet"],
         Math.min(timeout, 20_000),
         // A tap without its own .git must not pull an enclosing repository.
-        { ...cacheGitEnv({ unattended: true }), GIT_CEILING_DIRECTORIES: dirname(repo) },
+        { ...cacheGitEnv({ unattended: true }), GIT_CEILING_DIRECTORIES: dirname(realpathSync(repo)) },
       );
       if (pull === undefined) return false;
       ({ text, version } = readFormula(repo));

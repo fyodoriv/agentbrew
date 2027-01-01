@@ -2643,8 +2643,9 @@ A match skips Homebrew and Git. On drift, sync first checks that the
 executable link resolves inside `<brew --cellar>/agentbrew-hook/<version>/`.
 Sync resolves the Cellar too. Other installations get advice only.
 If the local formula version is equal to or older than the installed
-version, sync tries one noninteractive fast-forward pull of `fyodoriv/tap`
-with a 20-second limit. On failure, sync warns and continues. On success,
+version, sync tries one fast-forward pull of `fyodoriv/tap` with a 20-second
+limit. The pull asks no questions by default. Your explicit SSH setting
+takes precedence. On failure, sync warns and continues. On success,
 it reads the formula again. Sync attempts `brew upgrade fyodoriv/tap/agentbrew-hook`
 only for a newer binary-only formula. Sync disables
 Homebrew cleanup, records the link target and verifies the program with

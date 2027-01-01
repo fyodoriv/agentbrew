@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import semver from "semver";
 import { cacheGitEnv } from "../mcp/git-ref.js";
 import { findNativeHookBinary } from "./native-entry.js";
@@ -39,7 +39,8 @@ function upgradeAvailable(binary: string, timeout: number): boolean {
         "git",
         ["-C", repo, "pull", "--ff-only", "--quiet"],
         Math.min(timeout, 20_000),
-        cacheGitEnv({ unattended: true }),
+        // A tap without its own .git must not pull an enclosing repository.
+        { ...cacheGitEnv({ unattended: true }), GIT_CEILING_DIRECTORIES: dirname(repo) },
       );
       if (pull === undefined) return false;
       ({ text, version } = readFormula(repo));

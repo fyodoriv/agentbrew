@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativePinWarning } from "./native-pins.js";
 
@@ -48,7 +48,7 @@ case "$1" in
   config) exit 1 ;;
 esac
 case "$GIT_SSH_COMMAND" in *BatchMode=yes*) ssh=batch ;; *) ssh=interactive ;; esac
-echo "\${GIT_DIR+set}|\${GIT_WORK_TREE+set}|$GIT_TERMINAL_PROMPT|$ssh" > "$FIX/pull-env"
+echo "\${GIT_DIR+set}|\${GIT_WORK_TREE+set}|$GIT_TERMINAL_PROMPT|$ssh|$GIT_CEILING_DIRECTORIES" > "$FIX/pull-env"
 echo "git $GIT_TERMINAL_PROMPT $*" >> "$FIX/calls"
 [ ! -f "$FIX/next" ] || /bin/cp "$FIX/next" "$FIX/Formula/agentbrew-hook.rb"
 [ ! -f "$FIX/offline" ] || exit 1
@@ -111,7 +111,7 @@ it("isolates the tap pull from the caller repository and disables prompts", () =
   vi.stubEnv("GIT_SSH_VARIANT", "ssh");
   release("1.9.0");
   check("sync");
-  expect(readFileSync(join(root, "pull-env"), "utf8")).toBe("||0|batch\n");
+  expect(readFileSync(join(root, "pull-env"), "utf8")).toBe(`||0|batch|${dirname(root)}\n`);
 });
 
 it.each(["offline", "slow", "source"])("keeps the warning after refresh (%s)", (kind) => {

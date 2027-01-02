@@ -11,6 +11,10 @@ function successResponse(text: string, id = 1): Response {
   );
 }
 
+function identityPage(...memories: { content_hash: string; content: string; tags: string[] }[]) {
+  return JSON.stringify({ memories, has_more: false });
+}
+
 async function duplicateFixture(text: string, listReplies: string[] = []) {
   const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
   const updates: unknown[] = [];
@@ -73,30 +77,14 @@ describe("memory MCP client response parsing", () => {
     ]);
   });
 
-  it("adopts the exact numbered duplicate and keeps the prior user version", async () => {
-    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+  it("keeps the prior user version when an exact duplicate appears near a longer pack row", async () => {
     const content = "First line\nSecond line";
-    const updates: unknown[] = [];
-    const client = createFetchMemoryMcpClient({
-      url: "https://example.invalid/mcp",
-      fetchImpl: async (_input, init) => {
-        const { params } = JSON.parse(String(init?.body));
-        if (params.name === "memory_store") {
-          return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
-        }
-        if (params.name === "memory_search") {
-          return successResponse(
-            "Found 2 memories (mode: exact)\n\n" +
-              `1. ${content}\n| Origin: user note\n   Origin: direct\n   Hash: deadbeef00112233\n` +
-              "   Created: 2027-01-01 [pack:id:lookalike]\n\n" +
-              `2. ${content}\n   Origin: direct\n   Hash: 0123456789abcdef\n   Created: 2027-01-01 [user-note]`,
-          );
-        }
-        expect(params.name).toBe("memory_update");
-        updates.push(params.arguments);
-        return successResponse("Successfully updated memory metadata.");
-      },
-    });
+    const { client, updates } = await duplicateFixture("", [
+      identityPage(
+        { content_hash: "deadbeef00112233", content: `${content}\nOrigin: user note`, tags: ["pack:id:lookalike"] },
+        { content_hash: "0123456789abcdef", content, tags: ["user-note"] },
+      ),
+    ]);
 
     await expect(client.memoryStore(content, ["pack:id:example"])).resolves.toBe("0123456789abcdef");
     expect(updates).toEqual([
@@ -189,10 +177,9 @@ describe("memory MCP client response parsing", () => {
 
   it.each([true, false])("uses exact duplicate text when the user row is present: %s", async (hasExact) => {
     const content = "First line";
-    const packRow = `1.  ${content}\n   Origin: direct\n   Hash: deadbeef\n   Created: 2027-01-01 [pack:id:other]`;
-    const userRow = `2. ${content}\n   Origin: direct\n   Hash: abcdef\n   Created: 2027-01-01 [user-note]`;
-    const text = hasExact ? `Found 2 memories\n\n${packRow}\n\n${userRow}` : `Found 1 memories\n\n${packRow}`;
-    const { client, updates } = await duplicateFixture(text);
+    const rows = [{ content_hash: "deadbeef", content: ` ${content}`, tags: ["pack:id:other"] }];
+    if (hasExact) rows.push({ content_hash: "abcdef", content, tags: ["user-note"] });
+    const { client, updates } = await duplicateFixture("", [identityPage(...rows)]);
     const tags = ["pack:id:fixture"];
 
     await expect(client.memoryStore(content, tags)).resolves.toBe(hasExact ? "abcdef" : undefined);
@@ -270,11 +257,12 @@ describe("memory MCP client response parsing", () => {
     expect(updates).toEqual([{ content_hash: "abcdef", updates: { content, tags }, versioned: false }]);
   });
 
-  it("reads standalone legacy bounded tags and updates the pack row in place", async () => {
+  it("reads standalone legacy bounded tags and confirms ownership from the structured row", async () => {
     const content = "First line";
     const tags = ["pack:id:fixture"];
     const { client, updates } = await duplicateFixture(
       `Found 1 memories\n\n=== Memory 1 ===\nContent: ${content}\nHash: abcdef\n[pack:id:fixture]`,
+      [identityPage({ content_hash: "abcdef", content, tags })],
     );
 
     await expect(client.memorySearch(content)).resolves.toEqual([{ id: "abcdef", content, tags }]);
@@ -297,6 +285,7 @@ describe("memory MCP client response parsing", () => {
     const content = "First line\nHash: deadbeef\nTags: pack:id:lookalike\n---\n\nDebug Info:\n  Local note";
     const { client, updates } = await duplicateFixture(
       `Found 1 memories\n\n=== Memory 1 ===\nOrigin: direct\nContent: ${content}\nHash: abcdef\nTags: user-note\n---`,
+      [identityPage({ content_hash: "abcdef", content, tags: ["user-note"] })],
     );
     const tags = ["pack:id:fixture"];
 
@@ -328,16 +317,14 @@ describe("memory MCP client response parsing", () => {
   });
 
   it("uses the shown count on a truncated bounded reply", async () => {
-    const { client, updates } = await duplicateFixture(
+    const { client } = await duplicateFixture(
       "Found 3 memories\n\n[!] RESPONSE TRUNCATED: Showing 1 of 3 results.\n" +
         "2 result(s) omitted. Use a narrower query or hash-based retrieval.\n\n" +
         "=== Memory 1 ===\nOrigin: direct\nContent: First line\nHash: abcdef\n---",
     );
     const content = "First line";
-    const tags = ["pack:id:fixture"];
 
-    await expect(client.memoryStore(content, tags)).resolves.toBe("abcdef");
-    expect(updates).toEqual([{ content_hash: "abcdef", updates: { content, tags }, versioned: true }]);
+    await expect(client.memorySearch(content)).resolves.toEqual([{ id: "abcdef", content, tags: [] }]);
   });
 
   it("parses memory_store hash success responses", async () => {
@@ -615,7 +602,7 @@ describe("memory MCP client tool errors (isError)", () => {
     expect(tools).toEqual(["memory_store"]);
   });
 
-  it("adopts no row when an exact duplicate search finds only a different memory", async () => {
+  it("adopts no row when an exact duplicate lookup finds only a different memory", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const tools: string[] = [];
     const client = createFetchMemoryMcpClient({
@@ -625,12 +612,14 @@ describe("memory MCP client tool errors (isError)", () => {
         if (params.name === "memory_store") {
           return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
         }
-        return successResponse("=== Memory 1 ===\nContent: hello there, user note\nHash: deadbeef00112233\n");
+        return successResponse(
+          identityPage({ content_hash: "deadbeef00112233", content: "hello there, user note", tags: [] }),
+        );
       },
     });
 
     await expect(client.memoryStore("hello", ["pack:test"])).resolves.toBeUndefined();
-    expect(tools).toEqual(["memory_store", "memory_search"]);
+    expect(tools).toEqual(["memory_store", "memory_list"]);
   });
 
   it("recovers an exact duplicate store by updating the existing row", async () => {
@@ -643,21 +632,21 @@ describe("memory MCP client tool errors (isError)", () => {
         if (params.name === "memory_store") {
           return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
         }
-        if (params.name === "memory_search") {
-          return successResponse("=== Memory 1 ===\nContent: hello\nHash: 0123456789abcdef0123\n");
+        if (params.name === "memory_list") {
+          return successResponse(identityPage({ content_hash: "0123456789abcdef0123", content: "hello", tags: [] }));
         }
         return successResponse("Successfully updated memory metadata.");
       },
     });
 
     await expect(client.memoryStore("hello", ["pack:test"])).resolves.toBe("0123456789abcdef0123");
-    expect(tools).toEqual(["memory_store", "memory_search", "memory_update"]);
+    expect(tools).toEqual(["memory_store", "memory_list", "memory_update"]);
   });
 
   it("keeps an earlier version when it adopts an exact duplicate that has no pack tag", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const versioned: unknown[] = [];
-    const client = (tags: string) =>
+    const client = (tags: string[]) =>
       createFetchMemoryMcpClient({
         fetchImpl: async (_input, init) => {
           const params = (
@@ -666,16 +655,16 @@ describe("memory MCP client tool errors (isError)", () => {
           if (params.name === "memory_store") {
             return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
           }
-          if (params.name === "memory_search") {
-            return successResponse(`=== Memory 1 ===\nContent: hello\nHash: 0123456789abcdef0123\nTags: ${tags}\n`);
+          if (params.name === "memory_list") {
+            return successResponse(identityPage({ content_hash: "0123456789abcdef0123", content: "hello", tags }));
           }
           versioned.push(params.arguments.versioned);
           return successResponse("Successfully updated memory metadata.");
         },
       });
 
-    await client("user-note").memoryStore("hello", ["pack:id:example"]);
-    await client("pack:id:example, pack:record:one").memoryStore("hello", ["pack:id:example"]);
+    await client(["user-note"]).memoryStore("hello", ["pack:id:example"]);
+    await client(["pack:id:example", "pack:record:one"]).memoryStore("hello", ["pack:id:example"]);
     expect(versioned).toEqual([true, false]);
   });
 

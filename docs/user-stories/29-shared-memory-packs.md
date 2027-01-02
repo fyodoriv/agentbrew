@@ -37,7 +37,7 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 ## Invariants
 
 1. **Explicit pack install** — packs are never auto-loaded from overlay discovery alone. `memory pack install` (or `sync` refreshing **installed** ledgers only) writes records.
-2. **Sync refreshes installed only** — `agentbrew sync` reconciles packs listed in `~/.config/agentbrew/memory-packs/<id>.json` ledgers, not every discovered pack path. A write the memory tool rejects (`isError: true`) stops the update with the tool's error text and leaves the ledger unchanged; a duplicate store is treated as success. A pack record whose memory the user deleted is stored again, and the ledger takes the new ID; this includes an update that answers `Memory not found`.
+2. **Sync refreshes installed only** — `agentbrew sync` reconciles packs listed in `~/.config/agentbrew/memory-packs/<id>.json` ledgers, not every discovered pack path. A write the memory tool rejects (`isError: true`) stops the update with the tool's error text and leaves the ledger unchanged; an exact duplicate store counts as success when the client confirms the existing record. A pack record whose memory the user deleted is stored again, and the ledger takes the new ID; this includes an update that answers `Memory not found`.
 3. **Removing a pack path never deletes pack memories** — SQLite rows and ledgers remain on disk until `memory pack uninstall --confirm`.
 4. **Shared HTTP transport** — one loopback Streamable HTTP endpoint (`127.0.0.1:18765/mcp`) fans out to all agents via MCP sync; avoids duplicate Python/ONNX processes per agent.
 5. **Discovery is a health invariant** — readiness completes Streamable HTTP `initialize` → `notifications/initialized` → `tools/list`, preserves `MCP-Session-Id`, accepts JSON/SSE, and fails when `tools/list` is empty or unavailable after 3 tries. A slow `tools/list` never restarts a healthy daemon, and the doctor names a timeout apart from an empty tool set.
@@ -57,13 +57,13 @@ keeps the multiline body as the service displays it, including any quoted
 origin-like lines and diagnostic text. Actual diagnostics after the last
 bounded record stay outside its body. Record IDs and tags come from the
 response metadata. The client returns no rows when bounded record headings
-conflict with the declared count. Pack install requires an exact text match, including whitespace, and
-skips adoption if the reply cannot establish the record boundaries. Older
-numbered replies can still display recalled text. Duplicate recovery in a
-numbered reply requires an origin footer for every declared row in order.
-If the service quotes a line and the displayed text differs from the original,
-the pack record can remain uninstalled. Adding pack tags to a user-owned
-record keeps its earlier version.
+conflict with the declared count.
+
+After an exact duplicate report, pack install checks the structured
+`memory_list` pages for the original body, including whitespace. The same
+record supplies its ID and ownership tags. If the list is unavailable,
+invalid, or has no exact match, the existing record stays untouched.
+Adding pack tags to a user-owned record keeps its earlier version.
 
 ## Pack layout (v1)
 

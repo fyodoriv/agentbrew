@@ -684,18 +684,53 @@ function memoryListPayload(result: unknown): unknown {
   return result;
 }
 
+function memoryPageEntries(payload: unknown): unknown[] | undefined {
+  if (Array.isArray(payload)) return payload;
+  if (!isRecord(payload)) return undefined;
+  const entries = payload.memories ?? payload.results ?? payload.items ?? payload.content;
+  return Array.isArray(entries) ? entries : undefined;
+}
+
 function parseMemoryPage(result: unknown): MemoryMcpMemoryRow[] {
-  const payload = memoryListPayload(result) as Record<string, unknown>;
-  const raw = Array.isArray(payload)
-    ? payload
-    : (payload?.memories ?? payload?.results ?? payload?.items ?? payload?.content);
+  const entries = memoryPageEntries(memoryListPayload(result));
   // A malformed page must never count as an empty or short page during uninstall.
-  if (!Array.isArray(raw)) throw new Error("memory_list returned an invalid page");
-  return raw.map((entry) => {
+  if (!entries) throw new Error("memory_list returned an invalid page");
+  return entries.map((entry) => {
     const row = rowFromMemoryEntry(entry);
     if (!row) throw new Error("memory_list returned a row without an ID");
     return row;
   });
+}
+
+function typedPackIdentity(entry: unknown): MemoryMcpMemoryRow | undefined {
+  if (!isRecord(entry)) return undefined;
+  const { content_hash: id, content, tags } = entry;
+  if (
+    typeof id !== "string" ||
+    id.trim().length === 0 ||
+    typeof content !== "string" ||
+    !Array.isArray(tags) ||
+    !tags.every((tag) => typeof tag === "string")
+  ) {
+    return undefined;
+  }
+  return { id, content, tags };
+}
+
+function parsePackIdentityPage(result: unknown, pageSize: number, seen: Set<string>) {
+  const payload = memoryListPayload(result);
+  const entries = memoryPageEntries(payload);
+  if (!entries) return undefined;
+  const rows: MemoryMcpMemoryRow[] = [];
+  for (const entry of entries) {
+    const row = typedPackIdentity(entry);
+    if (!row || seen.has(row.id)) return undefined;
+    seen.add(row.id);
+    rows.push(row);
+  }
+  const hasMore =
+    isRecord(payload) && typeof payload.has_more === "boolean" ? payload.has_more : rows.length >= pageSize;
+  return { rows, hasMore };
 }
 
 function memoryIdFromContentBlock(block: unknown): string | undefined {
@@ -729,7 +764,7 @@ function boundedSearchFooter(body: string, hasOrigin: boolean, allowOptional: bo
   const endings = [...body.matchAll(footer)].filter((match) => !hasOrigin || match[4]);
   const after = (match: RegExpExecArray) => body.slice(match.index + match[0].length);
   // A diagnostics-shaped passage inside the body can precede the real
-  // terminal footer. Use optional sections only as a fallback for recall.
+  // terminal footer. Use optional sections only after checking for that footer.
   const end = endings.find((match) => /^(?:\r?\n)*$/.test(after(match)));
   if (end || !allowOptional) return end;
   const optional =
@@ -750,11 +785,7 @@ function boundedSearchRow(block: string, hasOrigin: boolean, allowOptional: bool
   return searchRow(end[1], body.slice(0, end.index), end[2] ?? end[3]);
 }
 
-function parseBoundedSearchRecords(
-  records: string,
-  expectedCount: number | undefined,
-  forDuplicate: boolean,
-): MemoryMcpMemoryRow[] {
+function parseBoundedSearchRecords(records: string, expectedCount: number | undefined): MemoryMcpMemoryRow[] {
   // The pinned formatter quotes origin-like body lines. Its unquoted Origin
   // field identifies a real header, even when a note contains a heading.
   const hasOrigin = /^=== Memory 1 ===\r?\nOrigin: /.test(records);
@@ -762,53 +793,33 @@ function parseBoundedSearchRecords(
     ? /^=== Memory (\d+) ===\r?\nOrigin: [^\r\n]*\r?\n/gm
     : /^=== Memory (\d+) ===\r?\n(?=(?:Timestamp: [^\r\n]*\r?\n)?Content: )/gm;
   const headers = [...records.matchAll(heading)];
-  // With no Origin or declared count, a later legacy heading may belong to
-  // the body. Such a reply can be displayed, but it cannot identify a write target.
-  const count = expectedCount ?? (forDuplicate && !hasOrigin ? 1 : headers.length);
+  const count = expectedCount ?? headers.length;
   if (headers[0]?.index !== 0 || headers.length !== count) return [];
   const rows: MemoryMcpMemoryRow[] = [];
   for (const [index, header] of headers.entries()) {
     if (Number(header[1]) !== index + 1) return [];
     const next = headers[index + 1];
     const block = records.slice(header.index + header[0].length, next ? next.index - 1 : records.length);
-    const row = boundedSearchRow(block, hasOrigin, !next && !forDuplicate);
+    const row = boundedSearchRow(block, hasOrigin, !next);
     if (!row) return [];
     rows.push(row);
   }
   return rows;
 }
 
-function hasCompleteNumberedRows(records: string, rows: RegExpExecArray[], declaredCount: number | undefined): boolean {
-  if (rows.length !== declaredCount) return false;
-  let end = 0;
-  for (const [index, row] of rows.entries()) {
-    if (row.index !== end || Number(row[1]) !== index + 1) return false;
-    end += row[0].length;
-  }
-  return /^(?:\r?\n)*$/.test(records.slice(end));
-}
-
-function parseNumberedSearchRecords(
-  records: string,
-  declaredCount: number | undefined,
-  forDuplicate: boolean,
-): MemoryMcpMemoryRow[] {
+function parseNumberedSearchRecords(records: string): MemoryMcpMemoryRow[] {
   // In 14.1.0 the numbered formatter adds an unquoted Origin line before Hash.
   // Upstream quotes origin-like body lines, so this footer preserves those lines.
   const numbered =
-    /(?:^|\r?\n\r?\n)(\d+)\. ([\s\S]*?)\n {3}Origin: [^\r\n]*\r?\n {3}Hash: ([a-f0-9]+)\r?\n {3}Created: ([^\r\n]*)/gi;
+    /(?:^|\r?\n\r?\n)\d+\. ([\s\S]*?)\n {3}Origin: [^\r\n]*\r?\n {3}Hash: ([a-f0-9]+)\r?\n {3}Created: ([^\r\n]*)/gi;
   const rows = [...records.matchAll(numbered)];
   if (rows.length > 0) {
-    // Older bodies can quote an Origin footer. A write needs every declared
-    // row, in order, with no stray text between rows or after the last footer.
-    if (forDuplicate && !hasCompleteNumberedRows(records, rows, declaredCount)) return [];
-    return rows.map(([, , content, id, created]) =>
+    return rows.map(([, content, id, created]) =>
       searchRow(id, content, created?.match(/ \[([^\r\n]*)\](?: \(via [^\r\n]*\))?$/)?.[1]),
     );
   }
 
-  // The older footer is useful for recall, but body text can mimic its fields.
-  if (forDuplicate) return [];
+  // Older numbered replies can list tags on a separate line.
   const legacy =
     /(?:^|\r?\n)\d+\. ([\s\S]*?)\n[ \t]*Hash: ([a-f0-9]+)(?=\r?\n|$)(?:\r?\n[ \t]*Created: [^\r\n]*)?(?:\r?\n[ \t]*(?:Tags: ([^\r\n]*)|\[([^\r\n]*)\]))?/gi;
   return [...records.matchAll(legacy)].map(([, content, id, tags, bracketedTags]) =>
@@ -816,7 +827,7 @@ function parseNumberedSearchRecords(
   );
 }
 
-function parseMemorySearchResults(text: string, query: string, forDuplicate: boolean): MemoryMcpMemoryRow[] {
+function parseMemorySearchResults(text: string, query: string): MemoryMcpMemoryRow[] {
   if (/^(?:No memories found|Found 0 memories)\b/.test(text)) return [];
   // Multiline queries can contain record headings. Skip the service's exact echo.
   const echo = ` for query: '${query}'`;
@@ -827,8 +838,8 @@ function parseMemorySearchResults(text: string, query: string, forDuplicate: boo
   const start = /^(?:=== Memory 1 ===(?=\r?$)|1\. )/m.exec(results);
   if (!start) return [];
   const records = results.slice(start.index);
-  const declared = /^Found (\d+) memories\b/.exec(text);
   if (start[0].startsWith("===")) {
+    const declared = /^Found (\d+) memories\b/.exec(text);
     const envelope = results.slice(0, start.index);
     const truncated = /^\[!\] RESPONSE TRUNCATED: Showing (\d+) of (\d+) results\.\r?$/m.exec(envelope);
     if (
@@ -838,9 +849,9 @@ function parseMemorySearchResults(text: string, query: string, forDuplicate: boo
       return [];
     }
     const count = truncated?.[1] ?? declared?.[1];
-    return parseBoundedSearchRecords(records, count === undefined ? undefined : Number(count), forDuplicate);
+    return parseBoundedSearchRecords(records, count === undefined ? undefined : Number(count));
   }
-  return parseNumberedSearchRecords(records, declared ? Number(declared[1]) : undefined, forDuplicate);
+  return parseNumberedSearchRecords(records);
 }
 
 function toolResultText(result: unknown): string {
@@ -963,7 +974,7 @@ async function packStoreId(
   result: unknown,
   content: string,
   tags: string[],
-  searchForDuplicate: (query: string) => Promise<MemoryMcpMemoryRow[]>,
+  findDuplicate: (content: string) => Promise<MemoryMcpMemoryRow | undefined>,
 ) {
   const text = toolResultText(result);
   const similar = DUPLICATE_STORE.test(text) ? text.match(SIMILAR_STORE) : null;
@@ -971,11 +982,9 @@ async function packStoreId(
   const memoryId = extractMemoryId(result);
   if (memoryId) return memoryId;
   if (DUPLICATE_STORE.test(text)) {
-    const rows = await searchForDuplicate(content.slice(0, 180));
-    // Adopt only a row with byte-for-byte matching content. A row without a pack tag may
-    // be the user's own memory, so keep its earlier version.
-    const exact = rows.find((row) => row.content === content);
-    if (exact?.id) {
+    const exact = await findDuplicate(content);
+    if (exact) {
+      // A row without a pack tag may be the user's own memory. Keep its earlier version.
       const packRow = exact.tags.some((tag) => tag.startsWith("pack:id:"));
       return (await client.memoryUpdate(exact.id, content, tags, { versioned: !packRow })) ?? exact.id;
     }
@@ -1038,12 +1047,38 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
     return result;
   }
 
-  async function memorySearch(query: string, mode: MemorySearchMode = "exact", forDuplicate = false) {
+  async function memorySearch(query: string, mode: MemorySearchMode = "exact") {
     const result = await post("tools/call", {
       name: "memory_search",
       arguments: { query, mode, limit: 5 },
     });
-    return parseMemorySearchResults(toolResultText(result), query, forDuplicate);
+    return parseMemorySearchResults(toolResultText(result), query);
+  }
+
+  async function readPackIdentityPage(page: number, pageSize: number, seen: Set<string>) {
+    const result = await post("tools/call", {
+      name: "memory_list",
+      arguments: { page, page_size: pageSize },
+    }).catch((error: unknown) => {
+      if (isUnknownTool(responseErrorText(error), "memory_list")) return undefined;
+      throw error;
+    });
+    throwOnPlainTextFailure("memory_list", result, /^\s*Error listing memories:/i);
+    return parsePackIdentityPage(result, pageSize, seen);
+  }
+
+  async function findPackDuplicate(content: string): Promise<MemoryMcpMemoryRow | undefined> {
+    // Formatted search can misread a line of a note as metadata. The JSON list
+    // provides the original body and the tags that determine ownership.
+    const pageSize = 100;
+    const seen = new Set<string>();
+    for (let page = 1; ; page++) {
+      const batch = await readPackIdentityPage(page, pageSize, seen);
+      if (!batch?.rows.length) return undefined;
+      const matches = batch.rows.filter((row) => row.content === content);
+      if (matches.length > 0) return matches.length === 1 ? matches[0] : undefined;
+      if (!batch.hasMore) return undefined;
+    }
   }
 
   return {
@@ -1127,7 +1162,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         post("tools/call", { name: "memory_store", arguments: argumentsPayload }),
       );
       if (project) return projectStoreId(result, project.onExact);
-      return packStoreId(this, result, content, tags, (query) => memorySearch(query, "exact", true));
+      return packStoreId(this, result, content, tags, findPackDuplicate);
     },
     async memoryUpdate(id, content, tags, options = {}) {
       const result = await post("tools/call", {

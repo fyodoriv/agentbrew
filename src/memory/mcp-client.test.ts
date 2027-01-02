@@ -18,6 +18,7 @@ function identityPage(...memories: { content_hash: string; content: string; tags
 async function duplicateFixture(text: string, listReplies: string[] = []) {
   const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
   const updates: unknown[] = [];
+  const listPages: number[] = [];
   const client = createFetchMemoryMcpClient({
     url: "https://example.invalid/mcp",
     fetchImpl: async (_input, init) => {
@@ -27,6 +28,7 @@ async function duplicateFixture(text: string, listReplies: string[] = []) {
       }
       if (params.name === "memory_search") return successResponse(text);
       if (params.name === "memory_list") {
+        listPages.push(params.arguments.page);
         return successResponse(listReplies[params.arguments.page - 1] ?? "Unknown tool: memory_list");
       }
       expect(params.name).toBe("memory_update");
@@ -34,7 +36,7 @@ async function duplicateFixture(text: string, listReplies: string[] = []) {
       return successResponse("Successfully updated memory metadata.");
     },
   });
-  return { client, updates };
+  return { client, updates, listPages };
 }
 
 describe("memory MCP client response parsing", () => {
@@ -255,6 +257,73 @@ describe("memory MCP client response parsing", () => {
 
     await expect(client.memoryStore(content, tags)).resolves.toBe("abcdef");
     expect(updates).toEqual([{ content_hash: "abcdef", updates: { content, tags }, versioned: false }]);
+  });
+
+  it.each([3, 4, 0])("reads at most three identity pages when the exact row is on page %s", async (exactPage) => {
+    const content = "Fixture body";
+    const tags = ["pack:id:example", "pack:record:one"];
+    const pages = Array.from({ length: 4 }, (_, index) => {
+      const page = index + 1;
+      return JSON.stringify({
+        memories: [
+          { content_hash: `aaa${page}`, content: page === exactPage ? content : `Other body ${page}`, tags: [] },
+        ],
+        has_more: true,
+      });
+    });
+    const { client, updates, listPages } = await duplicateFixture("", pages);
+
+    await expect(client.memoryStore(content, tags)).resolves.toBe(exactPage === 3 ? "aaa3" : undefined);
+    expect(listPages).toEqual([1, 2, 3]);
+    expect(updates).toEqual(
+      exactPage === 3 ? [{ content_hash: "aaa3", updates: { content, tags }, versioned: true }] : [],
+    );
+  });
+
+  it.each(["second exact row", "repeated ID"])("refuses ambiguous typed identity with a %s", async (ambiguity) => {
+    const content = "Fixture body";
+    const tags = ["pack:id:example", "pack:record:one"];
+    const { client, updates } = await duplicateFixture("", [
+      identityPage(
+        { content_hash: "abcdef", content, tags: [] },
+        ambiguity === "second exact row"
+          ? { content_hash: "fedcba", content, tags: [] }
+          : { content_hash: "abcdef", content: "Other body", tags: [] },
+      ),
+    ]);
+
+    await expect(client.memoryStore(content, tags)).resolves.toBeUndefined();
+    expect(updates).toEqual([]);
+  });
+
+  it.each([
+    ["foreign pack", ["pack:id:other", "pack:record:one"]],
+    ["foreign record", ["pack:id:example", "pack:record:two"]],
+    ["conflicting packs", ["pack:id:example", "pack:id:other", "pack:record:one"]],
+  ])("keeps an exact duplicate owned by a %s untouched", async (_kind, owner) => {
+    const content = "Fixture body";
+    const tags = ["pack:id:example", "pack:record:one"];
+    const { client, updates } = await duplicateFixture("", [
+      identityPage({ content_hash: "abcdef", content, tags: [...owner, "topic:existing"] }),
+    ]);
+
+    await expect(client.memoryStore(content, tags)).resolves.toBeUndefined();
+    expect(updates).toEqual([]);
+  });
+
+  it.each([true, false])("keeps existing topic tags on duplicate recovery for a pack row: %s", async (packOwned) => {
+    const content = "Fixture body";
+    const identity = ["pack:id:example", "pack:record:one"];
+    const tags = [...identity, "pack:version:2", "topic:incoming"];
+    const existing = packOwned ? [...identity, "pack:version:1", "topic:existing"] : ["topic:existing"];
+    const { client, updates } = await duplicateFixture("", [
+      identityPage({ content_hash: "abcdef", content, tags: existing }),
+    ]);
+
+    await expect(client.memoryStore(content, tags)).resolves.toBe("abcdef");
+    expect(updates).toEqual([
+      { content_hash: "abcdef", updates: { content, tags: [...tags, "topic:existing"] }, versioned: !packOwned },
+    ]);
   });
 
   it("reads standalone legacy bounded tags and confirms ownership from the structured row", async () => {

@@ -62,11 +62,10 @@ Before you add, claim, or close a task, detect each repo's backend
    P3 tasks in files or issues labelled `tasks.md` (use `--include-p3` only
    with the user's approval), tasks claimed by another agent, blocked tasks, draft PRs, and
    PRs whose branch a worktree has checked out (another session is on it).
-   It also holds agent-filed issues (the body holds the "Written by an
-   agent" footer) until the owner's weekly triage adds the `triaged` label:
-   agent scouting and retro follow-ups otherwise turn into a commit stream
-   nobody asked for (issue 1626). A `hold  <repo>: N agent-filed issue(s)`
-   line counts them; it is not a failed read. Never add `triaged` yourself.
+   It holds agent-filed issues (the body has the "Written by an agent"
+   footer) for weekly triage until they have `triaged` (issue 1626).
+   A `hold  <repo>: N agent-filed issue(s)` line counts them.
+   Never add `triaged` to select a held issue.
    A `work-blocker` issue is never held: the owner's request for that label is
    the triage, so it needs no `triaged` label even with the agent footer.
 2. **Read dashboard comments** (needs the ArtifactComments tool; load it
@@ -123,6 +122,20 @@ Before you add, claim, or close a task, detect each repo's backend
    gate, run the touched test files on the base branch (except the new
    reproduction test, which must fail there): a failure
    there is a base fix for the same PR.
+
+   For current open PRs, agents apply task labels in the four repos named in
+   [Agent labels for current work](https://github.com/fyodoriv/agentbrew/blob/main/revamp/STORIES.md#agent-labels-for-current-work-1633).
+   Read the current PR. For `triaged`, read its actual linked issue. Label
+   the issue only if it describes the PR's work and has a clear outcome and
+   acceptance check.
+   Use `owner-ask` on the PR only if the owner explicitly requested that
+   work in this session. Self-found work does not qualify.
+   Run `node revamp/task-labels.mjs` with `--head SHA` from the published PR.
+   Pass `--checked-issue ISSUE` for triage or `--explicit-session-request`
+   for `owner-ask`. Preview each edit. Add `--apply` only with write permission.
+   Keep discovery read-only. Keep the outside-issue and merge rules above.
+   Skip historical work and bulk edits.
+
    Before any worker or subagent starts, pick the route per item with the
    shared task rule in `run-goal` `references/orca-workers.md` (Tasks):
    `ORCA_AGENT_SESSION_ID` first, then both opt-outs ("no workers", or the

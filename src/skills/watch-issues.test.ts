@@ -374,7 +374,7 @@ describe("watch-issues pass", () => {
     expect(lastLine(out)).toBe("watch: 9 new (showing 9), 0 handled");
   });
 
-  it("holds agent-filed issues until the owner's weekly triage adds the triaged label (issue 1626)", () => {
+  it("holds agent-filed issues that need triaged before selection (issue 1626)", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
     const footer = "Body.\n\n---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._\n";
     const issues = [
@@ -400,7 +400,7 @@ describe("watch-issues pass", () => {
     expect(out).toContain(line("issue acme/demo#21", "by me (owner): agent finding, triaged"));
     expect(out).not.toContain("#20");
     expect(out).not.toContain("#22");
-    expect(out).toContain("hold  demo: 2 agent-filed issue(s) wait for the weekly triaged label");
+    expect(out).toContain("hold  demo: 2 agent-filed issue(s) need triaged before selection");
     expect(out).not.toContain("skip");
   });
 
@@ -433,7 +433,7 @@ describe("watch-issues pass", () => {
       .map((l) => l.split("\t")[1]);
     expect(keys).toEqual(["issue acme/demo#31", "issue acme/demo#32", "issue acme/demo#30"]);
     expect(out).toContain(line("issue acme/demo#31", "by someone (outside): blocks work, agent-filed, not triaged"));
-    expect(out).toContain("hold  demo: 1 agent-filed issue(s) wait for the weekly triaged label");
+    expect(out).toContain("hold  demo: 1 agent-filed issue(s) need triaged before selection");
     expect(out).not.toContain("#33");
   });
 
@@ -457,7 +457,7 @@ describe("watch-issues pass", () => {
       .filter((l) => l.startsWith("new\t"))
       .map((l) => l.split("\t")[1]);
     expect(keys).toEqual(["issue acme/demo#42", "issue acme/demo#41", "issue acme/demo#40"]);
-    expect(out).toContain("hold  demo: 1 agent-filed issue(s) wait for the weekly triaged label");
+    expect(out).toContain("hold  demo: 1 agent-filed issue(s) need triaged before selection");
   });
 
   it("uses ranked work first and gives a remaining slot to a broken unranked PR", () => {

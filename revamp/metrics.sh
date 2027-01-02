@@ -101,18 +101,19 @@ ghq() {
 }
 # GitHub's per-minute (secondary) limit can refuse a read while the hourly budget
 # still has thousands of points (#2036: about 6 minutes on 2026-12-13). ghq_patient
-# is ghq that waits out such a refusal: one more try after each wait. An empty hourly
-# GraphQL budget refills only on the hour, so it is not waited out. Exit 2: GitHub's
+# is ghq that waits out such a refusal: one more try after each wait. Stop if the
+# primary budget for the requested API is empty. Exit 2: GitHub's
 # limit still refuses the read; exit 1: any other failure.
 GH_RETRY_WAITS=(60 120 240)
 ghq_patient() {
-  local out i=0 err="${RUN_TMP:+$RUN_TMP/gh.err}"
+  local resource="$1" out i=0 err="${RUN_TMP:+$RUN_TMP/gh.err}"
+  shift
   [ -n "$err" ] || { ghq "$@"; return; }
   while :; do
     out="$(GH_ERR="$err" ghq "$@")" && { printf '%s\n' "$out"; return 0; }
     grep -qi 'rate limit' "$err" 2>/dev/null || return 1
     [ "$i" -lt "${#GH_RETRY_WAITS[@]}" ] || return 2
-    [ "$(to gh api rate_limit --jq .resources.graphql.remaining 2>/dev/null)" != 0 ] || return 2
+    [ "$(to gh api rate_limit --jq ".resources.$resource.remaining" 2>/dev/null)" != 0 ] || return 2
     sleep "${GH_RETRY_WAITS[$i]}"
     i=$((i + 1))
   done
@@ -265,7 +266,7 @@ merged_prs_json() {
   # GitHub's limit refused this list after every wait: the later gauges of this run do not wait again.
   [ -z "$cache" ] || [ ! -e "$cache.refused" ] || return 1
   for r in "${GH_REPOS[@]}"; do
-    page="$(ghq_patient pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
+    page="$(ghq_patient graphql pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
       --json "$MERGED_PR_FIELDS")" || { [ $? != 2 ] || [ -z "$cache" ] || : >"$cache.refused"; return 1; }
     not_full "$page" || return 1
     page="$(jq -c --arg repo "$r" 'map(. + {repo:$repo})' <<<"$page")" || return 1
@@ -274,8 +275,30 @@ merged_prs_json() {
   [ -z "$cache" ] || printf '%s' "$out" >"$cache"
   printf '%s' "$out"
 }
-g_prs_merged_14d() { merged_prs_json 14 | jq -e 'length'; }
-g_prs_merged_7d() { merged_prs_json 7 | jq -e 'length'; }
+merged_pr_count() {
+  local repo since response count total=0 cache="${RUN_TMP:+$RUN_TMP/merged-$1.count}"
+  local refused="${RUN_TMP:+$RUN_TMP/merge-search.refused}"
+  if [ -n "$cache" ] && [ -s "$cache" ]; then cat "$cache"; return; fi
+  # The Search budget covers both windows. Remember its refusal for this run.
+  [ -z "$refused" ] || [ ! -e "$refused" ] || return 1
+  since="$(days_ago "$1")" || return 1
+  for repo in "${GH_REPOS[@]}"; do
+    # Search caps the rows it returns. A complete response still has the full total.
+    response="$(ghq_patient search api --method GET search/issues -f per_page=1 \
+      -f "q=repo:$repo is:pr is:merged merged:>=$since" --jq '{incomplete_results,total_count}')" \
+      || { [ $? != 2 ] || [ -z "$refused" ] || : >"$refused"; return 1; }
+    count="$(jq -se '
+      select(length == 1) | .[0]
+      | select(.incomplete_results == false) | .total_count
+      | select(type == "number" and . >= 0 and . <= 2147483647 and . == floor)
+    ' <<<"$response")" || return 1
+    total=$((total + count))
+  done
+  [ -z "$cache" ] || printf '%s\n' "$total" >"$cache"
+  printf '%s\n' "$total"
+}
+g_prs_merged_14d() { merged_pr_count 14; }
+g_prs_merged_7d() { merged_pr_count 7; }
 # Story S05's own rule (revamp/pr-review.mjs) over the non-bot PRs merged since the
 # locked judge_gate_active time: the share with no problem in one part of the rule.
 s05_pct() { # task|review

@@ -198,6 +198,9 @@ It replaced `reverted_merges_14d_pct` (#2699). That gauge counted only reverts. 
 
 `agent_hours_per_merge_7d` divides main-thread tool hours by GitHub PRs merged in the same rolling 7-day UTC window and repo set. The gauge emits only the ratio. The gauge is unreadable when there are no measured foreground tool calls, merge evidence is missing, or zero PRs merged. Background Bash commands and background agents are excluded. The dashboard check fails if its run contains an unreadable value for this gauge. Tool hours measure elapsed tool calls. The log has no model-time or spend data.
 
+The rolling window includes the exact start instant and excludes the report instant.
+The lead-time median instead starts at midnight UTC on the date 14 days earlier.
+
 Use `revamp/bin/upkeep-report --json` to compare complete ISO weeks with `.baseline.agent_hours_per_merge`. The baseline divides total tool hours by total merges across the 8 baseline weeks. Compare each weekly ratio with that baseline to check the 2-week pivot. A week with no ratio cannot establish the pivot.
 
 ### Repo health history

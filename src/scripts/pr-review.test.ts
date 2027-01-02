@@ -644,7 +644,11 @@ it("shares a deadline across search and evidence reads without imposing it on re
   writeFileSync(
     preload,
     `const timeout = AbortSignal.timeout;
-AbortSignal.timeout = (ms) => timeout(ms === 300_000 ? 2_000 : ms);`,
+AbortSignal.timeout = (ms) => {
+  if (ms !== 300_000) return timeout(ms);
+  if (process.env.TEST_INTERACTIVE) throw new Error("interactive command used the audit deadline");
+  return timeout(2_000);
+};`,
   );
   const env = { NODE_OPTIONS: `--import=${preload}` };
   const result = run(["check-merged", repo, since], undefined, script, env);
@@ -653,7 +657,7 @@ AbortSignal.timeout = (ms) => timeout(ms === 300_000 ? 2_000 : ms);`,
   expect(result.stdout).toBe("");
   expect(readFileSync(join(dir, "fields"), "utf8")).toContain("pr view 42");
   expect(existsSync(join(dir, "views"))).toBe(false);
-  expect(run(["ready", repo, "42"], undefined, script, env).status).toBe(0);
+  expect(run(["ready", repo, "42"], undefined, script, { ...env, TEST_INTERACTIVE: "1" }).status).toBe(0);
 }, 10_000);
 
 function repairedMember(over = {}, train = {}, path = "hooks/checks/x.sh", minute = 2) {

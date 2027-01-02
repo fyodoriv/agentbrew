@@ -6130,6 +6130,111 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6.6 and .pivot_met == true'
 }
 
+stub_gh_merge_timestamps() {
+  stub gh <<'SH'
+if [ "$1 $2" != "api graphql" ]; then
+  printf '%s\n' "$1 $2" >>"$FIX/gh-unexpected"
+  echo 'HTTP 502: detailed PR read refused' >&2
+  exit 1
+fi
+exec node "$FIX/gh-merge-timestamps.cjs" "$@"
+SH
+  cat >"$T/gh-merge-timestamps.cjs" <<'JS'
+const fs = require("node:fs");
+const { FIX, GH_TIMESTAMP_MODE: mode } = process.env;
+const args = Object.fromEntries(process.argv.slice(4).filter(arg => arg.includes("="))
+  .map(arg => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+const fields = args.query?.match(/\.\.\.\s+on\s+PullRequest\s*\{([^}]+)\}/)?.[1]?.trim().split(/\s+/);
+const span = args.search?.match(/^repo:(fixture\/\w+) is:pr is:merged merged:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/);
+const size = Number(args.query?.match(/first:\s*(\d+)/)?.[1]);
+if (fields?.sort().join(",") !== "createdAt,mergedAt,number" || !span || !(size > 0 && size <= 100)) {
+  fs.appendFileSync(FIX + "/gh-unexpected", "query shape\n");
+  process.exit(1);
+}
+const [, repo, from, to] = span;
+const offset = args.cursor ? Number(args.cursor.slice(5)) : 0;
+fs.appendFileSync(FIX + "/gh-timestamps", [repo, from, to, offset].join(" ") + "\n");
+const rows = JSON.parse(fs.readFileSync(FIX + "/gh-prs.json", "utf8"))
+  .filter(pr => pr.repo === repo && pr.mergedAt.slice(0, 10) >= from && pr.mergedAt.slice(0, 10) <= to);
+const issueCount = Math.min(rows.length, 1000);
+const nodes = rows.slice(offset, Math.min(offset + size, 1000)).map(({ number, createdAt, mergedAt }) =>
+  ({ number, createdAt, mergedAt }));
+const hasNextPage = offset + size < issueCount;
+const pageInfo = { hasNextPage, endCursor: nodes.length ? "page:" + (offset + nodes.length) : null };
+const reply = { data: { search: { issueCount, pageInfo, nodes } } };
+if (offset > 0) {
+  if (mode === "short") nodes.pop();
+  if (mode === "duplicate") nodes[0] = { ...rows[0], repo: undefined };
+  if (mode === "outside") nodes[0].mergedAt = "2026-11-22T23:59:59Z";
+  if (mode === "bad-date") nodes[0].createdAt = "2026-11-31T00:00:00Z";
+  if (mode === "wrong-count") reply.data.search.issueCount++;
+  if (mode === "repeat-cursor") pageInfo.endCursor = args.cursor;
+  if (mode === "graphql-error") reply.errors = [{ message: "fixture partial response" }];
+  if (mode === "transport") process.exit(1);
+}
+console.log(JSON.stringify(reply));
+JS
+}
+
+read_merge_timestamps() {
+  bash -c 'REVAMP_METRICS_LIB=1; source "$0"; merged_pr_timestamps "$1"' "$REAL_DIR/metrics.sh" "$1"
+}
+
+@test "merge timestamp reader: every row survives a capped range and cursor pages across four repos" {
+  metrics_fixture; stub_gh_merge_timestamps
+  export REVAMP_GH_REPOS="fixture/one fixture/two fixture/three fixture/four"
+  jq -n '[
+      (range(1; 702) | {repo:"fixture/one", number:., createdAt:"2026-11-22T22:00:00Z", mergedAt:"2026-11-23T00:00:00Z"}),
+      (range(702; 1102) | {repo:"fixture/one", number:., createdAt:"2026-12-04T22:00:00Z", mergedAt:"2026-12-05T00:00:00Z"}),
+      (["fixture/two", "fixture/three", "fixture/four"][] | {repo:., number:1, createdAt:"2026-12-06T11:00:00Z", mergedAt:"2026-12-06T13:00:00Z"}),
+      {repo:"fixture/two", number:2, createdAt:"2026-11-22T20:00:00Z", mergedAt:"2026-11-22T23:59:59Z"}
+    ]' >"$T/gh-prs.json"
+  read_merge_timestamps 14 >"$T/actual.json"
+  jq -e --slurpfile actual "$T/actual.json" '
+    map(select(.number != 2 or .repo != "fixture/two")) | sort_by(.repo, .number)
+    | . == ($actual[0] | sort_by(.repo, .number)) and length == 1104' "$T/gh-prs.json"
+  [ ! -e "$T/gh-unexpected" ]
+  grep -Eq '^fixture/one .* [1-9][0-9]*$' "$T/gh-timestamps"
+}
+
+@test "merge timestamp reader: the lead-time date and the effort gauge rolling boundaries differ" {
+  metrics_fixture; stub_gh_merge_timestamps
+  export REVAMP_GH_REPOS="fixture/one"
+  jq -n '[
+    {number:1, createdAt:"2026-11-22T23:00:00Z", mergedAt:"2026-11-22T23:59:59Z"},
+    {number:2, createdAt:"2026-11-22T22:00:00Z", mergedAt:"2026-11-23T00:00:00Z"},
+    {number:3, createdAt:"2026-11-30T09:26:39Z", mergedAt:"2026-11-30T13:26:39Z"},
+    {number:4, createdAt:"2026-11-30T07:26:40Z", mergedAt:"2026-11-30T13:26:40Z"},
+    {number:5, createdAt:"2026-12-06T04:00:00Z", mergedAt:"2026-12-06T12:00:00Z"},
+    {number:6, createdAt:"2026-12-07T03:26:40Z", mergedAt:"2026-12-07T13:26:40Z"}
+  ] | map(. + {repo:"fixture/one"})' >"$T/gh-prs.json"
+  mkdir -p "$T/perf"
+  jq -nc '{ts:"2026-11-30T13:26:40Z", project:"one", ms:3600000}' >"$T/perf/window.jsonl"
+  REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)"$'\n'"$(shipped_gauge agent_hours_per_merge_7d)" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge pr_lead_time_median_h | jq -e '.readable and .value == 6'
+  gauge agent_hours_per_merge_7d | jq -e '.readable and .value == 0.5'
+  [ ! -e "$T/gh-unexpected" ]
+}
+
+@test "merge timestamp reader: a bad later page makes timestamp evidence unreadable" {
+  metrics_fixture; stub_gh_merge_timestamps
+  jq -n '[range(1; 206) | {repo:"fixture/one", number:., createdAt:"2026-12-06T00:00:00Z", mergedAt:"2026-12-06T01:00:00Z"}]' >"$T/gh-prs.json"
+  mkdir -p "$T/perf"
+  jq -nc '{ts:"2026-11-30T13:26:40Z", project:"one", ms:3600000}' >"$T/perf/window.jsonl"
+  local mode rows
+  rows="$(shipped_gauge pr_lead_time_median_h)"$'\n'"$(shipped_gauge agent_hours_per_merge_7d)"
+  for mode in short duplicate outside bad-date wrong-count repeat-cursor graphql-error transport; do
+    : >"$T/gh-timestamps"
+    GH_TIMESTAMP_MODE="$mode" REVAMP_GAUGES="$rows" run_metrics --dry-run
+    [ "$status" -eq 0 ]
+    gauge pr_lead_time_median_h | jq -e '.readable == false and (has("value") | not)'
+    gauge agent_hours_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
+    grep -Eq '^fixture/one .* [1-9][0-9]*$' "$T/gh-timestamps"
+  done
+  [ ! -e "$T/gh-unexpected" ]
+}
+
 @test "metrics: agent hours per merge joins the exact seven-day windows" {
   metrics_fixture; stub_gh_files
   export REVAMP_GH_REPOS="fixture/agentbrew"

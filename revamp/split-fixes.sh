@@ -14,7 +14,7 @@
 #     the PR it followed (the latest one; earlier ones as "also"), the hours
 #     between the merges, and the shared files. The last line is the count.
 #     H defaults to 8. gh lists at most 100 files per PR, so a longer list is
-#     read again over REST (#2665).
+#     read again over REST, up to three lists at a time (#2665, #3324).
 #
 # A fix PR has a conventional "fix" or "revert" title, or GitHub's "Revert ...".
 # A PR opened before the earlier one merged is parallel work, not a fix of it.
@@ -151,6 +151,57 @@ read_day_batches() {
   jq -cs 'add' "$tmp/batches"
 }
 
+read_long_pr_files() {
+  local repo="$1" pr="$2" expected="$3" result="$4"
+  gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | {path: .filename}' >"$result.rows" 2>"$result.err" \
+    || { echo "split-fixes.sh: cannot read the files of $repo #$pr: $(tr '\n' ' ' <"$result.err")" >&2; return 2; }
+  # REST has its own limit (3000 files), so require the exact count here too.
+  jq -sce --arg pr "$pr" --argjson expected "$expected" "$file_path_filter"'
+    select(valid_paths and length == $expected) | {key: $pr, value: .}
+  ' "$result.rows" >"$result.json" 2>/dev/null \
+    || { echo "split-fixes.sh: the file list of $repo #$pr is cut off or invalid ($(jq -s length "$result.rows" 2>/dev/null) files read)" >&2; return 2; }
+}
+
+wait_for_file_reads() {
+  local pid failed=0
+  for pid in "$@"; do
+    wait "$pid" || failed=2
+  done
+  return "$failed"
+}
+
+append_day_with_full_files() {
+  local repo="$1" page="$2" long="$3" dir pr expected ordinal=0 pending=0
+  local -a pids=()
+  dir="$(mktemp -d "$tmp/long.XXXXXX")" || return 2
+  printf '%s\n' "$page" >"$dir/page" || return 2
+
+  while IFS=$'\t' read -r pr expected; do
+    ordinal=$((ordinal + 1))
+    read_long_pr_files "$repo" "$pr" "$expected" "$dir/pr-$ordinal" &
+    pids+=("$!")
+    pending=$((pending + 1))
+    if [ "$pending" -eq 3 ]; then
+      wait_for_file_reads "${pids[@]}" || return 2
+      pids=()
+      pending=0
+    fi
+  done <<<"$long"
+  if [ "$pending" -gt 0 ]; then
+    wait_for_file_reads "${pids[@]}" || return 2
+  fi
+
+  # Join the validated records once and keep the order of the daily list.
+  jq -nc --arg r "$repo" '
+    input as $page | ([inputs] | from_entries) as $files
+    | $page[]
+    | if .changedFiles > (.files | length)
+      then .files = ($files[.number | tostring] // error("missing full file list"))
+      else . end
+    | . + {repo: $r}
+  ' "$dir/page" "$dir"/pr-*.json
+}
+
 # One request per repo and UTC day on the fast path (#2655).
 for r in "${GH_REPOS[@]}"; do
   t=$((from / 86400 * 86400))
@@ -172,21 +223,15 @@ for r in "${GH_REPOS[@]}"; do
       if all(.[]; (.number | type == "number" and . > 0 and . == floor)
         and (.changedFiles | type == "number" and . >= 0 and . == floor)
         and (.files | valid_paths) and ((.files | length) <= .changedFiles))
-      then .[] | select(.changedFiles > (.files | length)) | .number
+      then .[] | select(.changedFiles > (.files | length)) | [.number, .changedFiles] | @tsv
       else error("invalid file data") end
     ' 2>/dev/null <<<"$page")" \
       || { echo "split-fixes.sh: the merged PR list of $r for $day contains invalid file data" >&2; exit 2; }
-    for pr in $long; do
-      gh api --paginate "repos/$r/pulls/$pr/files?per_page=100" --jq '.[] | {path: .filename}' >"$tmp/files" 2>"$tmp/err" \
-        || { echo "split-fixes.sh: cannot read the files of $r #$pr: $(tr '\n' ' ' <"$tmp/err")" >&2; exit 2; }
-      page="$(jq -c --argjson pr "$pr" --slurpfile f "$tmp/files" 'map(if .number == $pr then .files = $f else . end)' <<<"$page")" || exit 2
-      # REST has its own limit (3000 files), so check that list too.
-      jq -e --argjson pr "$pr" "$file_path_filter"'
-        all(.[] | select(.number == $pr); (.files | valid_paths) and (.files | length) == .changedFiles)
-      ' >/dev/null 2>&1 <<<"$page" \
-        || { echo "split-fixes.sh: the file list of $r #$pr is cut off or invalid ($(jq -s length "$tmp/files") files read)" >&2; exit 2; }
-    done
-    jq -c --arg r "$r" '.[] + {repo: $r}' <<<"$page" >>"$tmp/all" || exit 2
+    if [ -n "$long" ]; then
+      append_day_with_full_files "$r" "$page" "$long" >>"$tmp/all" || exit 2
+    else
+      jq -c --arg r "$r" '.[] + {repo: $r}' <<<"$page" >>"$tmp/all" || exit 2
+    fi
     t=$((t + 86400))
   done
 done

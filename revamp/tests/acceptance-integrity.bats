@@ -162,6 +162,11 @@ case "$1 $2" in
     ' "$FIX/gh-prs.json" ;;
   "api --paginate") case "$3" in
       */pulls/*/files*) n="${3#*/pulls/}"; n="${n%%/*}"
+        if [ -n "$GH_REST_DELAY" ]; then
+          printf 'start %s\n' "$n" >>"$FIX/gh-files-events"
+          trap 'printf "end %s\n" "$n" >>"$FIX/gh-files-events"' EXIT
+          if [ "$n" = 1 ]; then sleep "${GH_FIRST_REST_DELAY:-$GH_REST_DELAY}"; else sleep "$GH_REST_DELAY"; fi
+        fi
         # $FIX/rest-<number>.json is the REST answer; the caller's --jq runs on it
         [ -r "$FIX/rest-$n.json" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
         jq -cr "$5" "$FIX/rest-$n.json" ;;
@@ -7576,6 +7581,71 @@ split_long_pr() {
       [[ "$output" == *"the file list of fixture/one #1"* && "$output" != *"split fixes:"* ]]
     done
   done
+}
+
+@test "split fixes: delayed REST reads overlap and never exceed three at once" {
+  split_delayed_prs
+  GH_REST_DELAY=0.5 run bash "$REAL_DIR/split-fixes.sh" --days 1
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture/one #7 followed #1 by 2 h: f101.sh"* ]]
+  delayed_reads_summary 7 3
+}
+
+@test "split fixes: delayed REST reads drain the active group when any result fails" {
+  split_delayed_prs
+  mv "$FIX/rest-1.json" "$FIX/control-1.json"
+  GH_REST_DELAY=0.8 GH_FIRST_REST_DELAY=0.2 run split_delayed_read_failure
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot read the files of fixture/one #1"* ]]
+  [ ! -s "$FIX/split-stdout" ]
+  delayed_reads_summary 3 3 "$FIX/reads-at-return"
+
+  jq '.[-1] = .[0]' "$FIX/control-1.json" >"$FIX/rest-1.json"
+  : >"$FIX/gh-files-events"
+  GH_REST_DELAY=0.8 GH_FIRST_REST_DELAY=0.2 GH_FAIL_DAY=2026-12-07 run split_delayed_read_failure
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"file list of fixture/one #1 is cut off or invalid"* ]]
+  [ ! -s "$FIX/split-stdout" ]
+  delayed_reads_summary 3 3 "$FIX/reads-at-return"
+}
+
+split_delayed_read_failure() {
+  local rc=0
+  bash "$REAL_DIR/split-fixes.sh" --days 1 >"$FIX/split-stdout" 2>"$FIX/split-stderr" || rc=$?
+  # Take the snapshot at return. A leftover read can still hold an output pipe.
+  cp "$FIX/gh-files-events" "$FIX/reads-at-return"
+  cat "$FIX/split-stderr"
+  return "$rc"
+}
+
+split_delayed_prs() {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  jq -n '[
+    range(1; 8) as $n
+    | {number: $n, title: (if $n == 7 then "fix: the last file" else "feat: earlier change" end),
+        createdAt: (if $n == 7 then "2026-12-07T03:00:00Z" else "2026-12-07T01:00:00Z" end),
+        mergedAt: (if $n == 7 then "2026-12-07T04:00:00Z" else "2026-12-07T02:00:00Z" end),
+        changedFiles: 101, files: [range(1; 101) | {path: "pr\($n)/f\(.).sh"}]}
+  ]' >"$FIX/gh-prs.json"
+  local number
+  for number in 1 2 3 4 5 6 7; do
+    jq -n --arg n "$number" '
+      [range(1; 101) | {filename: "pr\($n)/f\(.).sh"}]
+      + [{filename: (if $n == "1" or $n == "7" then "f101.sh" else "pr\($n)/f101.sh" end)}]
+    ' >"$FIX/rest-$number.json"
+  done
+}
+
+delayed_reads_summary() {
+  awk -v expected="$1" -v cap="$2" '
+    $1 == "start" { if (seen[$2]++) bad = 1; active[$2] = 1; starts++; if (++running > peak) peak = running }
+    $1 == "end" { if (!active[$2]) bad = 1; active[$2] = 0; running--; ends++ }
+    END {
+      printf "REST reads started=%d ended=%d peak=%d active=%d\n", starts, ends, peak, running
+      exit (bad || starts != expected || ends != expected || peak != cap || running != 0)
+    }
+  ' "${3:-$FIX/gh-files-events}"
 }
 
 # -- hook false blocks before each M6 port (#1675) ----------------------------

@@ -203,7 +203,8 @@ repo and window. A complete count can exceed GitHub's 1,000-row search limit.
 The count request keeps only the total and the completeness flag in the GitHub
 read cache. A failed, incomplete, or malformed response makes its gauge
 unreadable. The CI runner minutes gauge reuses the 7-day count within the run.
-The S05 task and review gauges still read the PR evidence they need.
+The S05 task and review gauges still read the PR evidence they need. GitHub
+reports distinct rate budgets for REST Search and GraphQL.
 
 ### Repo health history
 

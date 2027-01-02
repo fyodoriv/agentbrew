@@ -590,6 +590,21 @@ describe("reconciling an adopted duplicate", () => {
           );
           return reply(JSON.stringify({ memories, has_more: false }));
         }
+        if (name === "memory_delete" && args.dry_run === true) {
+          expect(args).toMatchObject({ tags: [`pack:id:${packId}`], tag_match: "all" });
+          const hashes = [...rows.values()]
+            .filter((row) => row.tags.includes(`pack:id:${packId}`))
+            .map((row) => row.content_hash);
+          return reply(`Would delete ${hashes.length} memories\n\nWould delete ${hashes.length} memories` +
+            (hashes.length ? `\nHashes: ${hashes.join(", ")}` : ""));
+        }
+        if (name === "memory_search") {
+          const id = String(args.content_hash);
+          const row = rows.get(id);
+          if (!row) return reply(`No memories found for content hash: '${id}'`);
+          return reply(`Found 1 memories (mode: hash) for content hash: '${id}'\n\n1. ${row.content}` +
+            `\n   Origin: direct\n   Hash: ${id}\n   Created: 2026-01-01T00:00:00 [${row.tags.join(", ")}]`);
+        }
         writes.push({ name, args });
         if (name === "memory_store") return reply("Duplicate content detected (exact match)", true);
         const id = String(args.content_hash);
@@ -697,9 +712,29 @@ describe("reconciling an adopted duplicate", () => {
       { key: "one", action: "noop", memoryId: updatedId },
     ]);
     expect(writes).toEqual([]);
-    await uninstallPack(client, packId, { confirm: true });
+    expect(await uninstallPack(client, packId)).toEqual({ deleted: 2, dryRun: true });
+    expect(writes).toEqual([]);
+    expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 2, dryRun: false });
+    expect(rows.has(adoptedId)).toBe(false);
     expect(rows.has(updatedId)).toBe(false);
     expect(rows.get(userId)).toMatchObject({ content: record.content, tags: [userTopic] });
+    expect(readPackLedger(packId)).toBeUndefined();
+  });
+
+  it("refuses to delete current rows when a hidden row has ambiguous ownership", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    writePack("2.0.0", { ...record, content: "Second fixture note.", revision: 2 });
+    await reconcileInstalledPack(client, packDir);
+    rows.get(adoptedId)?.tags.push("pack:id:foreign-fixture");
+    const ledger = readPackLedger(packId);
+    writes.length = 0;
+
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(/ownership/i);
+
+    expect(writes).toEqual([]);
+    expect([...rows.keys()]).toEqual([userId, adoptedId, updatedId]);
+    expect(readPackLedger(packId)).toEqual(ledger);
   });
 
   it("keeps the prior ledger when the reported version does not match the current row", async () => {

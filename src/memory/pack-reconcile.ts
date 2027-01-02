@@ -7,6 +7,7 @@ import {
   filterSupersededTags,
   loadMemoryPackFromDir,
   type MemoryPackRecord,
+  normalizePackSourceTag,
   type ParsedMemoryPack,
   packTagsForRecord,
 } from "./pack-contract.js";
@@ -52,22 +53,36 @@ export function contentFingerprint(content: string, tags: string[]): string {
 }
 
 export function recordTags(pack: ParsedMemoryPack, record: MemoryPackRecord): string[] {
-  return [...new Set([...record.tags, ...packTagsForRecord(pack.manifest.id, pack.manifest.version, record.key)])];
+  const sourceTags = record.tags.map(normalizePackSourceTag).filter(Boolean);
+  return [...new Set([...sourceTags, ...packTagsForRecord(pack.manifest.id, pack.manifest.version, record.key)])];
+}
+
+function tagsMatch(left: string[], right: string[]): boolean {
+  return left.length === right.length && right.every((tag) => left.includes(tag));
 }
 
 function reconcileTags(
   sourceTags: string[],
   packedFingerprint: string,
-  remote: { id: string; tags: string[] } | undefined,
+  record: MemoryPackRecord,
+  remote: PackMemoryRow | undefined,
   previous: PackLedgerRecordState | undefined,
 ): string[] {
-  if (!remote || previous?.memoryId !== remote.id) return sourceTags;
+  // A versioned write may have completed before verification and ledger write.
+  // A current, owned row with the intended body can carry the same user tags.
+  if (!remote || !previous || (previous.memoryId !== remote.id && remote.content !== record.content)) {
+    return sourceTags;
+  }
   const priorTags = previous.sourceTags;
   // An older ledger can identify the prior pack tags when the packed content and tags still match.
   const previousSource =
     Array.isArray(priorTags) && priorTags.every((tag) => typeof tag === "string")
-      ? priorTags
-      : previous.contentFingerprint === packedFingerprint
+      ? priorTags.map(normalizePackSourceTag)
+      : previous.contentFingerprint === packedFingerprint ||
+          previous.contentFingerprint ===
+            contentFingerprint(record.content, [
+              ...new Set([...record.tags, ...sourceTags.filter((tag) => tag.startsWith("pack:"))]),
+            ])
         ? sourceTags
         : undefined;
   if (!previousSource) return sourceTags;
@@ -97,12 +112,11 @@ export function planPackReconcile(
       continue;
     }
 
-    const remoteTags = filterSupersededTags(remote.tags).sort();
-    const desiredTags = reconcileTags(tags, fp, remote, ledgerState).sort();
+    const remoteTags = filterSupersededTags(remote.tags);
+    const desiredTags = reconcileTags(tags, fp, record, remote, ledgerState);
     const sameBody =
       remote.content === record.content &&
-      remoteTags.length === desiredTags.length &&
-      remoteTags.every((tag, index) => tag === desiredTags[index]) &&
+      tagsMatch(remoteTags, desiredTags) &&
       ledgerState?.sourceFingerprint === record.sourceFingerprint;
 
     if (sameBody && ledgerState?.memoryId === remote.id) {
@@ -125,15 +139,25 @@ export function planPackReconcile(
   return actions;
 }
 
+function ownedRecordKey(row: PackMemoryRow, packId: string): string | undefined {
+  const idTag = `pack:id:${packId}`;
+  if (!row.tags.includes(idTag)) return undefined;
+  const recordPrefix = "pack:record:";
+  const idTags = row.tags.filter((tag) => tag.startsWith("pack:id:"));
+  const recordTags = row.tags.filter((tag) => tag.startsWith(recordPrefix));
+  if (idTags.length !== 1 || recordTags.length > 1) {
+    throw new Error(`Ambiguous pack ownership for ${packId}. Kept the record and install ledger.`);
+  }
+  return recordTags[0]?.slice(recordPrefix.length);
+}
+
 function indexExistingByRecordTag(rows: PackMemoryRow[], packId: string): Map<string, PackMemoryRow> {
   const map = new Map<string, PackMemoryRow>();
   for (const row of rows) {
-    const tags = filterSupersededTags(row.tags);
-    const recordTag = tags.find((t) => t.startsWith("pack:record:"));
-    const idTag = tags.find((t) => t === `pack:id:${packId}`);
-    if (!recordTag || !idTag) continue;
-    const key = recordTag.slice("pack:record:".length);
-    map.set(key, { id: row.id, content: row.content, tags });
+    const key = ownedRecordKey(row, packId);
+    if (!key || row.tags.length !== filterSupersededTags(row.tags).length) continue;
+    if (map.has(key)) throw new Error(`Ambiguous pack ownership for ${packId}/${key}: multiple current rows.`);
+    map.set(key, row);
   }
   return map;
 }
@@ -148,12 +172,15 @@ function buildPackLedgerRecord(
     revision: record.revision,
     sourceFingerprint: record.sourceFingerprint,
     contentFingerprint,
-    sourceTags: record.tags,
+    sourceTags: record.tags.map(normalizePackSourceTag).filter(Boolean),
   };
 }
 
 function isMemoryNotFound(error: unknown): boolean {
-  return error instanceof McpToolError && /^\s*Error:\s*Memory not found\b/i.test(error.toolText);
+  return (
+    error instanceof McpToolError &&
+    /^\s*(?:Error:\s*Memory not found\b|Failed versioned update:\s*Memory [a-f0-9]+ not found\b)/i.test(error.toolText)
+  );
 }
 
 async function storePackRecord(
@@ -173,44 +200,52 @@ async function storePackRecord(
   return buildPackLedgerRecord(memoryId, record, fingerprint);
 }
 
-async function updatePackRecord(
+type PackRecordWrite = {
+  record: MemoryPackRecord;
+  action: PackReconcileAction;
+  sourceTags: string[];
+  desiredTags: string[];
+  fingerprint: string;
+};
+
+async function applyPackRecordAction(
   client: MemoryMcpClient,
-  record: MemoryPackRecord,
-  action: PackReconcileAction,
-  tags: { source: string[]; desired: string[] },
-  fingerprint: string,
+  packId: string,
+  { record, action, sourceTags, desiredTags, fingerprint }: PackRecordWrite,
+  remote: PackMemoryRow | undefined,
 ): Promise<PackLedgerRecordState | MemoryStoreSimilarError | undefined> {
-  if (!action.memoryId) return undefined;
-  // Pack reconciliation repairs pack metadata in place so an existing local
-  // memory keeps its identity and is not hidden behind a superseded row.
+  if (action.action === "store") return storePackRecord(client, record, sourceTags, fingerprint);
+  if (!remote) return undefined;
+  const versioned = remote.content !== record.content;
+  if (action.action === "noop" || (!versioned && tagsMatch(remote.tags, desiredTags))) {
+    return buildPackLedgerRecord(remote.id, record, fingerprint);
+  }
   let memoryId: string | undefined;
   try {
-    memoryId = await client.memoryUpdate(action.memoryId, record.content, tags.desired, { versioned: false });
+    memoryId = await client.memoryUpdate(remote.id, record.content, desiredTags, { versioned });
   } catch (error) {
     // The user deleted the row after the list read it: store the record again
     // and report the action as a store.
     if (!isMemoryNotFound(error)) throw error;
     action.action = "store";
     delete action.memoryId;
-    return storePackRecord(client, record, tags.source, fingerprint);
+    return storePackRecord(client, record, sourceTags, fingerprint);
   }
   if (!memoryId) throw new Error(`memory_update failed for ${record.key}`);
-  return buildPackLedgerRecord(memoryId, record, fingerprint);
-}
-
-async function applyPackRecordAction(
-  client: MemoryMcpClient,
-  record: MemoryPackRecord,
-  action: PackReconcileAction,
-  tags: { source: string[]; desired: string[] },
-  fingerprint: string,
-): Promise<PackLedgerRecordState | MemoryStoreSimilarError | undefined> {
-  if (action.action === "store") return storePackRecord(client, record, tags.source, fingerprint);
-  if (action.action === "update") return updatePackRecord(client, record, action, tags, fingerprint);
-  if (action.action === "noop" && action.memoryId) {
-    return buildPackLedgerRecord(action.memoryId, record, fingerprint);
+  if (versioned) {
+    const rows = await client.tagMatch([`pack:id:${packId}`, `pack:record:${record.key}`], true);
+    const persisted = indexExistingByRecordTag(rows, packId).get(record.key);
+    if (
+      memoryId === remote.id ||
+      persisted?.id !== memoryId ||
+      persisted.content !== record.content ||
+      !tagsMatch(persisted.tags, desiredTags)
+    ) {
+      throw new Error(`Could not verify the new memory version for ${record.key}. Kept the install ledger for retry.`);
+    }
+    action.memoryId = memoryId;
   }
-  return undefined;
+  return buildPackLedgerRecord(memoryId, record, fingerprint);
 }
 
 export async function fetchPackExistingRows(client: MemoryMcpClient, packId: string): Promise<PackMemoryRow[]> {
@@ -243,8 +278,14 @@ async function applyPackRecordActions(
     }
     const tags = recordTags(pack, record);
     const fp = contentFingerprint(record.content, tags);
-    const desired = reconcileTags(tags, fp, existingByKey.get(action.key), ledger?.records[action.key]);
-    const nextState = await applyPackRecordAction(client, record, action, { source: tags, desired }, fp);
+    const remote = existingByKey.get(action.key);
+    const desired = reconcileTags(tags, fp, record, remote, ledger?.records[action.key]);
+    const nextState = await applyPackRecordAction(
+      client,
+      pack.manifest.id,
+      { record, action, sourceTags: tags, desiredTags: desired, fingerprint: fp },
+      remote,
+    );
     if (nextState instanceof MemoryStoreSimilarError) {
       // Not stored: never map the record to the similar memory in the ledger.
       delete nextRecords[record.key];
@@ -376,10 +417,7 @@ async function removePackRows(
 ): Promise<{ deleted: number; dryRun: boolean }> {
   // The ledger is written last, so an install that stopped halfway has rows and no ledger (#3063).
   const rows = await fetchPackExistingRows(client, packId);
-  const toDelete = rows.filter((row) => {
-    const tags = filterSupersededTags(row.tags);
-    return tags.includes(`pack:id:${packId}`) && tags.some((t) => t.startsWith("pack:record:"));
-  });
+  const toDelete = rows.filter((row) => ownedRecordKey(row, packId));
 
   if (options.dryRun || !options.confirm) {
     return { deleted: toDelete.length, dryRun: true };

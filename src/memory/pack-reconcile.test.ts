@@ -728,11 +728,33 @@ describe("reconciling an adopted duplicate", () => {
     });
   });
 
+  it("preserves user topics when an unchanged older ledger has the original source spelling", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    const source = { ...record, tags: [" Topic:Fixture "] };
+    writePack("1.0.0", source);
+    await reconcileInstalledPack(client, packDir);
+    const ledger = readPackLedger(packId)!;
+    const originalTags = [...source.tags, `pack:id:${packId}`, "pack:version:1.0.0", "pack:record:one"];
+    ledger.records.one = {
+      ...ledger.records.one,
+      sourceTags: undefined,
+      contentFingerprint: contentFingerprint(source.content, originalTags),
+    };
+    writes.length = 0;
+
+    await reconcileInstalledPack(client, packDir);
+
+    expect(writes).toEqual([]);
+    expect(rows.get(adoptedId)?.tags).toContain(userTopic);
+    expect(readPackLedger(packId)?.records.one?.sourceTags).toEqual(["topic:fixture"]);
+  });
+
   it("refuses a listed row with both requested and foreign pack ownership before writing", async () => {
     const tags = [userTopic, `pack:id:${packId}`, "pack:id:foreign-fixture", "pack:record:one", "pack:version:1.0.0"];
     const { client, rows, writes } = exactDuplicateServer(tags);
 
     await expect(reconcileInstalledPack(client, packDir)).rejects.toThrow(/ownership/i);
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(/ownership/i);
     expect(writes).toEqual([]);
     expect(rows.get(userId)?.tags).toEqual(tags);
     expect(readPackLedger(packId)).toBeUndefined();

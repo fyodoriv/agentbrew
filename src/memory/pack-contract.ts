@@ -65,6 +65,11 @@ export function packTagsForRecord(packId: string, version: string, key: string):
   return [`pack:id:${packId}`, `pack:version:${version}`, `pack:record:${key}`];
 }
 
+/** Match the pinned memory service's spelling of an individual source tag. */
+export function normalizePackSourceTag(tag: string): string {
+  return Array.from(tag.trim().replaceAll(",", "-")).slice(0, 100).join("").toLowerCase();
+}
+
 function optionalManifestString(raw: Record<string, unknown>, key: string): string | undefined {
   return typeof raw[key] === "string" ? raw[key] : undefined;
 }
@@ -152,7 +157,7 @@ export function validatePackRecords(manifest: MemoryPackManifest, records: Memor
     }
     seenKeys.add(record.key);
     for (const tag of record.tags) {
-      if (isReservedTag(tag, manifest.id)) {
+      if (isReservedTag(normalizePackSourceTag(tag), manifest.id)) {
         issues.push({ path: record.key, message: `reserved tag prefix in user tags: ${tag}` });
       }
     }

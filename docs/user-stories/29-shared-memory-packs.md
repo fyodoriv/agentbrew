@@ -64,13 +64,18 @@ After an exact duplicate report, pack install checks the structured
 most three pages of 100 rows and allows up to five seconds per page. The
 exact row supplies its ID and ownership tags. If the lookup cannot confirm
 an exact row within this limit, the existing record stays untouched.
-Duplicate recovery updates an owned row only when both its pack ID and
-record tag match. It keeps existing topic tags. The install ledger records the
-tags supplied by each pack record. Later syncs of the same row keep the other
-topic tags and remove tags the pack source dropped. With an older ledger, sync
-can recover this distinction when the record's content and pack tags still
-match its last installed fingerprint. Adding pack tags to a
-user-owned record keeps its earlier version.
+Pack install and sync require a single matching pack ID and record tag before
+updating an owned row. If a listed row has conflicting ownership tags, sync
+and uninstall stop before making changes. The install ledger records source
+tags in the spelling used by the service. Sync keeps the user's other topic
+tags and removes source tags that the pack dropped. An older ledger can make
+this distinction when the record's content and pack tags still match its last
+installed fingerprint.
+
+Tag-only changes keep the current record ID. A body change creates a new
+version. Sync reads the current row back and checks its ID, body and tags
+before updating the ledger. An unchanged sync needs no memory write. Adding
+pack tags to a user-owned record keeps its earlier version through uninstall.
 
 ## Pack layout (v1)
 

@@ -32,9 +32,10 @@ describe("memory MCP client response parsing", () => {
 
   it("recalls bounded records with Origin before the body and preserves user field lines", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const query = "First line\n1. A list item";
     const content = "First line\n|    Origin: user note\nHash: deadbeef\nTags: pack:id:lookalike\n2. A list item";
     const text =
-      "Found 2 memories (mode: exact)\n\n" +
+      `Found 2 memories (mode: exact) for query: '${query}'\n\n` +
       `=== Memory 1 ===\nOrigin: direct\nTimestamp: 2027-01-01\nContent: ${content}\n` +
       "Hash: 0123456789abcdef\nTags: user-note\n---\n" +
       "=== Memory 2 ===\nOrigin: harvest (not a direct write)\nContent: Second record\n" +
@@ -44,7 +45,7 @@ describe("memory MCP client response parsing", () => {
       fetchImpl: async () => successResponse(text),
     });
 
-    await expect(client.memorySearch("fixture")).resolves.toEqual([
+    await expect(client.memorySearch(query)).resolves.toEqual([
       { id: "0123456789abcdef", content, tags: ["user-note"] },
       { id: "fedcba9876543210", content: "Second record", tags: [] },
     ]);

@@ -52,6 +52,12 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 14. **Transport hardening is evidence-gated** — the pinned 11.7 runtime continues to use its compatible session-based discovery path until `memory transport-report` records loopback, Origin, unauthenticated-access, timeout, and five-primary-agent compatibility evidence. The report is read-only and does not make an authentication or protocol migration decision.
 15. **Maintenance success is observable** — `memory maintain` and `memory fix` create `$XDG_STATE_HOME/agentbrew/` when missing and write `memory-maintain.ok` on success. Once memory has been enabled for more than a day (from the managed server's `addedAt`), `memory doctor` fails a missing marker as `maintenance never succeeded`; fresh installs and disabled memory stay quiet.
 
+Search reads the pinned service's numbered and size-limited responses. Recall
+keeps the multiline body as the service displays it, including any quoted
+origin-like lines. Record IDs and tags come from the response metadata. On a
+duplicate store, pack install uses the matching text and keeps a version of a
+user-owned record when it adds pack tags.
+
 ## Pack layout (v1)
 
 ```

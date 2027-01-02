@@ -75,10 +75,21 @@ def tree(home):
     return entries
 
 
+def metadata(info):
+    # Reading a fixture can advance its access time.
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink, info.st_uid, info.st_gid,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
+def peer_state(home):
+    contents = tree(home)
+    return contents, {path: metadata((home / path).lstat()) for path in contents}
+
+
 def canary_state(canary):
     info = canary.lstat()
     require(stat.S_ISREG(info.st_mode), "Outside canary is not a regular file")
-    return info.st_mode, info.st_uid, info.st_gid, info.st_mtime_ns, info.st_ctime_ns, canary.read_bytes()
+    return metadata(info), canary.read_bytes()
 
 
 def check_outside(case, paths, canary, before):
@@ -211,7 +222,7 @@ def compare(spec, left, right):
     )
 
 
-def negatives(writer, client, left, right, relative, before, key, server, spec, canary):
+def negatives(write_native, left, right, relative, before, key, server, spec, canary):
     # Both writers agree on this wrong value. The seed spec checks presence, and
     # the exact server assertion must catch the mismatch independently.
     for home in (left, right):
@@ -224,7 +235,7 @@ def negatives(writer, client, left, right, relative, before, key, server, spec, 
 
     def refused(expected_error):
         baseline = tree(right)
-        result = native(writer, client, right)
+        result = write_native()
         require(result.returncode == 1 and expected_error in result.stderr, f"Rust accepted {expected_error}")
         require(tree(right) == baseline, "Refusal modified the fixture home")
 
@@ -264,29 +275,49 @@ def run_case(root, client, node, writer):
     def check_canary():
         check_outside(case, case_paths, canary, outside)
 
+    def run_in_home(home, action):
+        peer = right if home == left else left
+        previous = peer_state(peer)
+        try:
+            return action()
+        finally:
+            require(peer_state(peer) == previous, "Writer changed the peer fixture home")
+            check_canary()
+
     def check_reference():
         check_output(left, relative, before, key, server)
+
+    def write_native():
+        return run_in_home(right, lambda: native(writer, client, right))
 
     missing = compare(spec, left, right)
     missing_path = f"{relative}:{key}/{NAME}"
     require(missing.returncode == 1 and missing.stdout.splitlines() == [f"A {missing_path}", f"B {missing_path}"],
             "The applied-state gate must reject both writers skipping the overlay")
-    probe = run_writer([sys.executable, "-I", "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('bad')",
-                        str(canary)], left)
-    require(probe.returncode == 1 and "PermissionError" in probe.stderr,
-            "The writer sandbox must block a content write outside the fixture home")
-    check_canary()
+    for home, peer in ((left, right), (right, left)):
+        for target in (canary, peer / relative):
+            command = [sys.executable, "-I", "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('bad')",
+                       str(target)]
+            probe = run_in_home(home, lambda: run_writer(command, home))
+            require(probe.returncode == 1 and "PermissionError" in probe.stderr,
+                    "The writer sandbox must block a content write outside the fixture home")
 
-    result = reference(node, client, left)
+        mode = stat.S_IMODE(peer.lstat().st_mode)
+        try:
+            expect_rejection(lambda: run_in_home(home, lambda: peer.chmod(mode ^ stat.S_IXGRP)),
+                             "Writer changed the peer fixture home")
+        finally:
+            peer.chmod(mode)
+
+    result = run_in_home(left, lambda: reference(node, client, left))
     require(result.returncode == 0, f"TypeScript writer failed\n{result.stderr}")
     check_reference()
-    check_canary()
     if writer is None:
         metadata_controls(left, check_reference, canary, check_canary)
         print(f"{client}: TypeScript preserved seed, comments, mode and link, and wrote exact server")
         return
 
-    result = native(writer, client, right)
+    result = write_native()
     require(result.returncode == 0, f"Rust writer failed\n{result.stderr}")
     result = compare(spec, left, right)
     require(result.returncode == 0, f"Applied-state mismatch\n{result.stdout}{result.stderr}")
@@ -295,12 +326,10 @@ def run_case(root, client, node, writer):
         check_output(right, relative, before, key, server)
 
     check_native()
-    check_canary()
     # Run these after both writers, while both configs still hold the exact server.
     metadata_controls(right, check_native, canary, check_canary)
     outside = canary_state(canary)
-    negatives(writer, client, left, right, relative, before, key, server, spec, canary)
-    check_canary()
+    negatives(write_native, left, right, relative, before, key, server, spec, canary)
     print(f"{client}: {result.stdout.strip()}; exact server and mode verified; negative controls passed")
 
 

@@ -106,8 +106,10 @@ headers into an existing file. Each writer runs in its own scratch home.
 Linux uses Landlock ABI 3 or newer to restrict file-content writes and
 directory entry changes. Metadata calls such as `chmod` and `chown` fall
 outside those Landlock rules. macOS uses `sandbox-exec`.
-A control proves the sandbox refuses an outside content write. Separate
-checks compare the outside canary's contents and metadata after each writer.
+Controls test that both writer sandboxes refuse content writes to the peer
+home and the outside canary. Around each writer and sandbox probe, the
+harness compares the peer home's contents and metadata, including its root
+mode, and checks the outside canary. A sibling root mode change must fail.
 
 The applied-state gate compares the homes. Independent assertions check
 each config against the seed plus the exact server, check modes and links,

@@ -296,8 +296,8 @@ Cancellation prediction for [#3345](https://github.com/fyodoriv/agentbrew/issues
 Startup failure prediction for [#3348](https://github.com/fyodoriv/agentbrew/issues/3348):
 
 - **Hypothesis:** Matching an empty failed push to its listed workflow path and verifying the same single attempt against the exact run, jobs and check suite will let preparation continue past both startup failures.
-- **Measurement:** Run `bats -f 'CI runner minutes' revamp/tests/acceptance-integrity.bats`. Replay two startup failures, a skipped job and four timed jobs. Count evidence requests, repeat with a warm store, damage the evidence and test both request limits.
-- **Success:** The four runs yield 0, 0, 0 and 117 seconds in 12 evidence reads. Warm replay spends 0 evidence reads. At least 10 negative controls yield 0 false zeroes, 0 lost verified rows and 0 leftover locks.
+- **Measurement:** Run `bats -f 'CI runner minutes' revamp/tests/acceptance-integrity.bats`. Replay two startup failures, a skipped job and four timed jobs. Count evidence requests, repeat with a warm store, change the listed commit, suite and workflow path separately, damage the evidence and test both request limits.
+- **Success:** The four runs yield 0, 0, 0 and 117 seconds in 12 evidence reads. An unchanged warm replay spends 0 evidence reads. All 3 changed listings trigger 2 reads and report the conflict as unreadable. At least 10 negative controls yield 0 false zeroes, 0 lost verified rows and 0 leftover locks.
 - **Pivot:** Block delivery on 1 false zero, changed normal total or request past either limit. Leave unresolved runs unreadable.
 - **Anchor:** The historical startup failures in [#3348](https://github.com/fyodoriv/agentbrew/issues/3348) and the empty cancellation proof in [#3346](https://github.com/fyodoriv/agentbrew/pull/3346).
 

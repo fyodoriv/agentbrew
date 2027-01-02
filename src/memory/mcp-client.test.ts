@@ -12,6 +12,75 @@ function successResponse(text: string, id = 1): Response {
 }
 
 describe("memory MCP client response parsing", () => {
+  it("recalls numbered records without the service Origin line", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const content = "  First line\n| Origin: user note\n2. A list item\n=== Memory 9 ===\n   Hash: deadbeef\n";
+    const text =
+      "Found 2 memories (mode: exact)\n\n" +
+      `1. ${content}\n   Origin: direct\n   Hash: 0123456789abcdef\n   Created: 2027-01-01 [user-note]\n\n` +
+      "2. Second record\n   Origin: unknown (not recorded)\n   Hash: fedcba9876543210\n   Created: 2027-01-01";
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async () => successResponse(text),
+    });
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([
+      { id: "0123456789abcdef", content, tags: ["user-note"] },
+      { id: "fedcba9876543210", content: "Second record", tags: [] },
+    ]);
+  });
+
+  it("recalls bounded records with Origin before the body and preserves user field lines", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const content = "First line\n|    Origin: user note\nHash: deadbeef\nTags: pack:id:lookalike\n2. A list item";
+    const text =
+      "Found 2 memories (mode: exact)\n\n" +
+      `=== Memory 1 ===\nOrigin: direct\nTimestamp: 2027-01-01\nContent: ${content}\n` +
+      "Hash: 0123456789abcdef\nTags: user-note\n---\n" +
+      "=== Memory 2 ===\nOrigin: harvest (not a direct write)\nContent: Second record\n" +
+      "Hash: fedcba9876543210\n---";
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async () => successResponse(text),
+    });
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([
+      { id: "0123456789abcdef", content, tags: ["user-note"] },
+      { id: "fedcba9876543210", content: "Second record", tags: [] },
+    ]);
+  });
+
+  it("adopts the exact numbered duplicate and keeps the prior user version", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const content = "First line\nSecond line";
+    const updates: unknown[] = [];
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async (_input, init) => {
+        const { params } = JSON.parse(String(init?.body));
+        if (params.name === "memory_store") {
+          return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
+        }
+        if (params.name === "memory_search") {
+          return successResponse(
+            "Found 2 memories (mode: exact)\n\n" +
+              `1. ${content}\n| Origin: user note\n   Origin: direct\n   Hash: deadbeef00112233\n` +
+              "   Created: 2027-01-01 [pack:id:lookalike]\n\n" +
+              `2. ${content}\n   Origin: direct\n   Hash: 0123456789abcdef\n   Created: 2027-01-01 [user-note]`,
+          );
+        }
+        expect(params.name).toBe("memory_update");
+        updates.push(params.arguments);
+        return successResponse("Successfully updated memory metadata.");
+      },
+    });
+
+    await expect(client.memoryStore(content, ["pack:id:example"])).resolves.toBe("0123456789abcdef");
+    expect(updates).toEqual([
+      { content_hash: "0123456789abcdef", updates: { content, tags: ["pack:id:example"] }, versioned: true },
+    ]);
+  });
+
   it("parses memory_store hash success responses", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const client = createFetchMemoryMcpClient({

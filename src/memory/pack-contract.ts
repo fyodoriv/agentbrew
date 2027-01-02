@@ -62,12 +62,19 @@ export function isReservedTag(tag: string, packId?: string): boolean {
 }
 
 export function packTagsForRecord(packId: string, version: string, key: string): string[] {
-  return [`pack:id:${packId}`, `pack:version:${version}`, `pack:record:${key}`];
+  return [`pack:id:${packId}`, normalizePackSourceTag(`pack:version:${version}`), `pack:record:${key}`];
 }
 
 /** Match the pinned memory service's spelling of an individual source tag. */
 export function normalizePackSourceTag(tag: string): string {
   return Array.from(tag.trim().replaceAll(",", "-")).slice(0, 100).join("").toLowerCase();
+}
+
+/** The pinned service silently drops tags beyond this limit. */
+export function assertPackTagLimit(tags: string[], record: string): void {
+  if (tags.length > 100) {
+    throw new Error(`Memory pack record ${record} exceeds the service limit of 100 tags.`);
+  }
 }
 
 function optionalManifestString(raw: Record<string, unknown>, key: string): string | undefined {
@@ -156,8 +163,13 @@ export function validatePackRecords(manifest: MemoryPackManifest, records: Memor
       issues.push({ path: record.key, message: "duplicate record key" });
     }
     seenKeys.add(record.key);
+    const generated = packTagsForRecord(manifest.id, manifest.version, record.key);
+    if (generated.some((tag) => normalizePackSourceTag(tag) !== tag)) {
+      issues.push({ path: record.key, message: `pack tag changes under service normalization for ${record.key}` });
+    }
     for (const tag of record.tags) {
-      if (isReservedTag(normalizePackSourceTag(tag), manifest.id)) {
+      const normalized = normalizePackSourceTag(tag);
+      if (isReservedTag(normalized) && !generated.includes(normalized)) {
         issues.push({ path: record.key, message: `reserved tag prefix in user tags: ${tag}` });
       }
     }

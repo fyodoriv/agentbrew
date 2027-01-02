@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { acquireMemoryDbLock, MEMORY_DB_BUSY } from "./db-guard.js";
 import { McpToolError, type MemoryMcpClient, MemoryStoreSimilarError } from "./mcp-client.js";
 import {
+  assertPackTagLimit,
   filterSupersededTags,
   loadMemoryPackFromDir,
   type MemoryPackRecord,
@@ -106,6 +107,8 @@ export function planPackReconcile(
     // alone can point at a user memory (an older client adopted similar
     // memories), so store again instead; memoryStore adopts exact matches.
     const remote = existingByKey.get(record.key);
+    const desiredTags = reconcileTags(tags, fp, record, remote, ledgerState);
+    assertPackTagLimit(desiredTags, record.key);
 
     if (!remote) {
       actions.push({ key: record.key, action: "store" });
@@ -113,7 +116,6 @@ export function planPackReconcile(
     }
 
     const remoteTags = filterSupersededTags(remote.tags);
-    const desiredTags = reconcileTags(tags, fp, record, remote, ledgerState);
     const sameBody =
       remote.content === record.content &&
       tagsMatch(remoteTags, desiredTags) &&

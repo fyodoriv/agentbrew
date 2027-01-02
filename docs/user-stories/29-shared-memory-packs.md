@@ -72,9 +72,17 @@ tags and removes source tags that the pack dropped. An older ledger can make
 this distinction when the record's content and pack tags still match its last
 installed fingerprint.
 
+Source tags can repeat the pack ID, record key, or version tag if they match
+after normalization. Conflicting reserved tags stop the pack before it
+writes. The service accepts at most 100 distinct tags per row, including pack
+tags and retained user topics. AgentBrew checks this limit before writing the
+pack. If a store reports an exact duplicate, AgentBrew checks the combined
+tags before it adopts the row. A rejected row keeps its existing tags.
+
 Tag-only changes keep the current record ID. A body change creates a new
 version. Sync reads the current row back and checks its ID, body and tags
-before updating the ledger. An unchanged sync needs no memory write. Adding
+before updating the ledger. Version tags use lowercase, including
+prerelease labels. An unchanged sync needs no memory write. Adding
 pack tags to a user-owned record keeps its earlier version through uninstall.
 
 ## Pack layout (v1)

@@ -9,6 +9,7 @@ import {
   MEMORY_MCP_URL,
 } from "./constants.js";
 import { memoryDbBlockReason } from "./db-guard.js";
+import { assertPackTagLimit, normalizePackSourceTag } from "./pack-contract.js";
 
 export interface MemoryMcpMemoryRow {
   id: string;
@@ -972,18 +973,25 @@ function projectStoreId(result: unknown, onExact: () => void) {
 }
 
 function packDuplicateUpdate(existing: string[], incoming: string[]) {
+  const currentTags = existing.map(normalizePackSourceTag).filter(Boolean);
   const identityPrefixes = ["pack:id:", "pack:record:"];
-  const packOwned = existing.some((tag) => identityPrefixes.some((prefix) => tag.startsWith(prefix)));
+  const packOwned = currentTags.some((tag) => identityPrefixes.some((prefix) => tag.startsWith(prefix)));
   const matchesIdentity = identityPrefixes.every((prefix) => {
-    const current = existing.filter((tag) => tag.startsWith(prefix));
+    const current = currentTags.filter((tag) => tag.startsWith(prefix));
     const requested = incoming.filter((tag) => tag.startsWith(prefix));
     return current.length === 1 && requested.length === 1 && current[0] === requested[0];
   });
   if (packOwned && !matchesIdentity) return undefined;
 
   const replacesVersion = packOwned && incoming.some((tag) => tag.startsWith("pack:version:"));
-  const retained = replacesVersion ? existing.filter((tag) => !tag.startsWith("pack:version:")) : existing;
-  return { tags: [...new Set([...incoming, ...retained])], versioned: !packOwned };
+  const retained = replacesVersion ? currentTags.filter((tag) => !tag.startsWith("pack:version:")) : currentTags;
+  const tags = [...new Set([...incoming, ...retained])];
+  const record = incoming.find((tag) => tag.startsWith("pack:record:"));
+  if (record) {
+    if (tags.filter((tag) => tag.startsWith("pack:version:")).length > 1) return undefined;
+    assertPackTagLimit(tags, record.slice("pack:record:".length));
+  }
+  return { tags, versioned: !packOwned };
 }
 
 async function packStoreId(

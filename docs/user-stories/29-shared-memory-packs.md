@@ -65,7 +65,11 @@ most three pages of 100 rows and allows up to five seconds per page. The
 exact row supplies its ID and ownership tags. If the lookup cannot confirm
 an exact row within this limit, the existing record stays untouched.
 Duplicate recovery updates an owned row only when both its pack ID and
-record tag match. It keeps existing topic tags. Adding pack tags to a
+record tag match. It keeps existing topic tags. The install ledger records the
+tags supplied by each pack record. Later syncs of the same row keep the other
+topic tags and remove tags the pack source dropped. With an older ledger, sync
+can recover this distinction when the record's content and pack tags still
+match its last installed fingerprint. Adding pack tags to a
 user-owned record keeps its earlier version.
 
 ## Pack layout (v1)

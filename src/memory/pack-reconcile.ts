@@ -42,6 +42,8 @@ export interface PackReconcileResult {
   applied: boolean;
 }
 
+type PackMemoryRow = { id: string; content: string; tags: string[] };
+
 export function contentFingerprint(content: string, tags: string[]): string {
   const hash = createHash("sha256")
     .update(JSON.stringify({ content, tags: [...tags].sort() }))
@@ -53,9 +55,31 @@ export function recordTags(pack: ParsedMemoryPack, record: MemoryPackRecord): st
   return [...new Set([...record.tags, ...packTagsForRecord(pack.manifest.id, pack.manifest.version, record.key)])];
 }
 
+function reconcileTags(
+  sourceTags: string[],
+  packedFingerprint: string,
+  remote: { id: string; tags: string[] } | undefined,
+  previous: PackLedgerRecordState | undefined,
+): string[] {
+  if (!remote || previous?.memoryId !== remote.id) return sourceTags;
+  const priorTags = previous.sourceTags;
+  // An older ledger can identify the prior pack tags when the packed content and tags still match.
+  const previousSource =
+    Array.isArray(priorTags) && priorTags.every((tag) => typeof tag === "string")
+      ? priorTags
+      : previous.contentFingerprint === packedFingerprint
+        ? sourceTags
+        : undefined;
+  if (!previousSource) return sourceTags;
+  const retained = filterSupersededTags(remote.tags).filter(
+    (tag) => !tag.startsWith("pack:") && !previousSource.includes(tag),
+  );
+  return [...new Set([...sourceTags, ...retained])];
+}
+
 export function planPackReconcile(
   pack: ParsedMemoryPack,
-  existingByKey: Map<string, { id: string; content: string; tags: string[] }>,
+  existingByKey: Map<string, PackMemoryRow>,
   ledger?: PackInstallLedger,
 ): PackReconcileAction[] {
   const actions: PackReconcileAction[] = [];
@@ -73,12 +97,12 @@ export function planPackReconcile(
       continue;
     }
 
-    const remoteTags = filterSupersededTags(remote.tags);
-    const remoteFp = contentFingerprint(remote.content, remoteTags);
+    const remoteTags = filterSupersededTags(remote.tags).sort();
+    const desiredTags = reconcileTags(tags, fp, remote, ledgerState).sort();
     const sameBody =
       remote.content === record.content &&
-      remoteFp === fp &&
-      remoteTags.sort().join("|") === tags.sort().join("|") &&
+      remoteTags.length === desiredTags.length &&
+      remoteTags.every((tag, index) => tag === desiredTags[index]) &&
       ledgerState?.sourceFingerprint === record.sourceFingerprint;
 
     if (sameBody && ledgerState?.memoryId === remote.id) {
@@ -101,11 +125,8 @@ export function planPackReconcile(
   return actions;
 }
 
-function indexExistingByRecordTag(
-  rows: Array<{ id: string; content: string; tags: string[] }>,
-  packId: string,
-): Map<string, { id: string; content: string; tags: string[] }> {
-  const map = new Map<string, { id: string; content: string; tags: string[] }>();
+function indexExistingByRecordTag(rows: PackMemoryRow[], packId: string): Map<string, PackMemoryRow> {
+  const map = new Map<string, PackMemoryRow>();
   for (const row of rows) {
     const tags = filterSupersededTags(row.tags);
     const recordTag = tags.find((t) => t.startsWith("pack:record:"));
@@ -127,6 +148,7 @@ function buildPackLedgerRecord(
     revision: record.revision,
     sourceFingerprint: record.sourceFingerprint,
     contentFingerprint,
+    sourceTags: record.tags,
   };
 }
 
@@ -155,7 +177,7 @@ async function updatePackRecord(
   client: MemoryMcpClient,
   record: MemoryPackRecord,
   action: PackReconcileAction,
-  tags: string[],
+  tags: { source: string[]; desired: string[] },
   fingerprint: string,
 ): Promise<PackLedgerRecordState | MemoryStoreSimilarError | undefined> {
   if (!action.memoryId) return undefined;
@@ -163,14 +185,14 @@ async function updatePackRecord(
   // memory keeps its identity and is not hidden behind a superseded row.
   let memoryId: string | undefined;
   try {
-    memoryId = await client.memoryUpdate(action.memoryId, record.content, tags, { versioned: false });
+    memoryId = await client.memoryUpdate(action.memoryId, record.content, tags.desired, { versioned: false });
   } catch (error) {
     // The user deleted the row after the list read it: store the record again
     // and report the action as a store.
     if (!isMemoryNotFound(error)) throw error;
     action.action = "store";
     delete action.memoryId;
-    return storePackRecord(client, record, tags, fingerprint);
+    return storePackRecord(client, record, tags.source, fingerprint);
   }
   if (!memoryId) throw new Error(`memory_update failed for ${record.key}`);
   return buildPackLedgerRecord(memoryId, record, fingerprint);
@@ -180,10 +202,10 @@ async function applyPackRecordAction(
   client: MemoryMcpClient,
   record: MemoryPackRecord,
   action: PackReconcileAction,
-  tags: string[],
+  tags: { source: string[]; desired: string[] },
   fingerprint: string,
 ): Promise<PackLedgerRecordState | MemoryStoreSimilarError | undefined> {
-  if (action.action === "store") return storePackRecord(client, record, tags, fingerprint);
+  if (action.action === "store") return storePackRecord(client, record, tags.source, fingerprint);
   if (action.action === "update") return updatePackRecord(client, record, action, tags, fingerprint);
   if (action.action === "noop" && action.memoryId) {
     return buildPackLedgerRecord(action.memoryId, record, fingerprint);
@@ -191,10 +213,7 @@ async function applyPackRecordAction(
   return undefined;
 }
 
-export async function fetchPackExistingRows(
-  client: MemoryMcpClient,
-  packId: string,
-): Promise<Array<{ id: string; content: string; tags: string[] }>> {
+export async function fetchPackExistingRows(client: MemoryMcpClient, packId: string): Promise<PackMemoryRow[]> {
   const rows = await client.tagMatch([`pack:id:${packId}`], true);
   return rows.map((row) => ({ id: row.id, content: row.content, tags: row.tags }));
 }
@@ -204,6 +223,7 @@ async function applyPackRecordActions(
   pack: ParsedMemoryPack,
   actions: PackReconcileAction[],
   ledger: PackInstallLedger | undefined,
+  existingByKey: Map<string, PackMemoryRow>,
 ): Promise<{ records: Record<string, PackLedgerRecordState>; actions: PackReconcileAction[] }> {
   const nextRecords: Record<string, PackLedgerRecordState> = { ...(ledger?.records ?? {}) };
   const applied: PackReconcileAction[] = [];
@@ -223,7 +243,8 @@ async function applyPackRecordActions(
     }
     const tags = recordTags(pack, record);
     const fp = contentFingerprint(record.content, tags);
-    const nextState = await applyPackRecordAction(client, record, action, tags, fp);
+    const desired = reconcileTags(tags, fp, existingByKey.get(action.key), ledger?.records[action.key]);
+    const nextState = await applyPackRecordAction(client, record, action, { source: tags, desired }, fp);
     if (nextState instanceof MemoryStoreSimilarError) {
       // Not stored: never map the record to the similar memory in the ledger.
       delete nextRecords[record.key];
@@ -276,7 +297,13 @@ async function reconcilePack(
     return { packId: pack.manifest.id, actions, applied: false };
   }
 
-  const { records: nextRecords, actions: appliedActions } = await applyPackRecordActions(client, pack, actions, ledger);
+  const { records: nextRecords, actions: appliedActions } = await applyPackRecordActions(
+    client,
+    pack,
+    actions,
+    ledger,
+    existingByKey,
+  );
 
   writePackLedger({
     packId: pack.manifest.id,

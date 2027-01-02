@@ -227,6 +227,12 @@ the Search budget. If Search still refuses the read, both windows skip further
 Search attempts for the rest of the run. A complete count from earlier in the
 run stays available. GraphQL evidence reads use their own budget.
 
+Each `check-merged` invocation has a five-minute limit for one repo, shared by
+search, PR evidence and train reads. It emits no report if it runs out of time.
+It looks up closed members by the PR numbers in verified train history. Other
+closures do not need to be read. A candidate that cannot be read makes the
+report unreadable.
+
 ### Repo health history
 
 Weekly reads of the same gauges from GitHub history (key GH), each window ending at 14:20 UTC. They give the four weeks before the baseline and the latest week.

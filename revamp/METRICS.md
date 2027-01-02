@@ -228,10 +228,11 @@ Search attempts for the rest of the run. A complete count from earlier in the
 run stays available. GraphQL evidence reads use their own budget.
 
 Each `check-merged` invocation has a five-minute limit for one repo, shared by
-search, PR evidence and train reads. It emits no report if it runs out of time.
+search, PR evidence, train reads and local cache I/O. The supervising process
+stops the audit and emits no report if the deadline expires.
 It looks up closed members by the PR numbers in verified train history. Other
-closures do not need to be read. A candidate that cannot be read makes the
-report unreadable.
+closures do not need to be read. A missing train tip, an unverified first-parent
+boundary or a candidate that cannot be read makes the report unreadable.
 
 ### Repo health history
 

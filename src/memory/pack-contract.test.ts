@@ -6,6 +6,7 @@ import {
   filterSupersededTags,
   isReservedTag,
   loadMemoryPackFromDir,
+  normalizePackSourceTag,
   packTagsForRecord,
   parsePackManifest,
   parsePackRecordsJsonl,
@@ -75,6 +76,19 @@ fingerprint: sha256:deadbeef
       "pack:version:1.0.0",
       "pack:record:getting-started",
     ]);
+  });
+
+  it.each([
+    ["truncated space", `${"A".repeat(99)} B`, "a".repeat(99)],
+    ["lowercase expansion", `${"A".repeat(99)}İ`, `${"a".repeat(99)}i`],
+    ["Unicode code point", `${"A".repeat(99)}🧪B`, `${"a".repeat(99)}🧪`],
+    ["Python-only whitespace", "\u001cTOPIC,ONE\u0085", "topic-one"],
+    ["JavaScript-only whitespace", "\uFEFFTOPIC\uFEFF", "\uFEFFtopic\uFEFF"],
+    ["empty result", "\u001f \u0085", ""],
+  ])("produces stable service spelling for %s", (_case, source, expected) => {
+    const sent = normalizePackSourceTag(source);
+    expect(sent).toBe(expected);
+    expect(normalizePackSourceTag(sent)).toBe(sent);
   });
 
   it("filters superseded tags client-side", () => {

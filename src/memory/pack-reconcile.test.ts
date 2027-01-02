@@ -600,7 +600,8 @@ describe("reconciling an adopted duplicate", () => {
           const tags = [
             ...new Set(
               updates.tags
-                .map((tag) => Array.from(tag.trim().replaceAll(",", "-")).slice(0, 100).join("").toLowerCase())
+                .map((tag) => tag.replace(/^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu, ""))
+                .map((tag) => Array.from(tag.replaceAll(",", "-")).slice(0, 100).join("").toLowerCase())
                 .filter(Boolean),
             ),
           ].slice(0, 100);
@@ -820,14 +821,33 @@ describe("reconciling an adopted duplicate", () => {
     await reconcileInstalledPack(client, packDir);
 
     expect(writes).toHaveLength(1);
-    expect(rows.get(updatedId)?.tags.toSorted()).toEqual(
-      [...topicTags(96), userTopic, `pack:id:${packId}`, "pack:record:one", "pack:version:3.0.0-rc.1"].toSorted(),
+    expect([...(rows.get(updatedId)?.tags ?? [])].sort()).toEqual(
+      [...topicTags(96), userTopic, `pack:id:${packId}`, "pack:record:one", "pack:version:3.0.0-rc.1"].sort(),
     );
     expect(readPackLedger(packId)).toMatchObject({ version, records: { one: { memoryId: updatedId } } });
     writes.length = 0;
     expect((await reconcileInstalledPack(client, packDir)).actions).toEqual([
       { key: "one", memoryId: updatedId, action: "noop" },
     ]);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    ["space at the limit", `${"A".repeat(99)} B`, "a".repeat(99)],
+    ["lowercase expansion at the limit", `${"A".repeat(99)}İ`, `${"a".repeat(99)}i`],
+    ["Python-only whitespace", "\u0085TOPIC,ONE\u001f", "topic-one"],
+  ])("reads back the sent tag after a version write with %s", async (_case, source, expected) => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    writePack("2.0.0", { ...record, content: "Changed fixture body.", tags: [source], revision: 2 });
+
+    await reconcileInstalledPack(client, packDir);
+
+    expect(rows.get(updatedId)?.tags).toContain(expected);
+    expect(rows.get(updatedId)?.tags).toContain(userTopic);
+    expect(readPackLedger(packId)?.records.one?.memoryId).toBe(updatedId);
+    writes.length = 0;
+    expect((await reconcileInstalledPack(client, packDir)).actions[0]?.action).toBe("noop");
     expect(writes).toEqual([]);
   });
 

@@ -200,6 +200,23 @@ It replaced `reverted_merges_14d_pct` (#2699). That gauge counted only reverts. 
 
 Use `revamp/bin/upkeep-report --json` to compare complete ISO weeks with `.baseline.agent_hours_per_merge`. The baseline divides total tool hours by total merges across the 8 baseline weeks. Compare each weekly ratio with that baseline to check the 2-week pivot. A week with no ratio cannot establish the pivot.
 
+### Daily merge counts
+
+The two count gauges use the configured revamp repos. Their windows start at
+midnight UTC on the dates 7 and 14 days before the run. A complete reading
+requires a result from every repo.
+
+`prs_merged_7d` and `prs_merged_14d` read GitHub Search's `total_count` once per
+repo and window. A complete count can exceed GitHub's 1,000-row search limit.
+The count request keeps only the total and the completeness flag in the GitHub
+read cache. A failed, incomplete, or malformed response makes its gauge
+unreadable. The CI runner minutes gauge reuses the 7-day count within the run.
+The S05 task and review gauges still read the PR evidence they need. GitHub
+reports distinct rate budgets for REST Search and GraphQL. Count retries check
+the Search budget. If Search still refuses the read, both windows skip further
+Search attempts for the rest of the run. A complete count from earlier in the
+run stays available. GraphQL evidence reads use their own budget.
+
 ### Repo health history
 
 Weekly reads of the same gauges from GitHub history (key GH), each window ending at 14:20 UTC. They give the four weeks before the baseline and the latest week.

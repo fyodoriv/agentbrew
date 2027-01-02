@@ -6247,13 +6247,18 @@ busy_runner_fixture() {
   gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 101'
 
   # A later attempt with a server error cannot use the last call for both endpoints.
-  jq '.[0].attempt = 2' "$T/gh-runs.json" >"$T/later-attempt.json"
+  jq '.[0].attempt += 1' "$T/gh-runs.json" >"$T/later-attempt.json"
   mv "$T/later-attempt.json" "$T/gh-runs.json"
   : >"$T/job-reads"
   touch "$T/jobs-11.5xx"
   GH_LEFT=1009 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
   [ "$(cat "$T/job-reads")" = 11 ]
+
+  : >"$T/job-reads"
+  GH_LEFT=1010 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 1'
+  [ "$(cat "$T/job-reads")" = $'11\ntiming-11' ]
 }
 
 @test "CI runner minutes: simultaneous readers refuse before spending quota or updating the store" {

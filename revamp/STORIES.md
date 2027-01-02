@@ -295,7 +295,7 @@ The gate writes one backup, so run it only at the deletion step. If `launchctl k
 
 `bash revamp/plugin-bundle-trial.sh` repeats the N7 trial (#1649) that feeds decision D8. It writes one synthetic [Agent Plugins 1.0](https://agent-plugins.org/specification) bundle: `plugin.json`, one skill under `skills/`, and one stdio MCP server in `mcp.json`. Codex and Claude Code each install it from a local marketplace into their own scratch HOME, then update it to 1.1.0 and remove it. agentbrew never runs, so its MCP writer plays no part. The script prints one row per agent and step, then a verdict. It exits 0 on success, 1 on pivot and 2 when `node`, `jq`, `codex` or `claude` is missing, or when an agent's `plugin marketplace add` fails. That last case prints the failed command and its output, so a broken CLI never reads as a pivot. `bash revamp/plugin-bundle-trial.sh bundle DIR` writes the bundle only.
 
-Result on 2026-12-12 (codex-cli 0.174.0, Claude Code 2.1.336): **pivot**. Keep the MCP writer and port it as M13 planned.
+The first trial on 2026-12-12 (codex-cli 0.174.0, Claude Code 2.1.336) returned **pivot**. See [the original trial report](https://github.com/fyodoriv/agentbrew/pull/1813).
 
 | Agent | Install | Update | Remove |
 |---|---|---|---|
@@ -303,6 +303,32 @@ Result on 2026-12-12 (codex-cli 0.174.0, Claude Code 2.1.336): **pivot**. Keep t
 | Claude Code | fail: loads the skill, ignores `mcp.json` | fail: records version `unknown`, keeps the 1.0.0 copy | fail: 11 files stay, both cached copies marked `.orphaned_at` |
 
 A hand check: with a Claude-format `.mcp.json` added next to `mcp.json` (server path from `${CLAUDE_PLUGIN_ROOT}`), Claude Code starts the server. That is a per-agent translation, which is the job the MCP writer already does.
+
+### January 2027 X23 trial evidence
+
+The repeat trial ran on 1 January 2027 in Toronto (2 January UTC) at
+[`218d3651b`](https://github.com/fyodoriv/agentbrew/commit/218d3651ba04ce1290fa939c4dc19ce719006d66).
+`bash revamp/plugin-bundle-trial.sh` exited 1 and printed:
+
+```text
+codex codex-cli 0.180.0, claude 2.1.358 (Claude Code)
+codex   install  pass  skill=1 mcp_tool=1
+codex   update   pass  cached=[1.1.0]
+codex   remove   pass  files_left=0
+claude  install  fail  skill=1 mcp_connected=0
+claude  update   fail  version=unknown cached=[1.0.0 unknown]
+claude  remove   fail  files_left=11
+verdict pivot: keep the MCP writer and port it as M13 planned
+```
+
+The newer clients gave the same six results as the first trial. The
+[pilot ledger](data/pilot-results.tsv) records this run using its UTC date.
+The script's pivot is a trial result. D8 is the separate owner decision.
+
+To check the X23 evidence while D8 is open, pass the outcome list from
+`pilot_meta X23` to `pilot_evidence` in `tests/helpers.bash`. A summary that
+starts with `fail` and exits 0 means the evidence is complete and at least
+one operation failed. Missing evidence exits 1 and names the missing outcomes.
 
 ## Upkeep report
 

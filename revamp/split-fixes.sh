@@ -8,7 +8,8 @@
 #
 #   split-fixes.sh [--days N] [--hours H]
 #     Reads the merged PRs of each revamp repo (REVAMP_GH_REPOS), one request
-#     per UTC day, and prints one line per split fix whose merge is in the last
+#     per UTC day. HTTP 502 or 504 triggers smaller reads and a daily PR
+#     number check. Prints one line per split fix whose merge is in the last
 #     N days (default 7): the fix,
 #     the PR it followed (the latest one; earlier ones as "also"), the hours
 #     between the merges, and the shared files. The last line is the count.
@@ -45,16 +46,103 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/split-fixes.XXXXXX")" || exit 2
 trap 'rm -rf "$tmp"' EXIT
 : >"$tmp/all"
 
-# One request per repo and UTC day: one request for all days gets HTTP 504 on a busy repo (#2655).
+list_prs() {
+  gh pr list -R "$1" --state merged --search "merged:$2" --limit "$GH_LIMIT" \
+    --json number,title,createdAt,mergedAt,files,changedFiles 2>"$tmp/err"
+}
+
+check_pr_page() {
+  jq -se --argjson lim "$GH_LIMIT" 'length == 1 and (.[0] | type == "array" and length < $lim)' >/dev/null 2>&1 \
+    || { echo "split-fixes.sh: the merged PR list of $1 for $2 is unreadable or may be cut off (limit $GH_LIMIT)" >&2; return 2; }
+}
+
+gateway_failure() {
+  [[ "$1" =~ (^|[[:space:]])HTTP[[:space:]](502|504)([^0-9]|$) ]]
+}
+
+read_pr_window() {
+  local repo="$1" day="$2" start_hour="$3" hours="$4"
+  local first last window page error smaller hour
+  # Search ranges include both endpoints. Each second belongs to one window.
+  printf -v first '%sT%02d:00:00' "$day" "$start_hour"
+  printf -v last '%sT%02d:59:59' "$day" "$((start_hour + hours - 1))"
+  window="${first}+00:00..${last}+00:00"
+  if page="$(list_prs "$repo" "$window")"; then
+    check_pr_page "$repo" "$window" <<<"$page" || return 2
+    jq -e --arg first "${first}Z" --arg last "${last}Z" '
+      all(.[]; (.mergedAt | type == "string" and . >= $first and . <= $last))
+    ' >/dev/null 2>&1 <<<"$page" \
+      || { echo "split-fixes.sh: the merged PR list of $repo for $window has a timestamp outside the window" >&2; return 2; }
+    printf '%s\n' "$page"
+  else
+    error="$(tr '\n' ' ' <"$tmp/err")"
+    if [ "$hours" -le 1 ] || ! gateway_failure "$error"; then
+      echo "split-fixes.sh: cannot read merged PRs of $repo for $window: $error" >&2
+      return 2
+    fi
+    # A failed six-hour read splits into three-hour reads, then into one-hour reads.
+    smaller=$((hours >= 6 ? 3 : 1))
+    for ((hour = start_hour; hour < start_hour + hours; hour += smaller)); do
+      read_pr_window "$repo" "$day" "$hour" "$smaller" || return 2
+    done
+  fi
+}
+
+read_day_windows() {
+  local repo="$1" day="$2" search expected hour combined actual
+
+  # REST search omits files and caps each search at 1,000 results (ten pages).
+  search="$(gh api --method GET --paginate --slurp search/issues \
+    -f "q=repo:$repo is:pr is:merged merged:$day" -f per_page=100 2>"$tmp/err")" \
+    || { echo "split-fixes.sh: cannot read daily PR numbers of $repo for $day: $(tr '\n' ' ' <"$tmp/err")" >&2; return 2; }
+  expected="$(jq -sce '
+    select(length == 1) | .[0] | select(type == "array" and length > 0 and length <= 10)
+    | .[0].total_count as $count
+    | select(($count | type == "number" and . >= 0 and . <= 1000 and . == floor)
+      and all(.[]; .incomplete_results == false and .total_count == $count and (.items | type == "array")))
+    | [.[].items[].number]
+    | select(length == $count and all(.[]; type == "number" and . > 0 and . == floor)
+      and length == (unique | length))
+    | sort
+  ' 2>/dev/null <<<"$search")" \
+    || { echo "split-fixes.sh: the daily PR search of $repo for $day is incomplete or unreadable" >&2; return 2; }
+
+  : >"$tmp/windows" || return 2
+  for hour in 0 6 12 18; do
+    read_pr_window "$repo" "$day" "$hour" 6 >>"$tmp/windows" || return 2
+  done
+
+  combined="$(jq -cs 'add' "$tmp/windows")" || return 2
+  jq -e '
+    all(.[]; (.number | type == "number" and . > 0 and . == floor)
+      and (.changedFiles | type == "number" and . >= 0 and . == floor)
+      and (.files | type == "array" and all(.[]; (.path | type == "string"))))
+  ' >/dev/null 2>&1 <<<"$combined" \
+    || { echo "split-fixes.sh: the merged PR list of $repo for $day contains unreadable PR data" >&2; return 2; }
+  jq -e 'length == (unique_by(.number) | length)' >/dev/null <<<"$combined" \
+    || { echo "split-fixes.sh: the merged PR list of $repo for $day contains duplicate PR numbers" >&2; return 2; }
+  actual="$(jq -c 'map(.number) | sort' <<<"$combined")" || return 2
+  [ "$actual" = "$expected" ] \
+    || { echo "split-fixes.sh: merged PR numbers differ for $repo on $day (expected $(jq length <<<"$expected") PRs, read $(jq length <<<"$actual"))" >&2; return 2; }
+  printf '%s\n' "$combined"
+}
+
+# One request per repo and UTC day on the fast path (#2655).
 for r in "${GH_REPOS[@]}"; do
   t=$((from / 86400 * 86400))
   while [ "$t" -le "$STORY_NOW" ]; do
     day="$(date -u -r "$t" +%F 2>/dev/null || date -u -d "@$t" +%F)"
-    page="$(gh pr list -R "$r" --state merged --search "merged:$day" --limit "$GH_LIMIT" \
-      --json number,title,createdAt,mergedAt,files,changedFiles 2>"$tmp/err")" \
-      || { echo "split-fixes.sh: cannot read merged PRs of $r for $day: $(tr '\n' ' ' <"$tmp/err")" >&2; exit 2; }
-    jq -e --argjson lim "$GH_LIMIT" 'type == "array" and length < $lim' >/dev/null 2>&1 <<<"${page:-null}" \
-      || { echo "split-fixes.sh: the merged PR list of $r for $day is unreadable or may be cut off (limit $GH_LIMIT)" >&2; exit 2; }
+    if page="$(list_prs "$r" "$day")"; then
+      check_pr_page "$r" "$day" <<<"$page" || exit 2
+    else
+      error="$(tr '\n' ' ' <"$tmp/err")"
+      if gateway_failure "$error"; then
+        page="$(read_day_windows "$r" "$day")" || exit 2
+      else
+        echo "split-fixes.sh: cannot read merged PRs of $r for $day: $error" >&2
+        exit 2
+      fi
+    fi
     # gh stops a PR's file list at 100 with no error (#2665).
     long="$(jq -r '.[] | select(.changedFiles > (.files | length)) | .number' <<<"$page")" || exit 2
     for pr in $long; do
@@ -74,6 +162,9 @@ lines="$(jq -rs --argjson cut "$cut" --argjson win "$((hours * 3600))" '
   def hours(s): s / 360 | floor / 10;
   [.[] | {repo, number, title, c: (.createdAt | fromdate), t: (.mergedAt | fromdate), files: [.files[]?.path]}]
   | group_by(.repo)[] as $p
+  | if ($p | length) != ($p | unique_by(.number) | length)
+    then error("split-fixes.sh: the merged PR list of \($p[0].repo) contains duplicate PR numbers")
+    else . end
   | $p | sort_by(.t)[] as $b
   | select($b.t >= $cut and ($b.title | test("^(fix|revert)(\\([^)]*\\))?!?:|^Revert "; "i")))
   | [$p[] | select(.number != $b.number and $b.c >= .t and $b.t - .t <= $win)

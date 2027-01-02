@@ -111,12 +111,42 @@ stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fail
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
   "pr list") day="$(printf '%s\n' "$@" | sed -n 's/^merged:\([0-9-]*\)$/\1/p')"
+    window="$(printf '%s\n' "$@" | sed -n 's/^merged:\(.*T.*\.\..*T.*\)$/\1/p')"
+    if [ -n "$window" ]; then
+      printf '%s\n' "$window" >>"$FIX/gh-windows"
+      [ -z "$GH_FAIL_WINDOW" ] || { echo "$GH_FAIL_WINDOW" >&2; exit 1; }
+      case "$window" in
+        *T12:00:00+00:00..*T17:59:59+00:00|*T12:00:00+00:00..*T14:59:59+00:00)
+          [ -z "$GH_SPLIT_WINDOW" ] || { echo "HTTP 502: window too busy" >&2; exit 1; } ;;
+      esac
+      start="${window%%..*}"; end="${window##*..}"
+      jq -c --arg start "${start%+00:00}Z" --arg end "${end%+00:00}Z" --arg mode "$GH_WINDOW_MODE" '
+        map(select(.mergedAt >= $start and .mergedAt <= $end))
+        | if $mode == "short" then map(select(.number != 2))
+          elif $mode == "duplicate" then map(if .number == 2 then .number = 3 else . end)
+          elif $mode == "wrong_number" then map(if .number == 2 then .number = 99 else . end)
+          elif $mode == "outside" then map(if .number == 2 then .mergedAt = "2026-12-07T06:00:00Z" else . end)
+          elif $mode == "malformed" then null
+          else . end
+      ' "$FIX/gh-prs.json"
+      exit
+    fi
     # an exact-day search gets only the PRs merged on that day
     if [ -z "$day" ]; then cat "$FIX/gh-prs.json"; else
       printf '%s\n' "$day" >>"$FIX/gh-days"
-      [ "$day" != "${GH_FAIL_DAY:-none}" ] || { echo "HTTP 504: 504 Gateway Timeout" >&2; exit 1; }
+      [ "$day" != "${GH_FAIL_DAY:-none}" ] || { echo "${GH_DAY_ERROR:-HTTP 504: 504 Gateway Timeout}" >&2; exit 1; }
       jq -c --arg d "$day" 'map(select(.mergedAt | startswith($d)))' "$FIX/gh-prs.json" 2>/dev/null || cat "$FIX/gh-prs.json"
     fi ;;
+  "api --method")
+    [ "$3 $4 $5 $6" = 'GET --paginate --slurp search/issues' ] || exit 1
+    query="$(printf '%s\n' "$@" | sed -n 's/^q=//p')"
+    printf '%s\n' "$query" >>"$FIX/gh-counts"
+    [ -z "$GH_FAIL_COUNT" ] || { echo "HTTP 403: API rate limit exceeded" >&2; exit 1; }
+    if [ -n "$GH_COUNT_BODY" ]; then echo "$GH_COUNT_BODY"; exit; fi
+    jq -c --arg day "${query##*merged:}" '
+      map(select(.mergedAt | startswith($day)) | {number}) as $items
+      | [{incomplete_results: false, total_count: ($items | length), items: $items}]
+    ' "$FIX/gh-prs.json" ;;
   "api graphql")
     filter="$(printf '%s\n' "$@" | sed -n 's/^filter=.*merged:>=//p')"
     printf '%s\n' "$filter" >>"$FIX/gh-search"
@@ -7319,18 +7349,136 @@ JSON
   [[ "$output" == *"fixture/one #2 followed #1 by 2 h: a.sh"* ]]
   [[ "$output" == *"split fixes: 1 in the last 2 days"* ]]
   [ "$(tr '\n' ' ' <"$FIX/gh-days")" = "2026-12-05 2026-12-06 2026-12-07 " ]
+  [ ! -e "$FIX/gh-windows" ] && [ ! -e "$FIX/gh-counts" ]
 }
 
-@test "split fixes: a failed day exits 2 and names the day and the GitHub error" {
+split_endpoint_prs() {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796691600 # 2026-12-08 01:00:00 UTC
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: a", "createdAt": "2026-12-06T23:00:00Z", "mergedAt": "2026-12-07T00:00:00Z", "files": ["a.sh"]}
+{"number": 2, "title": "fix: first end", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T05:59:59Z", "files": ["a.sh"]}
+{"number": 3, "title": "fix: second start", "createdAt": "2026-12-07T06:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
+{"number": 4, "title": "fix: second end", "createdAt": "2026-12-07T11:00:00Z", "mergedAt": "2026-12-07T11:59:59Z", "files": ["a.sh"]}
+{"number": 5, "title": "fix: third start", "createdAt": "2026-12-07T12:00:00Z", "mergedAt": "2026-12-07T12:00:00Z", "files": ["a.sh"]}
+{"number": 6, "title": "fix: third end", "createdAt": "2026-12-07T17:00:00Z", "mergedAt": "2026-12-07T17:59:59Z", "files": ["a.sh"]}
+{"number": 7, "title": "fix: fourth start", "createdAt": "2026-12-07T18:00:00Z", "mergedAt": "2026-12-07T18:00:00Z", "files": ["a.sh"]}
+{"number": 8, "title": "fix: fourth end", "createdAt": "2026-12-07T23:00:00Z", "mergedAt": "2026-12-07T23:59:59Z", "files": ["a.sh"]}
+{"number": 9, "title": "fix: next midnight", "createdAt": "2026-12-08T00:00:00Z", "mergedAt": "2026-12-08T00:00:00Z", "files": ["a.sh"]}
+JSON
+}
+
+@test "split fixes: HTTP 502 and 504 recover all endpoint seconds in four windows" {
+  split_endpoint_prs
+  run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"split fixes: 8 in the last 2 days"* ]]
+  local daily_output="$output" code
+  for code in 502 504; do
+    : >"$FIX/gh-windows"; : >"$FIX/gh-counts"
+    GH_FAIL_DAY=2026-12-07 GH_DAY_ERROR="HTTP $code (https://api.github.com/graphql)" run bash "$REAL_DIR/split-fixes.sh" --days 2
+    [ "$status" -eq 1 ]
+    [ "$output" = "$daily_output" ]
+    [ "$(cat "$FIX/gh-counts")" = "repo:fixture/one is:pr is:merged merged:2026-12-07" ]
+    diff -u - "$FIX/gh-windows" <<'EOF'
+2026-12-07T00:00:00+00:00..2026-12-07T05:59:59+00:00
+2026-12-07T06:00:00+00:00..2026-12-07T11:59:59+00:00
+2026-12-07T12:00:00+00:00..2026-12-07T17:59:59+00:00
+2026-12-07T18:00:00+00:00..2026-12-07T23:59:59+00:00
+EOF
+  done
+}
+
+@test "split fixes: only failed windows split to three hours and then one hour" {
+  split_endpoint_prs
+  run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 1 ]
+  local daily_output="$output"
+  GH_FAIL_DAY=2026-12-07 GH_SPLIT_WINDOW=1 run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 1 ]
+  [ "$output" = "$daily_output" ]
+  diff -u - "$FIX/gh-windows" <<'EOF'
+2026-12-07T00:00:00+00:00..2026-12-07T05:59:59+00:00
+2026-12-07T06:00:00+00:00..2026-12-07T11:59:59+00:00
+2026-12-07T12:00:00+00:00..2026-12-07T17:59:59+00:00
+2026-12-07T12:00:00+00:00..2026-12-07T14:59:59+00:00
+2026-12-07T12:00:00+00:00..2026-12-07T12:59:59+00:00
+2026-12-07T13:00:00+00:00..2026-12-07T13:59:59+00:00
+2026-12-07T14:00:00+00:00..2026-12-07T14:59:59+00:00
+2026-12-07T15:00:00+00:00..2026-12-07T17:59:59+00:00
+2026-12-07T18:00:00+00:00..2026-12-07T23:59:59+00:00
+EOF
+}
+
+@test "split fixes: other daily errors exit 2 without retrying" {
   stub_gh
   export REVAMP_NOW_EPOCH=1796650000
   split_prs <<'JSON'
 {"number": 1, "title": "feat: a", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["a.sh"]}
 JSON
-  GH_FAIL_DAY=2026-12-03 run bash "$REAL_DIR/split-fixes.sh"
+  GH_FAIL_DAY=2026-12-03 GH_DAY_ERROR="HTTP 403: API rate limit exceeded" run bash "$REAL_DIR/split-fixes.sh"
   [ "$status" -eq 2 ]
-  [[ "$output" == *"cannot read merged PRs of fixture/one for 2026-12-03: HTTP 504: 504 Gateway Timeout"* ]]
+  [[ "$output" == *"cannot read merged PRs of fixture/one for 2026-12-03: HTTP 403: API rate limit exceeded"* ]]
   [[ "$output" != *"split fixes:"* ]]
+  [ ! -e "$FIX/gh-windows" ] && [ ! -e "$FIX/gh-counts" ]
+}
+
+@test "split fixes: a failed, unreadable or full fallback window aborts the report" {
+  split_endpoint_prs
+  export GH_FAIL_DAY=2026-12-07
+  GH_FAIL_WINDOW='HTTP 504: window timed out' run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"fixture/one for 2026-12-07T00:00:00+00:00..2026-12-07T00:59:59+00:00: HTTP 504: window timed out"* ]]
+  [[ "$output" != *"split fixes:"* ]]
+  [ "$(wc -l <"$FIX/gh-windows")" -eq 3 ]
+  : >"$FIX/gh-windows"
+  GH_FAIL_WINDOW='HTTP 403: API rate limit exceeded' run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]; [[ "$output" == *"HTTP 403: API rate limit exceeded"* && "$output" != *"split fixes:"* ]]
+  [ "$(wc -l <"$FIX/gh-windows")" -eq 1 ]
+  GH_WINDOW_MODE=malformed run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]; [[ "$output" == *"unreadable"* && "$output" != *"split fixes:"* ]]
+  REVAMP_GH_LIMIT=2 run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]; [[ "$output" == *"may be cut off"* && "$output" != *"split fixes:"* ]]
+}
+
+@test "split fixes: fallback refuses missing, wrong, duplicate or out-of-window PRs" {
+  split_endpoint_prs
+  export GH_FAIL_DAY=2026-12-07
+  GH_WINDOW_MODE=short run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]; [[ "$output" == *"expected 8 PRs, read 7"* && "$output" != *"split fixes:"* ]]
+  GH_WINDOW_MODE=wrong_number run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]; [[ "$output" == *"PR numbers differ"*"expected 8 PRs, read 8"* && "$output" != *"split fixes:"* ]]
+  GH_WINDOW_MODE=duplicate run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]; [[ "$output" == *"duplicate PR numbers"* && "$output" != *"split fixes:"* ]]
+  GH_WINDOW_MODE=outside run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]; [[ "$output" == *"outside the window"* && "$output" != *"split fixes:"* ]]
+}
+
+@test "split fixes: a repeated PR number across daily pages aborts the report" {
+  split_endpoint_prs
+  jq '.[-1].number = 8' "$FIX/gh-prs.json" >"$T/prs.json" && mv "$T/prs.json" "$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"duplicate PR numbers"* && "$output" != *"split fixes:"* ]]
+}
+
+@test "split fixes: fallback requires complete daily REST search pages" {
+  split_endpoint_prs
+  export GH_FAIL_DAY=2026-12-07
+  GH_FAIL_COUNT=1 run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 2 ]; [[ "$output" == *"cannot read daily PR numbers"*"HTTP 403"* && "$output" != *"split fixes:"* ]]
+  local count
+  for count in '[{"incomplete_results":true,"total_count":8,"items":[]}]' \
+    '[{"incomplete_results":false,"total_count":"8","items":[]}]' \
+    '[{"incomplete_results":false,"total_count":8,"items":[{"number":1}]}]' \
+    '[{"incomplete_results":false,"total_count":2,"items":[{"number":1}]},{"incomplete_results":false,"total_count":2,"items":[{"number":1}]}]'; do
+    GH_COUNT_BODY="$count" run bash "$REAL_DIR/split-fixes.sh" --days 2
+    [ "$status" -eq 2 ]; [[ "$output" == *"incomplete or unreadable"* && "$output" != *"split fixes:"* ]]
+  done
+  [ ! -e "$FIX/gh-windows" ]
+  GH_COUNT_BODY='[{"incomplete_results":false,"total_count":8,"items":[{"number":1},{"number":2},{"number":3},{"number":4}]},{"incomplete_results":false,"total_count":8,"items":[{"number":5},{"number":6},{"number":7},{"number":8}]}]' \
+    run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 1 ]; [[ "$output" == *"split fixes: 8 in the last 2 days"* ]]
 }
 
 @test "split fixes: an unreadable or cut-off PR list is never 0, and bad arguments stop" {
@@ -7382,6 +7530,19 @@ split_long_pr() {
   [ "$status" -eq 2 ]
   [[ "$output" == *"the file list of fixture/one #1 is cut off (100 files read)"* ]]
   [[ "$output" != *"split fixes:"* ]]
+}
+
+@test "split fixes: recovery keeps the complete REST file list check" {
+  split_long_pr
+  export GH_FAIL_DAY=2026-12-07
+  jq -n '[range(1; 101) | {filename: "f\(.).sh"}]' >"$FIX/rest-1.json"
+  run bash "$REAL_DIR/split-fixes.sh" --days 1
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"file list of fixture/one #1 is cut off (100 files read)"* && "$output" != *"split fixes:"* ]]
+  jq -n '[range(1; 102) | {filename: "f\(.).sh"}]' >"$FIX/rest-1.json"
+  run bash "$REAL_DIR/split-fixes.sh" --days 1
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture/one #2 followed #1 by 2 h: f101.sh"* ]]
 }
 
 # -- hook false blocks before each M6 port (#1675) ----------------------------

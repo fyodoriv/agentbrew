@@ -82,6 +82,14 @@ compare, no seed check, a comment scan that ignores strings, no link target,
 no file mode, end-of-line comments dropped, and identical unparsable files
 treated as equal.
 
+## M13 native HTTPS writer prediction
+
+- **Hypothesis**: Running both writers on the same synthetic overlay exposes missing servers and lost hand edits before a live switch.
+- **Measurement**: Run `python3 -I revamp/mcp-writer-parity.py`, which runs `applied_state_check.py --seed-spec SPEC.tsv HOME_A HOME_B` and checks the written server values.
+- **Success**: Zero differences, zero lost seed items, exact server values for Claude, Codex, and both OpenCode formats, and zero writes outside the scratch homes.
+- **Pivot**: Keep TypeScript for any client with one or more mismatches or an unexplained file mode change.
+- **Anchor**: [#3323](https://github.com/fyodoriv/agentbrew/issues/3323), [#1636](https://github.com/fyodoriv/agentbrew/issues/1636), and [#1649](https://github.com/fyodoriv/agentbrew/issues/1649).
+
 ## Limits
 
 - JSONC with trailing commas does not parse, so it shows as a difference,

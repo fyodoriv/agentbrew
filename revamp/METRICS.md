@@ -25,7 +25,7 @@ Each run keeps the reads that worked in `~/.cache/revamp/gh/` (owner-only files;
 - A `--dry-run` reuses a kept read that is under 10 minutes old. It then prints `N GitHub reads reuse an answer under 600 s old`.
 - A send (no `--dry-run`) always reads GitHub again, so the numbers in PostHog are as new as their timestamp.
   The collector reuses job minutes while the latest completed attempt stays the same (see [CI runner minutes](#ci-runner-minutes)).
-- A kept read answers only the same `gh` command line: the same repo, dates, page limit and fields. A failed read is never kept.
+- A kept read answers only the same `gh` command line, including the repo, dates, page limit, fields and cursor. A failed read is never kept.
 - `REVAMP_GH_CACHE_TTL=<seconds>` changes the 10 minutes; `0` reads GitHub every time and keeps nothing. `REVAMP_GH_CACHE_DIR` moves the folder.
 - Files older than a day are deleted by the next run.
 
@@ -200,6 +200,12 @@ It replaced `reverted_merges_14d_pct` (#2699). That gauge counted only reverts. 
 
 The rolling window includes the exact start instant and excludes the report instant.
 The lead-time median instead starts at midnight UTC on the date 14 days earlier.
+
+Both gauges read PR numbers and creation and merge timestamps through GitHub GraphQL.
+The collector checks every page against the result count, checks timestamps and
+rejects duplicate numbers within a repo. It splits windows at UTC midnight when
+they reach GitHub's 1,000-result search cap. An incomplete page or a single day
+at the cap makes that window unreadable.
 
 Use `revamp/bin/upkeep-report --json` to compare complete ISO weeks with `.baseline.agent_hours_per_merge`. The baseline divides total tool hours by total merges across the 8 baseline weeks. Compare each weekly ratio with that baseline to check the 2-week pivot. A week with no ratio cannot establish the pivot.
 

@@ -1407,7 +1407,7 @@ EOF
     and .baseline.weeks == 8 and .baseline.net_per_4w == 16 and .baseline.self_made_per_4w == 16
     and .last_4w == {weeks: 4, gross: 8, bot: 4, revamp: 4, self_made: 0, net: 4}
     and ([.gaps[].column] | index("owner_minutes") != null)
-    and ([.gaps[] | select(.column == "owner_jobs") | .reason] | first | test("#1633"))
+    and ([.gaps[] | select(.column == "owner_jobs") | .reason] | first | test("cannot verify explicit owner requests.*#1633"))
     and ([.gaps[] | select(.column == "ci_runner_minutes") | .reason] | first | test("public repos bill no"))
     and all(.weeks[]; .owner_jobs == null and .ci_runner_minutes == null)' <<<"$output"
   run story_S03; [ "$status" -eq 0 ]

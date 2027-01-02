@@ -1,7 +1,7 @@
 id	kind	what	owner	task	status	blocks	day1
 #1712	task	Restore gates reject empty snapshots, the old dotfiles root and conflicting results	agent	#1712	open	M1,M7,M8	no dotfiles tag counts; no deletion
 dotfiles#989	task	Tag dotfiles (no history rewrite, D2 answered 2026-12-09)	an agent	dotfiles#989	open	M1,M7,M8	M1 stays open until the tag is on origin
-#1627	task	Weekly upkeep report with 8 baseline weeks	agent	#1627	open	M3	M3 rules (#1626, #1633) stay off
+#1627	task	Weekly upkeep report with 8 baseline weeks	agent	#1627	open	M3	M3 retro rule (#1626) stays off
 #1670	task	S05 review rule: one saved review of the merged head, two for risky changes (D11)	agent	#1670	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	no implementation merge
 #1671	task	Daily report page every evening, pivots first	the coordinating session (R3)	#1671	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	no merge after the first evening
 #1672	task	Finish or close open PRs older than a week	agent; you see the list in the daily report	#1672	open	M3	M3 does not start
@@ -26,7 +26,7 @@ judge_gate_active	decision	Lock the UTC time the S05 review rule turns on in dat
 #1717	task	Dashboard targets match the written decision rules	agent	#1717	open	M15	M15 cannot close
 #1683	task	X07 and S17 release on a proven fallback after the six-week deadline	agent	#1683	open	M12,M14	M12 and M14 cannot close on the fallback
 N1	rule	Retro rule: a successful goal may end with zero skill or eval edits	run-goal retro	#1626	waits for the baseline (#1627)	-	none until 8 baseline weeks
-N2	rule	Issue link: agents merge only work linked to an owner issue	the review rule	#1633	waits for the baseline (#1627)	-	none until 8 baseline weeks
+N2	rule	Agents triage checked linked issues and label explicitly requested PR work	agent	#1633	agent workflow; label enforcement and owner-job counts await verified evidence	-	S05 remains the merge rule
 N6	rule	No new generators: new workflows are plain SKILL.md folders	every agent	#1648	on	-	a new workflow is a SKILL.md folder
 N7	rule	Docs change only with the code they describe	hook gh-pr-body-requires-docs	hook:gh-pr-body-requires-docs	on	-	every PR body has a Docs section
 N8	rule	Plans out of git: plans live in issues and PR bodies	every agent	#1628	on	-	no new plan file in a repo

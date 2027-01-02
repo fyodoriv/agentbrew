@@ -1847,14 +1847,6 @@ story_S04() {
         printf "net upkeep cut %d%% (last 4 weeks %g = self-made %g + revamp %g, baseline %g per 4 weeks); target 75%%", (b > 0 ? int((1 - n / b) * 100 + 0.5) : 0), n, s, r, b }')"; return; }
 }
 
-# The S05 review rule (owner, 2026-12-22): each PR merged after the locked
-# judge_gate_active time has a written task, passing checks and one saved review,
-# two when its paths are risky. revamp/pr-review.mjs holds the rule; story S05 and
-# the prs_14d_* gauges use the same judge. The gauges pass their own PR lists.
-judge_prs() { # repo; a merged-PR list on stdin -> [{number, bot, task, checks, review}]
-  REVAMP_APP_GH_OWNER="$APP_GH_OWNER" node "$REVAMP_DIR/pr-review.mjs" check "$1"
-}
-
 # gh lists at most GH_LIMIT items; a full page means some were not read.
 gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
@@ -1862,17 +1854,34 @@ gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 # commits per PR, over GitHub's 500,000-node limit, so the read fails (#1779).
 MERGED_PR_FIELDS=number,url,title,author,body,labels,createdAt,mergedAt,mergedBy,closingIssuesReferences,comments,headRefOid,headRefName,isCrossRepository,baseRefOid,files,changedFiles,statusCheckRollup
 
+# Both S05 readers use the UTC story day and the inclusive activation instant.
+s05_window() { # activation -> inclusive start and end timestamps
+  local since until
+  until="$(jq -ern --arg now "$STORY_NOW" '$now | tonumber | todate')" || return 1
+  if [[ "$1" > "$until" ]]; then
+    echo "the review rule is not on yet: activation is $1" >&2
+    return 1
+  fi
+  since="$(date -j -v-14d -f %F "$TODAY" +%F 2>/dev/null || date -d "$TODAY - 14 days" +%F 2>/dev/null)" \
+    || { echo "could not work out the day 14 days before $TODAY" >&2; return 1; }
+  since="${since}T00:00:00Z"
+  [[ "$1" > "$since" ]] && since="$1"
+  printf '%s\t%s\n' "$since" "$until"
+}
+
+s05_judge_merged() { # repo inclusive-start inclusive-end
+  REVAMP_APP_GH_OWNER="$APP_GH_OWNER" node "$REVAMP_DIR/pr-review.mjs" check-merged "$@"
+}
+
 story_S05() {
   need_cmd gh || return
   need_cmd node || return
-  local repo since active rows num probs total=0 bad=0 bots=0 days
+  local repo since until active window rows num probs total=0 bad=0 bots=0 days
   active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the review rule is not on yet: $active"; return; }
-  since="$(date -j -v-14d -f %F "$TODAY" +%F 2>/dev/null || date -d "$TODAY - 14 days" +%F 2>/dev/null)" \
-    || { incomplete "could not work out the day 14 days before $TODAY"; return; }
-  since="${since}T00:00:00Z"
-  [[ "$active" > "$since" ]] && since="$active"
+  window="$(s05_window "$active" 2>&1)" || { incomplete "$window"; return; }
+  IFS=$'\t' read -r since until <<<"$window"
   for repo in "${GH_REPOS[@]}"; do
-    rows="$(REVAMP_APP_GH_OWNER="$APP_GH_OWNER" node "$REVAMP_DIR/pr-review.mjs" check-merged "$repo" "$since" 2>&1)" \
+    rows="$(s05_judge_merged "$repo" "$since" "$until" 2>&1)" \
       || { incomplete "could not evaluate the PR evidence for $repo: $(last_line "$rows")"; return; }
     rows="$(jq -r '.[] | [.number, (if .bot then "bot" elif .notCounted then "not counted" else ([.task, .review, .checks] | map(values) | join("; ")) end)] | @tsv' <<<"$rows")" \
       || { incomplete "could not evaluate the PR evidence for $repo"; return; }

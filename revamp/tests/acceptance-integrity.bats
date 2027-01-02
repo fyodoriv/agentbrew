@@ -157,11 +157,33 @@ case "$1 $2" in
         ' "$FIX/gh-prs.json"
         exit ;;
     esac
-    filter="$(printf '%s\n' "$@" | sed -n 's/^filter=.*merged:>=//p')"
-    printf '%s\n' "$filter" >>"$FIX/gh-search"
-    jq -c --arg since "$filter" --argjson gap "${GH_SEARCH_PARTIAL:-0}" '
-      map(select(.mergedAt >= $since) | {number, headRefOid, mergedAt}) as $rows
-      | [{data: {search: {nodes: $rows, issueCount: ($rows | length) + $gap, pageInfo: {hasNextPage: false}}}}]
+    range="$(printf '%s\n' "$@" | sed -n 's/^filter=.*merged://p')"
+    cursor="$(printf '%s\n' "$@" | sed -n 's/^endCursor=//p')"
+    since="${range%%..*}"; since="${since#>=}"
+    printf '%s\n' "$since" >>"$FIX/gh-search"
+    printf '%s %s\n' "$range" "$cursor" >>"$FIX/gh-pages"
+    [ "$GH_SEARCH_CASE" != api-failure ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+    jq -c --arg since "$since" --arg until "${range##*..}" --arg cursor "$cursor" \
+      --argjson gap "${GH_SEARCH_PARTIAL:-0}" --arg mode "$GH_SEARCH_CASE" '
+      map(select(.mergedAt >= $since and .mergedAt <= $until) | {number, headRefOid, mergedAt}) as $rows
+      | ($rows | length) as $n
+      | (if $cursor == "" then 0 elif $cursor == "A" then 100 elif $cursor == "B" then 200 else $cursor | tonumber end) as $start
+      | ($start + 100) as $end
+      | {data: {search: {
+          issueCount: ([$n, 1000] | min) + $gap,
+          nodes: $rows[$start:$end],
+          pageInfo: {hasNextPage: ($end < $n), endCursor: ($end | tostring)}
+        }}}
+      | if $mode == "cycle" then .data.search.pageInfo.endCursor = (if $cursor == "A" then "B" else "A" end)
+        elif $mode == "newline" then .data.search.pageInfo.endCursor += "\n"
+        elif $mode == "missing-cursor" then .data.search.pageInfo.endCursor = null
+        elif $mode == "errors" then .errors = [{message: "partial response"}]
+        elif $mode == "lost-split-row" and $n >= 1000 then .data.search.nodes[0].number = 9999
+        elif $mode == "duplicate" and $start > 0 then .data.search.nodes[0] = $rows[0]
+        elif $mode == "short" and $start > 0 then .data.search.nodes |= .[:-1]
+        elif $mode == "count" and $start > 0 then .data.search.issueCount -= 1
+        elif $mode == "outside" then .data.search.nodes[0].mergedAt = "2000-01-01T00:00:00Z"
+        else . end
     ' "$FIX/gh-prs.json" ;;
   "api --paginate") case "$3" in
       */pulls/*/files*) n="${3#*/pulls/}"; n="${n%%/*}"
@@ -184,6 +206,10 @@ case "$1 $2" in
     case " $* " in
       *"headRefOid,headRefName,isCrossRepository,"*|*"headRefOid,files,changedFiles")
         printf '%s\n' "$3" >>"$FIX/gh-views"
+        if [ -n "$GH_FAST_HEAD" ]; then
+          printf '{"number":%s,"headRefOid":"%s","author":{"is_bot":false},"closingIssuesReferences":[{"url":"https://github.com/fixture/one/issues/12"}],"statusCheckRollup":[{"conclusion":"SUCCESS"}],"comments":[{"author":{"login":"fixture"},"body":"PR-REVIEW v1\\nHead: %s\\nReviewer: model, fresh context\\nReview id: a\\nVerdict: approve"},{"author":{"login":"fixture"},"body":"PR-REVIEW v1\\nHead: %s\\nReviewer: model, fresh context\\nReview id: b\\nVerdict: approve"}]}\n' "$3" "$GH_FAST_HEAD" "$GH_FAST_HEAD" "$GH_FAST_HEAD"
+          exit
+        fi
         jq -ec --argjson number "$3" 'first(.[] | select(.number == $number))' "$FIX/gh-prs.json"
         exit ;;
     esac
@@ -1755,7 +1781,8 @@ reviewed_pr() { # [jq edit]: one merged PR that passes the S05 rule, in $T/gh-pr
 
 @test "S05 is incomplete until 7 days after activation, but red on a break at once" {
   stub_gh; reviewed_pr
-  STORY_NOW="$(jq -n '"2026-10-08T11:00:00Z" | fromdate')"
+  printf 'change\tdate\njudge_gate_active\t2026-10-26T12:00:00Z\n' >"$REVAMP_ROLLOUT"
+  STORY_NOW="$(jq -n '"2026-11-02T11:00:00Z" | fromdate')"
   run story_S05; [ "$status" -eq 2 ]; [[ "$output" == *"S05 needs 7"* ]]
   reviewed_pr '.[0].comments = []'
   run story_S05; [ "$status" -eq 1 ]
@@ -1779,6 +1806,51 @@ reviewed_pr() { # [jq edit]: one merged PR that passes the S05 rule, in $T/gh-pr
   stub_gh
   run gh pr list -R fixture/one --json number,commits
   [ "$status" -eq 1 ]; [[ "$output" == *"maximum limit of 500,000"* ]]
+}
+
+@test "S05 busy search splits a capped total and judges all 1413 PRs once" {
+  stub_gh
+  local since=2027-01-04T05:00:00Z until=2027-01-18T04:59:59Z
+  jq -nc --arg h "$PR_HEAD" --arg early "$since" --arg late "$until" '
+    [range(1; 1414) | {number: ., headRefOid: $h, mergedAt: (if . <= 707 then $early else $late end)}]
+  ' >"$T/gh-prs.json"
+  GH_FAST_HEAD="$PR_HEAD" run node "$REAL_DIR/pr-review.mjs" check-merged fixture/one "$since" "$until"
+  [ "$status" -eq 0 ]
+  jq -e 'length == 1413 and ([.[].number] | sort) == [range(1; 1414)]
+    and all(.[]; .bot == false and .task == null and .checks == null and .review == null)' <<<"$output"
+  [ "$(wc -l <"$T/gh-views")" -eq 1413 ]
+  [ "$(wc -l <"$T/gh-pages")" -eq 17 ]
+
+  GH_SEARCH_CASE=lost-split-row run node "$REAL_DIR/pr-review.mjs" check-merged fixture/one "$since" "$until"
+  [ "$status" -eq 1 ]; [[ "$output" == *"split ranges lost or changed a search row"* ]]
+  [ "$(wc -l <"$T/gh-views")" -eq 1413 ]
+}
+
+@test "S05 hostile search refuses partial data, duplicate rows, and corrupt cursors before reading PRs" {
+  jq -nc --arg h "$PR_HEAD" '[range(1; 402) | {number: ., headRefOid: $h, mergedAt: "2026-11-01T01:00:00Z"}]' >"$T/gh-prs.json"
+  stub_gh
+  local mode calls
+  for mode in short duplicate count outside errors api-failure cycle newline missing-cursor; do
+    case "$mode" in
+      short|duplicate|count) calls=2 ;;
+      cycle) calls=3 ;;
+      *) calls=1 ;;
+    esac
+    : >"$T/gh-pages"
+    GH_SEARCH_CASE="$mode" run story_S05
+    [ "$status" -eq 2 ]
+    [ "$(wc -l <"$T/gh-pages")" -eq "$calls" ]
+    [ ! -e "$T/gh-views" ]
+  done
+}
+
+@test "S05 refuses a capped second and does not read PR details" {
+  jq -nc --arg h "$PR_HEAD" '[range(1; 1001) | {number: ., headRefOid: $h, mergedAt: "2026-11-01T01:00:00Z"}]' >"$T/gh-prs.json"
+  stub_gh
+  run node "$REAL_DIR/pr-review.mjs" check-merged fixture/one 2026-11-01T01:00:00Z 2026-11-01T01:00:00Z
+  [ "$status" -eq 1 ]; [[ "$output" == *"cap reached in one second"* ]]
+  [ "$(wc -l <"$T/gh-pages")" -eq 1 ]
+  [ ! -e "$T/gh-views" ]
 }
 
 @test "S05 unavailable evidence: no gh is incomplete" {
@@ -6546,14 +6618,60 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   metrics_fixture; stub_gh
   reviewed_pr '. + [.[0] + {number: 8, comments: []}, .[0] + {number: 9, closingIssuesReferences: []},
     .[0] + {number: 10, comments: [], author: {is_bot: true}}, .[0] + {number: 11, comments: [], mergedAt: "2026-10-01T11:59:59Z"}]'
-  REVAMP_GAUGES='prs_14d_reviewed_pct|S05|pct|up|100' run_metrics --dry-run
+  export REVAMP_GAUGES=$'prs_14d_reviewed_pct|S05|pct|up|100\nprs_14d_closing_issue_pct|S05|pct|up|100'
+  run_metrics --dry-run
   gauge prs_14d_reviewed_pct | jq -e '.readable == true and .value == 66.6'
-  REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_closing_issue_pct | jq -e '.readable == true and .value == 66.6'
-  # no eligible PR, or no locked activation date: unreadable, never 100
-  reviewed_pr 'map(.mergedAt = "2026-10-01T11:59:59Z")'
-  REVAMP_GAUGES='prs_14d_reviewed_pct|S05|pct|up|100' run_metrics --dry-run
+  [ "$(wc -l <"$T/gh-pages")" -eq 1 ]
+  [ "$(sort -n "$T/gh-views" | paste -sd , -)" = '7,8,9,10' ]
+
+  # A refusal is shared too. An empty cohort leaves both values unreadable.
+  : >"$T/gh-pages"
+  GH_SEARCH_CASE=errors run_metrics --dry-run
   gauge prs_14d_reviewed_pct | jq -e '.readable == false'
+  gauge prs_14d_closing_issue_pct | jq -e '.readable == false'
+  [ "$(wc -l <"$T/gh-pages")" -eq 1 ]
+  reviewed_pr 'map(.mergedAt = "2026-10-01T11:59:59Z")'
+  run_metrics --dry-run
+  gauge prs_14d_reviewed_pct | jq -e '.readable == false'
+  gauge prs_14d_closing_issue_pct | jq -e '.readable == false'
+}
+
+@test "S05 first activation second is eligible and a missing approval is red immediately" {
+  metrics_fixture; stub_gh
+  cp "$REAL_DIR/data/rollout.tsv" "$REVAMP_ROLLOUT"
+  local active
+  active="$(rollout_date judge_gate_active)"
+  [ "$active" = 2027-01-04T05:00:00Z ]
+  export REVAMP_TODAY=2027-01-04
+  TODAY="$REVAMP_TODAY"
+  export REVAMP_GAUGES=$'prs_14d_reviewed_pct|S05|pct|up|100\nprs_14d_closing_issue_pct|S05|pct|up|100'
+  reviewed_pr '.[0].mergedAt = "2027-01-04T05:00:00Z"
+    | . + [.[0] + {number: 8, mergedAt: "2027-01-04T04:59:59Z", comments: []}]'
+
+  export REVAMP_NOW_EPOCH
+  REVAMP_NOW_EPOCH="$(jq -n --arg active "$active" '$active | fromdate - 1')"
+  STORY_NOW="$REVAMP_NOW_EPOCH"
+  run story_S05; [ "$status" -eq 2 ]; [[ "$output" == *"review rule is not on yet"* ]]
+  run_metrics --dry-run
+  gauge prs_14d_reviewed_pct | jq -e '.readable == false'
+  gauge prs_14d_closing_issue_pct | jq -e '.readable == false'
+  [ ! -e "$T/gh-search" ]; [ ! -e "$T/gh-views" ]
+
+  REVAMP_NOW_EPOCH="$((REVAMP_NOW_EPOCH + 1))"
+  STORY_NOW="$REVAMP_NOW_EPOCH"
+  run story_S05; [ "$status" -eq 2 ]; [[ "$output" == *"S05 needs 7"* ]]
+  run_metrics --dry-run
+  gauge prs_14d_reviewed_pct | jq -e '.readable == true and .value == 100'
+  gauge prs_14d_closing_issue_pct | jq -e '.readable == true and .value == 100'
+  [ "$(sort -u "$T/gh-views")" = 7 ]
+
+  # A risky change needs a second independent approval.
+  reviewed_pr '.[0] |= (.mergedAt = "2027-01-04T05:00:00Z" | .files = [{path: "hooks/checks/x.sh"}])'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"needs two reviews"* ]]
+  run_metrics --dry-run
+  gauge prs_14d_reviewed_pct | jq -e '.readable == true and .value == 0'
+  gauge prs_14d_closing_issue_pct | jq -e '.readable == true and .value == 100'
 }
 
 @test "collector evidence parity: PR pages over 1 MB in total, from several repos, still read" {

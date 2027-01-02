@@ -43,7 +43,7 @@ GitHub has a per-minute (secondary) limit as well as the hourly budget. Other ag
 ### Merged-PR lists leave out commits
 
 The merged-PR list leaves out `commits`. With it, `gh pr list` asks GitHub for 100 authors of each of 100 commits of each of 100 PRs a page. That is 1,000,000 nodes, over GitHub's 500,000-node limit, so every read failed (#1779).
-The S05 gauges read PR evidence from that list. The story uses small pages and reads each PR separately. Both use [the S05 review rule](STORIES.md#the-s05-review-rule) and look up closed PRs explicitly taken as one commit by a merged train. Both percentages exclude closures marked “not counted”. A full list of changed files that GitHub cut short is unreadable.
+The S05 task and review percentages use the story's `check-merged` command and the same UTC window. One set of judgments per metrics run supplies both percentages. Each excludes bots and closures marked “not counted”. Before activation, with an empty cohort, or when any repo's evidence is unreadable, both percentages are unreadable. The [S05 review rule](STORIES.md#the-s05-review-rule) also covers closed PRs that a merged train explicitly took as one commit.
 
 ### Agent-applied labels prediction (#1633)
 
@@ -226,6 +226,13 @@ reports distinct rate budgets for REST Search and GraphQL. Count retries check
 the Search budget. If Search still refuses the read, both windows skip further
 Search attempts for the rest of the run. A complete count from earlier in the
 run stays available. GraphQL evidence reads use their own budget.
+
+Each `check-merged` invocation has a five-minute limit for one repo, shared by
+search, PR evidence, train reads and local cache I/O. The supervising process
+stops the audit and emits no report if the deadline expires.
+It looks up closed members by the PR numbers in verified train history. Other
+closures do not need to be read. A missing train tip, an unverified first-parent
+boundary or a candidate that cannot be read makes the report unreadable.
 
 ### Repo health history
 

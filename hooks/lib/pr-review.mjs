@@ -1,5 +1,5 @@
 // The S05 review rule (revamp/STORIES.md): the one place that reads and writes PR-REVIEW comments.
-// `ready` guards a merge; story S05 and its gauges run `check` over merged-PR lists.
+// `ready` guards a merge; story S05 and its gauges run `check-merged` over the eligible window.
 // It lives in hooks/lib so sync deploys it beside the pr-merge-review-record hook.
 // People and agents run it as revamp/pr-review.mjs.
 import { execFile, execFileSync } from "node:child_process";
@@ -31,15 +31,15 @@ const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER
        node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve|changes
          --findings FILE [--reviewer MODEL_ID] [--review-id ID] [--base SHA]
        node revamp/pr-review.mjs check OWNER/REPO < merged-pr-list.json
-       node revamp/pr-review.mjs check-merged OWNER/REPO YYYY-MM-DDTHH:MM:SSZ`;
+       node revamp/pr-review.mjs check-merged OWNER/REPO YYYY-MM-DDTHH:MM:SSZ [UNTIL_UTC]`;
 
 const ghOptions = { encoding: "utf8", maxBuffer: 16_000_000, timeout: 60_000 };
 const exec = promisify(execFile);
 const sha = /^[0-9a-f]{40}$/;
 const riskyFile = join(import.meta.dirname, "risky-paths.tsv");
 
-async function gh(args) {
-  return (await exec("gh", args, ghOptions)).stdout;
+async function gh(args, options = ghOptions) {
+  return (await exec("gh", args, options)).stdout;
 }
 
 export function riskyPatterns(repo, file = riskyFile) {
@@ -437,8 +437,7 @@ function parseOptions(args) {
   return options;
 }
 
-// Keep at most six individual PR reads in flight. Each GraphQL page reads only
-// merge metadata, which also identifies a cached judgment without a PR view.
+// Keep at most six individual PR reads in flight.
 async function inBatches(items, read) {
   const results = [];
   for (let start = 0; start < items.length; start += 6) {
@@ -447,39 +446,133 @@ async function inBatches(items, read) {
   return results;
 }
 
+const searchPageSize = 100;
+const searchCap = 1_000;
+const maxSearchRequests = 256;
+const maxMergedPrs = 5_000;
+const searchOptions = { ...ghOptions, maxBuffer: 128_000 };
 const mergedSearch = `query($filter: String!, $endCursor: String) {
-  search(query: $filter, type: ISSUE, first: 15, after: $endCursor) {
+  search(query: $filter, type: ISSUE, first: ${searchPageSize}, after: $endCursor) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number headRefOid mergedAt } }
   }
 }`;
 
-async function listMerged(repo, since) {
-  const pages = JSON.parse(
-    await gh([
-      "api",
-      "graphql",
-      "--paginate",
-      "--slurp",
-      "-f",
-      `query=${mergedSearch}`,
-      "-f",
-      `filter=repo:${repo} is:pr is:merged merged:>=${since}`,
-    ]),
+const utcSecond = (epoch) => new Date(epoch * 1000).toISOString().replace(".000Z", "Z");
+
+function epochSecond(value) {
+  if (typeof value !== "string") return NaN;
+  const epoch = Date.parse(value) / 1000;
+  return Number.isFinite(epoch) && utcSecond(epoch) === value ? epoch : NaN;
+}
+
+const unreadableSearch = (why) => new Error(`Some merged PRs were not read: ${why}`);
+
+function validMergeRow(pr, first, last) {
+  const at = epochSecond(pr?.mergedAt);
+  return (
+    Number.isSafeInteger(pr?.number) &&
+    pr.number > 0 &&
+    typeof pr.headRefOid === "string" &&
+    sha.test(pr.headRefOid) &&
+    at >= first &&
+    at <= last
   );
-  const searches = pages.map(({ data }) => data?.search);
-  const prs = searches.flatMap((search) => search?.nodes ?? []);
+}
+
+function safeNextCursor(pageInfo, more, cursors) {
+  if (pageInfo?.hasNextPage !== more) throw unreadableSearch("inconsistent pagination");
+  const cursor = pageInfo.endCursor;
+  // Remember every cursor in this range and validate it before passing it to gh.
   if (
-    !searches.length ||
-    searches.some((search) => !Array.isArray(search?.nodes) || search.issueCount !== prs.length) ||
-    searches.at(-1).pageInfo?.hasNextPage !== false ||
-    new Set(prs.map((pr) => pr?.number)).size !== prs.length ||
-    prs.some((pr) => !Number.isSafeInteger(pr?.number) || !sha.test(pr.headRefOid) || !(pr.mergedAt >= since))
-  ) {
-    throw new Error("Some merged PRs were not read");
+    cursor != null &&
+    (typeof cursor !== "string" ||
+      !cursor.length ||
+      cursor.length > 512 ||
+      /[\p{Cc}\p{Z}\s]/u.test(cursor) ||
+      cursors.has(cursor))
+  )
+    throw unreadableSearch("invalid or repeated search cursor");
+  if (!more) return null;
+  if (!cursor) throw unreadableSearch("missing search cursor");
+  cursors.add(cursor);
+  return cursor;
+}
+
+async function mergedPage(filter, cursor, expected, readCount) {
+  const args = ["api", "graphql", "-f", `query=${mergedSearch}`, "-f", `filter=${filter}`];
+  if (cursor) args.push("-f", `endCursor=${cursor}`);
+  const response = JSON.parse(await gh(args, searchOptions));
+  if (response?.errors !== undefined && (!Array.isArray(response.errors) || response.errors.length))
+    throw unreadableSearch("GraphQL returned errors");
+
+  const { nodes, issueCount, pageInfo } = response?.data?.search ?? {};
+  if (!Number.isSafeInteger(issueCount) || issueCount < 0 || (expected !== undefined && expected !== issueCount))
+    throw unreadableSearch("invalid or changing search count");
+  if (issueCount > maxMergedPrs) throw unreadableSearch("PR detail budget exceeded");
+  if (!Array.isArray(nodes) || nodes.length !== Math.min(searchPageSize, issueCount - readCount))
+    throw unreadableSearch("missing search rows");
+  return { nodes, issueCount, pageInfo };
+}
+
+async function listMerged(repo, since, until) {
+  const start = epochSecond(since);
+  const end = epochSecond(until);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) throw unreadableSearch("invalid UTC range");
+  if (start > end) return [];
+
+  let requests = 0;
+  const prs = new Map();
+
+  async function readPages(first, last) {
+    const filter = `repo:${repo} is:pr is:merged merged:${utcSecond(first)}..${utcSecond(last)}`;
+    const cursors = new Set();
+    const rows = new Map();
+    let expected;
+    let cursor;
+    do {
+      if (++requests > maxSearchRequests) throw unreadableSearch("search request budget exceeded");
+      const { nodes, issueCount, pageInfo } = await mergedPage(filter, cursor, expected, rows.size);
+      expected = issueCount;
+      for (const pr of nodes) {
+        if (!validMergeRow(pr, first, last) || rows.has(pr.number))
+          throw unreadableSearch("invalid or duplicate search row");
+        rows.set(pr.number, pr);
+      }
+      cursor = safeNextCursor(pageInfo, rows.size < expected, cursors);
+    } while (cursor && expected < searchCap);
+    return { expected, rows };
   }
-  return prs;
+
+  async function readSplit(first, last, expected, sample) {
+    if (first === last) throw unreadableSearch("search cap reached in one second");
+    const middle = first + Math.floor((last - first) / 2);
+    const count = (await readRange(first, middle)) + (await readRange(middle + 1, last));
+    if (count < expected || (expected > searchCap && count !== expected))
+      throw unreadableSearch("split ranges disagree with the search count");
+    for (const [number, pr] of sample) {
+      const found = prs.get(number);
+      if (!found || found.headRefOid !== pr.headRefOid || found.mergedAt !== pr.mergedAt)
+        throw unreadableSearch("split ranges lost or changed a search row");
+    }
+    return count;
+  }
+
+  async function readRange(first, last) {
+    const { expected, rows } = await readPages(first, last);
+    // A total of exactly 1,000 might be capped. Split into disjoint inclusive seconds.
+    if (expected >= searchCap) return readSplit(first, last, expected, rows);
+    for (const [number, pr] of rows) {
+      if (prs.has(number)) throw unreadableSearch("duplicate PR across search ranges");
+      if (prs.size >= maxMergedPrs) throw unreadableSearch("PR detail budget exceeded");
+      prs.set(number, pr);
+    }
+    return rows.size;
+  }
+
+  await readRange(start, end);
+  return [...prs.values()];
 }
 
 function mergedFileCache(repo) {
@@ -682,8 +775,8 @@ async function judgeMerged(items, options, read = (pr) => pr, since) {
   return results.concat(await closedMembers(rows, options, since));
 }
 
-async function checkMerged(repo, since) {
-  const prs = await listMerged(repo, since);
+async function checkMerged(repo, since, until = utcSecond(Math.floor(Date.now() / 1000))) {
+  const prs = await listMerged(repo, since, until);
   const options = { ...rule(repo), fileCache: mergedFileCache(repo) };
   return judgeMerged(
     prs,
@@ -710,8 +803,8 @@ async function main([mode, repo, number, ...rest]) {
   if (mode === "check" && !number) {
     return console.log(JSON.stringify(await judgeMerged(JSON.parse(readFileSync(0, "utf8")), rule(repo))));
   }
-  if (mode === "check-merged" && !rest.length && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(number ?? "")) {
-    return console.log(JSON.stringify(await checkMerged(repo, number)));
+  if (mode === "check-merged" && number && rest.length <= 1) {
+    return console.log(JSON.stringify(await checkMerged(repo, number, rest[0])));
   }
   if (!/^[1-9]\d*$/.test(number ?? "")) throw new Error(usage);
   if (mode === "ready" && !rest.length) return ready(repo, number);

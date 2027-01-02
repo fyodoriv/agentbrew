@@ -94,17 +94,15 @@ esac
 function pages(heads: string[], reportedCount = heads.length) {
   writeFileSync(
     join(dir, "pages"),
-    JSON.stringify(
-      heads.map((oid, index) => ({
-        data: {
-          search: {
-            issueCount: reportedCount,
-            pageInfo: { hasNextPage: index < heads.length - 1, endCursor: String(index) },
-            nodes: [{ number: index + 42, headRefOid: oid, mergedAt: since }],
-          },
+    JSON.stringify({
+      data: {
+        search: {
+          issueCount: reportedCount,
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: heads.map((oid, index) => ({ number: index + 42, headRefOid: oid, mergedAt: since })),
         },
-      })),
-    ),
+      },
+    }),
   );
 }
 
@@ -119,8 +117,8 @@ it("reads small metadata pages, caches files, and reads mutable evidence again",
     { number: 43, review: null },
   ]);
   const search = readFileSync(join(dir, "search"), "utf8");
-  expect(search).toContain("first: 15");
-  expect(search).toContain(`merged:>=${since}`);
+  expect(search).toContain("first: 100");
+  expect(search).toContain(`merged:${since}..`);
   expect(search).not.toContain("statusCheckRollup");
   const views = () => readFileSync(join(dir, "views"), "utf8").trim().split("\n").sort();
   expect(views()).toEqual(["42", "43"]);

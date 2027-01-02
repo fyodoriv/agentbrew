@@ -277,6 +277,14 @@ Review prediction for [#3341](https://github.com/fyodoriv/agentbrew/issues/3341)
 - **Pivot:** A single false readable result, post-stop request or changed exact control sum blocks delivery.
 - **Anchor:** The independent review of [PR #3343](https://github.com/fyodoriv/agentbrew/pull/3343#issuecomment-8301739240).
 
+Threshold precision prediction for [#3341](https://github.com/fyodoriv/agentbrew/issues/3341):
+
+- **Hypothesis:** Store integer job seconds and compare the aggregate before formatting minutes per merge. Rounding each run can hide one second over the threshold.
+- **Measurement:** Run `bats -f 'CI runner minutes' revamp/tests/acceptance-integrity.bats`. Check one second below, at, and above the target and pivot, with cold and warm stores and one or several merges.
+- **Success:** Zero wrong threshold decisions, zero warm job requests for verified rows, and zero reserve breaches.
+- **Pivot:** Block delivery if one threshold decision differs from the exact sum or one rounded legacy row is reused.
+- **Anchor:** The 44,341-second reproduction in the [independent review](https://github.com/fyodoriv/agentbrew/pull/3343#issuecomment-8302002744).
+
 `ci_runner_min_per_merge_7d` is the run time of every job (its `completed_at` minus `started_at`, every attempt) of every completed workflow run created in 7 days, divided by the PRs merged in 7 days. Parallel jobs each count. It replaced `ci_minutes_per_merge_7d` on 2026-12-13 (#1690): that gauge summed each run's wall time, which hides parallel jobs and counts queue waits. Its old PostHog values (415 and 424) are kept under the old name.
 
 The gauge lists the same eight UTC calendar dates for each repository. It verifies each page against the REST count. At 1,000 runs or more it splits the inclusive range into two ranges with no shared second, then checks the combined count and confirms that the children contain every ID from the parent page. The verified count may exceed the parent count only at the observed ceilings of 1,000 and 2,500. A capped second, a missing page, a changed count or a repeated run ID within a repo makes the gauge unreadable. Each scan may issue up to 512 run-list requests and stops at the configured API reserve.

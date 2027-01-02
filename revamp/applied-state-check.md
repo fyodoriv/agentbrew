@@ -90,6 +90,35 @@ treated as equal.
 - **Pivot**: Keep TypeScript for any client with one or more mismatches or an unexplained file mode change.
 - **Anchor**: [#3323](https://github.com/fyodoriv/agentbrew/issues/3323), [#1636](https://github.com/fyodoriv/agentbrew/issues/1636), and [#1649](https://github.com/fyodoriv/agentbrew/issues/1649).
 
+### Run the paired writers
+
+From the repository root with Node dependencies and Rust installed, run:
+
+```bash
+heavy-run cargo build --locked --manifest-path rust/mcp-writer-fixture/Cargo.toml
+heavy-run python3 -I revamp/mcp-writer-parity.py
+```
+
+The harness merges a synthetic Agentfile overlay and calls the real
+`syncWithAdapter` for Claude JSON, Codex TOML, OpenCode JSON, and OpenCode
+JSONC. The Rust fixture writer inserts the same HTTPS server and literal
+headers into an existing file. Each writer runs in its own scratch home.
+Linux uses Landlock ABI 3 or newer, and macOS uses `sandbox-exec`.
+A control must prove that the sandbox refuses an outside write.
+
+The applied-state gate compares the homes. Independent assertions check
+each config against the seed plus the exact server, check modes and links,
+and catch both writers agreeing on the wrong value. Rust must refuse a name
+collision, malformed input, and a symlink at the config or parent path.
+The seed includes TypeScript's stable lock sibling to model a prior sync.
+
+Use `--reference-only` to check the TypeScript side without building Rust.
+This slice covers new HTTPS entries with literal headers. Production sync,
+locking, ownership, conflict handling, and its Codex header receipts stay
+in TypeScript. The harness passes the JSONC path directly to the OpenCode
+adapter. Production config discovery defaults to `opencode.json`.
+The fixture does not invoke any client or contact the server.
+
 ## Limits
 
 - JSONC with trailing commas does not parse, so it shows as a difference,

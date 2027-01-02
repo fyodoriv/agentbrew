@@ -1,0 +1,50 @@
+name: M13 MCP writer parity
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/m13-mcp-writer.yml
+      - .node-version
+      - package.json
+      - package-lock.json
+      - revamp/applied_state_check.py
+      - revamp/mcp-writer-parity.py
+      - rust/mcp-writer-fixture/**
+      - src/agentfile.ts
+      - src/core/codex-config-lock.ts
+      - src/core/json-text-edit.ts
+      - src/mcp/**
+      - src/plugins/file-descriptor-lock.ts
+      - src/revamp/mcp-writer-reference.ts
+      - src/sync/mcp-sync.ts
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: Scratch HTTPS writer parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Check formatting and build the scratch writer
+        working-directory: rust/mcp-writer-fixture
+        run: |
+          cargo fmt --check
+          cargo build --locked
+      - name: Check gate controls and compare the paired writers
+        run: |
+          python3 -I revamp/applied_state_check.py --selftest
+          python3 -I revamp/mcp-writer-parity.py

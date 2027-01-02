@@ -591,7 +591,7 @@ describe("reconciling an adopted duplicate", () => {
 
   afterEach(() => rmSync(packDir, { recursive: true }));
 
-  function exactDuplicateServer(suppliedTags = [userTopic], reportedUpdateId = updatedId) {
+  function exactDuplicateServer(suppliedTags = [userTopic], reportedUpdateId = updatedId, historyLimit = Infinity) {
     const rows = new Map([
       [userId, { content_hash: userId, content: record.content, tags: suppliedTags, superseded: false }],
     ]);
@@ -627,17 +627,23 @@ describe("reconciling an adopted duplicate", () => {
         }
         if (name === "memory_search") {
           if (args.include_superseded === true) {
+            expect(args).toMatchObject({ tags: [`pack:id:${packId}`], tag_match: "all", max_response_chars: 0 });
             const wanted = args.tags as string[];
             const matches = [...rows.values()]
+              .reverse()
               .filter((row) => wanted.every((tag) => row.tags.includes(tag)))
-              .slice(0, Number(args.limit));
+              .slice(0, Math.min(Number(args.limit), historyLimit));
             const records = matches.map(
               (row, index) =>
                 `${index + 1}. ${row.content}\n   Origin: direct\n   Hash: ${row.content_hash}\n` +
                 `   Created: 2026-01-01T00:00:00 [${row.tags.join(", ")}]` +
-                (row.superseded ? "\n   Status: superseded" : "\n   Status: active"),
+                (row.superseded ? "\n   Status: superseded" : "\n   Status: current"),
             );
-            return reply([`Found ${matches.length} memories (mode: semantic)`, ...records].join("\n\n"));
+            return reply(
+              matches.length
+                ? [`Found ${matches.length} memories (mode: semantic)`, ...records].join("\n\n")
+                : "No memories found",
+            );
           }
           const id = String(args.content_hash);
           const row = rows.get(id);
@@ -834,18 +840,11 @@ describe("reconciling an adopted duplicate", () => {
       await reconcileInstalledPack(client, packDir);
     }
     const ledger = readPackLedger(packId);
-    if (!ledger) throw new Error("Missing fixture ledger");
-    expect(ledger.predecessorIds).toHaveLength(5);
-    const ledgerWithStaleIds = {
-      ...ledger,
-      predecessorIds: [userId, "abcde000000000099", ...(ledger.predecessorIds ?? [])],
-    };
-    writePackLedger(ledgerWithStaleIds);
     writes.length = 0;
 
     expect(await uninstallPack(client, packId)).toEqual({ deleted: 6, dryRun: true });
     expect(writes).toEqual([]);
-    expect(readPackLedger(packId)).toEqual(ledgerWithStaleIds);
+    expect(readPackLedger(packId)).toEqual(ledger);
     expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 6, dryRun: false });
     expect([...rows.keys()]).toEqual([userId]);
     expect(readPackLedger(packId)).toBeUndefined();
@@ -898,8 +897,29 @@ describe("reconciling an adopted duplicate", () => {
     expect([...rows.keys()]).toEqual([userId]);
   });
 
-  it("leaves current rows and the ledger when the hidden preview is incomplete", async () => {
+  it("refuses a candidate ID when a multiline topic only imitates record ownership", async () => {
     const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    const ledger = readPackLedger(packId);
+    for (let i = 0; i < 6; i++) {
+      const id = `def000000000000${i}`;
+      rows.set(id, {
+        content_hash: id,
+        content: "Synthetic hidden note.",
+        tags: [`pack:id:${packId}`, i === 0 ? "topic:unowned\npack:record:one" : "pack:record:one"],
+        superseded: true,
+      });
+    }
+    writes.length = 0;
+
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(/ownership/i);
+    expect(writes).toEqual([]);
+    expect(rows.size).toBe(8);
+    expect(readPackLedger(packId)).toEqual(ledger);
+  });
+
+  it("leaves current rows and the ledger when the hidden preview is incomplete", async () => {
+    const { client, rows, writes } = exactDuplicateServer([userTopic], updatedId, 5);
     await reconcileInstalledPack(client, packDir);
     for (let i = 0; i < 6; i++) {
       const id = `def000000000000${i}`;
@@ -922,14 +942,14 @@ describe("reconciling an adopted duplicate", () => {
     expect(readPackLedger(packId)).toEqual(ledger);
   });
 
-  it("keeps the prior install state and predecessor ID when the update reply cannot be verified", async () => {
+  it("keeps the prior install state when the update reply cannot be verified", async () => {
     const { client, rows, writes } = exactDuplicateServer([userTopic], "abcde000000000099");
     await reconcileInstalledPack(client, packDir);
     const prior = readPackLedger(packId);
     writePack("2.0.0", { ...record, content: "Updated fixture note.", revision: 2 });
 
     await expect(reconcileInstalledPack(client, packDir)).rejects.toThrow(/verify/i);
-    expect(readPackLedger(packId)).toEqual({ ...prior, predecessorIds: [adoptedId] });
+    expect(readPackLedger(packId)).toEqual(prior);
 
     writes.length = 0;
     await reconcileInstalledPack(client, packDir);

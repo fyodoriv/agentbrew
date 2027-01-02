@@ -50,6 +50,7 @@ export interface MemoryMcpClient {
   ): Promise<string | undefined>;
   memoryDelete(id: string): Promise<boolean>;
   previewTagDeletion?(tags: string[]): Promise<{ count: number; ids: string[] }>;
+  findPackHistoryIds?(packTag: string, count: number): Promise<string[]>;
   readOwnershipTags?(id: string): Promise<string[]>;
 }
 
@@ -1234,6 +1235,25 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       }
       return { count, ids };
     },
+    async findPackHistoryIds(packTag, count) {
+      const limit = Math.min(count, 100);
+      const result = await post("tools/call", {
+        name: "memory_search",
+        arguments: { tags: [packTag], tag_match: "all", include_superseded: true, limit, max_response_chars: 0 },
+      });
+      const text = toolResultText(result);
+      if (text === "No memories found") return [];
+      const total = Number(/^Found (\d+) memories \(mode: semantic\)\n\n1\. /.exec(text)?.[1]);
+      // The pinned formatter neutralizes client-authored Origin lines. Use
+      // only hashes anchored to a server Origin, then verify ownership by ID.
+      const ids = [...text.matchAll(/\n {3}Origin: [^\r\n]+\n {3}Hash: ([a-f0-9]+)\n {3}Created: /g)].map(
+        (match) => match[1],
+      );
+      if (!Number.isSafeInteger(total) || total > limit || ids.length !== total || new Set(ids).size !== total) {
+        throw new Error("Could not verify the memory history search. Kept the install ledger.");
+      }
+      return ids;
+    },
     async readOwnershipTags(id) {
       if (!/^[a-f0-9]+$/.test(id)) throw new Error("Invalid memory ID in the deletion preview.");
       const result = await post("tools/call", {
@@ -1246,10 +1266,14 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       // complete single-hash response with one server Origin and a strict footer.
       const header = `Found 1 memories (mode: hash) for content hash: '${id}'\n\n1. `;
       const parts = text.split(/\n {3}Origin: [^\n]+\n/g);
-      const footer = /^ {3}Hash: ([a-f0-9]+)\n {3}Created: [0-9T:.+Z-]+(?: \[([^\r\n]+)\])?$/.exec(parts[1] ?? "");
+      const footer = /^ {3}Hash: ([a-f0-9]+)\n {3}Created: [0-9T:.+Z-]+(?: \[([\s\S]+)\])?(?![\s\S])/.exec(
+        parts[1] ?? "",
+      );
       if (!text.startsWith(header) || parts.length !== 2 || footer?.[1] !== id) {
         throw new Error("Could not verify memory ownership by ID. Kept the install ledger.");
       }
+      // The service replaces commas inside individual tags. Line breaks can
+      // be part of a tag and must not turn its suffix into a separate tag.
       return footer[2]?.split(", ") ?? [];
     },
     async memoryDelete(id) {

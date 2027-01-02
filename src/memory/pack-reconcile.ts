@@ -215,7 +215,6 @@ async function applyPackRecordAction(
   packId: string,
   { record, action, sourceTags, desiredTags, fingerprint }: PackRecordWrite,
   remote: PackMemoryRow | undefined,
-  rememberPredecessor: (id: string) => void,
 ): Promise<PackLedgerRecordState | MemoryStoreSimilarError | undefined> {
   if (action.action === "store") return storePackRecord(client, record, sourceTags, fingerprint);
   if (!remote) return undefined;
@@ -223,7 +222,6 @@ async function applyPackRecordAction(
   if (action.action === "noop" || (!versioned && tagsMatch(remote.tags, desiredTags))) {
     return buildPackLedgerRecord(remote.id, record, fingerprint);
   }
-  if (versioned) rememberPredecessor(remote.id);
   let memoryId: string | undefined;
   try {
     memoryId = await client.memoryUpdate(remote.id, record.content, desiredTags, { versioned });
@@ -261,8 +259,8 @@ async function applyPackRecordActions(
   client: MemoryMcpClient,
   pack: ParsedMemoryPack,
   actions: PackReconcileAction[],
+  ledger: PackInstallLedger | undefined,
   existingByKey: Map<string, PackMemoryRow>,
-  { ledger, rememberPredecessor }: { ledger: PackInstallLedger | undefined; rememberPredecessor: (id: string) => void },
 ): Promise<{ records: Record<string, PackLedgerRecordState>; actions: PackReconcileAction[] }> {
   const nextRecords: Record<string, PackLedgerRecordState> = { ...(ledger?.records ?? {}) };
   const applied: PackReconcileAction[] = [];
@@ -289,7 +287,6 @@ async function applyPackRecordActions(
       pack.manifest.id,
       { record, action, sourceTags: tags, desiredTags: desired, fingerprint: fp },
       remote,
-      rememberPredecessor,
     );
     if (nextState instanceof MemoryStoreSimilarError) {
       // Not stored: never map the record to the similar memory in the ledger.
@@ -343,36 +340,21 @@ async function reconcilePack(
     return { packId: pack.manifest.id, actions, applied: false };
   }
 
-  const nextLedger: PackInstallLedger = {
+  const { records: nextRecords, actions: appliedActions } = await applyPackRecordActions(
+    client,
+    pack,
+    actions,
+    ledger,
+    existingByKey,
+  );
+
+  writePackLedger({
     packId: pack.manifest.id,
     version: pack.manifest.version,
     fingerprint: pack.manifest.fingerprint,
     packPath: pack.rootDir,
     installedAt: ledger?.installedAt ?? new Date().toISOString(),
-    records: ledger?.records ?? {},
-  };
-  const predecessors = new Set(packPredecessors(ledger));
-  const { records: nextRecords, actions: appliedActions } = await applyPackRecordActions(
-    client,
-    pack,
-    actions,
-    existingByKey,
-    {
-      ledger,
-      rememberPredecessor(id) {
-        if (predecessors.has(id)) return;
-        predecessors.add(id);
-        // A remote update may commit before its reply arrives. Keep the previous
-        // install metadata and record the ID before trying the update.
-        writePackLedger({ ...(ledger ?? nextLedger), predecessorIds: [...predecessors] });
-      },
-    },
-  );
-
-  writePackLedger({
-    ...nextLedger,
     records: nextRecords,
-    ...(predecessors.size && { predecessorIds: [...predecessors] }),
   });
 
   return { packId: pack.manifest.id, actions: appliedActions, applied: true };
@@ -430,9 +412,27 @@ export async function uninstallPack(
   return options.dryRun || !options.confirm ? remove() : withStoreLock(remove);
 }
 
-function packPredecessors(ledger: PackInstallLedger | undefined): string[] {
-  const ids = ledger?.predecessorIds;
-  return Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && /^[a-f0-9]+$/.test(id)) : [];
+async function findHiddenPackRows(
+  previewTagDeletion: NonNullable<MemoryMcpClient["previewTagDeletion"]>,
+  findPackHistoryIds: MemoryMcpClient["findPackHistoryIds"],
+  packId: string,
+  owned: Map<string, string | undefined>,
+): Promise<string[]> {
+  const packTag = `pack:id:${packId}`;
+  const preview = await previewTagDeletion([packTag]);
+  const ids = new Set([...owned.keys(), ...preview.ids]);
+  if (ids.size < preview.count) {
+    const ledgerKeys = Object.keys(readPackLedger(packId)?.records ?? {});
+    const keys = new Set([...owned.values(), ...ledgerKeys]);
+    await completePackPreview(previewTagDeletion, packTag, keys, preview.count, ids);
+  }
+  if (ids.size < preview.count && findPackHistoryIds) {
+    for (const id of await findPackHistoryIds(packTag, preview.count)) ids.add(id);
+  }
+  if (ids.size !== preview.count) {
+    throw new Error(`Could not verify all pack-tagged rows for ${packId}. Kept the install ledger.`);
+  }
+  return [...ids].filter((id) => !owned.has(id));
 }
 
 async function completePackPreview(
@@ -442,46 +442,13 @@ async function completePackPreview(
   count: number,
   ids: Set<string>,
 ): Promise<void> {
-  // The service shows at most five IDs per preview. Narrow by known record key.
+  // The preview shows five IDs. Known record keys can narrow the preview.
   for (const key of keys) {
     if (ids.size >= count) break;
     if (!key) continue;
-    const preview = await previewTagDeletion([packTag, `pack:record:${key}`]);
-    for (const id of preview.ids) ids.add(id);
+    const recordPreview = await previewTagDeletion([packTag, `pack:record:${key}`]);
+    for (const id of recordPreview.ids) ids.add(id);
   }
-}
-
-async function findHiddenPackRows(
-  {
-    previewTagDeletion,
-    readOwnershipTags,
-  }: Required<Pick<MemoryMcpClient, "previewTagDeletion" | "readOwnershipTags">>,
-  packId: string,
-  owned: Map<string, string | undefined>,
-): Promise<string[]> {
-  const packTag = `pack:id:${packId}`;
-  const preview = await previewTagDeletion([packTag]);
-  const ids = new Set([...owned.keys(), ...preview.ids]);
-  const ledger = readPackLedger(packId);
-  const keys = new Set([...owned.values(), ...Object.keys(ledger?.records ?? {})]);
-  await completePackPreview(previewTagDeletion, packTag, keys, preview.count, ids);
-  const hidden = [...ids].filter((id) => !owned.has(id));
-  for (const id of hidden) {
-    if (!ownedRecordKey({ tags: await readOwnershipTags(id) }, packId)) {
-      throw new Error(`Could not verify pack ownership for ${packId}. Kept the install ledger.`);
-    }
-  }
-  // Ledger IDs are hints. Prior attempts may have left missing or foreign rows.
-  for (const id of packPredecessors(ledger)) {
-    if (ids.size >= preview.count) break;
-    if (ids.has(id) || !ownedRecordKey({ tags: await readOwnershipTags(id) }, packId)) continue;
-    ids.add(id);
-    hidden.push(id);
-  }
-  if (ids.size !== preview.count) {
-    throw new Error(`Could not verify all pack-tagged rows for ${packId}. Kept the install ledger.`);
-  }
-  return hidden;
 }
 
 async function removePackRows(
@@ -499,11 +466,13 @@ async function removePackRows(
     throw new Error(`Pack-tagged rows remain for ${packId} without a record tag. Kept the install ledger.`);
   }
 
-  const hidden = await findHiddenPackRows(
-    { previewTagDeletion: client.previewTagDeletion, readOwnershipTags: client.readOwnershipTags },
-    packId,
-    owned,
-  );
+  const hidden = await findHiddenPackRows(client.previewTagDeletion, client.findPackHistoryIds, packId, owned);
+  for (const id of hidden) {
+    const tags = await client.readOwnershipTags(id);
+    if (!ownedRecordKey({ tags }, packId)) {
+      throw new Error(`Could not verify pack ownership for ${packId}. Kept the install ledger.`);
+    }
+  }
   const ids = [...hidden, ...owned.keys()];
 
   if (options.dryRun || !options.confirm) {

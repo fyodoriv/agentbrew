@@ -6471,7 +6471,7 @@ gh_limit_fixture() { # Refuse Search $1 times and GraphQL ${2:-0} times.
   gh_store_fixture 2
   echo "$1" >"$T/search-refusals"
   echo "${2:-0}" >"$T/graphql-refusals"
-  rm -f "$T/slept" "$T/gh-calls"
+  rm -f "$T/slept" "$T/gh-calls" "$T/gh-budget-calls"
   stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
 case "$1 $2" in
@@ -6485,6 +6485,7 @@ case "$1 $2" in
     if [ "$1" = api ]; then fixture_pr_count; else cat "$FIX/gh-prs.json"; fi ;;
   "run list") cat "$FIX/gh-runs.json" ;;
   "api rate_limit")
+    echo "$4" >>"$FIX/gh-budget-calls"
     case "$4" in
       .resources.search.remaining) echo "${GH_SEARCH_LEFT:-30}" ;;
       .resources.graphql.remaining) echo "${GH_GRAPHQL_LEFT:-3900}" ;;
@@ -6532,23 +6533,37 @@ $(shipped_gauge pr_lead_time_median_h)"
   [ ! -e "$T/slept" ]
 }
 
-@test "merge count gauges: Search and GraphQL refusals use independent budgets" {
-  gh_limit_fixture 99
+independent_limit_fixture() {
+  gh_limit_fixture "$@"
+  export REVAMP_GH_CACHE_TTL=0
   export REVAMP_GAUGES="$(shipped_gauge prs_merged_14d)
 $(shipped_gauge pr_lead_time_median_h)
 $(shipped_gauge prs_merged_7d)"
+}
+sent_gauge_flags() {
+  jq -c '[.batch[] | select(.event == "revamp.gauge") | .properties | [.name, .readable]]' "$FIX/curl.body"
+}
+
+@test "merge count gauges: an empty Search budget leaves GraphQL readable" {
+  independent_limit_fixture 99
   GH_SEARCH_LEFT=0 run_metrics
   [ "$status" -eq 0 ]
-  [ "$(merged_gauges_sent)" = '[false,true,false]' ]
+  [ "$(sent_gauge_flags)" = '[["prs_merged_14d",false],["pr_lead_time_median_h",true],["prs_merged_7d",false]]' ]
   [ "$(grep -c '^api --method$' "$T/gh-calls")" -eq 1 ]
+  [ "$(grep -c '^pr list$' "$T/gh-calls")" -eq 1 ]
+  [ "$(cat "$T/gh-budget-calls")" = '.resources.search.remaining' ]
   [ ! -e "$T/slept" ]
+}
 
-  gh_limit_fixture 1 99
+@test "merge count gauges: an empty GraphQL budget leaves Search retries enabled" {
+  independent_limit_fixture 1 99
   GH_GRAPHQL_LEFT=0 run_metrics
   [ "$status" -eq 0 ]
-  [ "$(merged_gauges_sent)" = '[true,false,true]' ]
+  [ "$(sent_gauge_flags)" = '[["prs_merged_14d",true],["pr_lead_time_median_h",false],["prs_merged_7d",true]]' ]
   [ "$(grep -c '^api --method$' "$T/gh-calls")" -eq 3 ]
   [ "$(grep -c '^pr list$' "$T/gh-calls")" -eq 1 ]
+  [ "$(cat "$T/gh-budget-calls")" = '.resources.search.remaining
+.resources.graphql.remaining' ]
   [ "$(cat "$T/slept")" = 60 ]
 }
 

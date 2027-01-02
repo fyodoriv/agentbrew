@@ -12,6 +12,7 @@ on:
       - 'revamp/hook-false-blocks.sh'
       - 'revamp/hook-block-judge.py'
       - 'revamp/metrics.sh'
+      - 'hooks/lib/pr-review.mjs'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -34,6 +35,8 @@ jobs:
         run: sudo apt-get install -y bats ripgrep jq restic
       - name: Run X09 fixtures
         run: bats --print-output-on-failure -f 'backup retirement|S15 replacement behavior|hook false blocks' revamp/tests/acceptance-integrity.bats
+      - name: Check S05 review evidence
+        run: bats --print-output-on-failure -f '^S05|incomplete search of merged PRs' revamp/tests/acceptance-integrity.bats
       - name: Check merged PR gauges
         run: bats --print-output-on-failure -f 'merge count gauges|GitHub read store|CI runner minutes|S05 gauges read the same rule|PR pages over 1 MB' revamp/tests/acceptance-integrity.bats
       - name: Check merge timestamp gauges

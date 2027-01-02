@@ -86,7 +86,13 @@ test("self-found work gets no owner-ask even with owner metadata or a triaged la
 });
 
 test("checked triage edits the linked issue and does not label its PR", (t) => {
-  for (const pr of [{}, { body: "", closingIssuesReferences: [{ url: issueUrl }] }]) {
+  for (const pr of [
+    {},
+    { body: "```md\nRefs #8\n```\n\n- Part of #7" },
+    { body: "> Example\n\nRefs #7" },
+    { body: "<!-- hidden\nRefs #8\n-->\n\nPart of #7" },
+    { body: "", closingIssuesReferences: [{ url: issueUrl }] },
+  ]) {
     const result = run(t, [...triageArgs, "--apply"], { pr });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.edits, [issueEdit]);
@@ -129,11 +135,39 @@ test("historical, closed, and stale-head PRs receive no label", (t) => {
 });
 
 test("off-scope repos are refused before any GitHub call", (t) => {
-  for (const name of ["example/agentbrew", "fyodoriv/homebrew-tap", "github.example.com/fyodoriv/agentbrew"]) {
+  for (const name of ["example/agentbrew", "fyodoriv/homebrew-tap", "fyodoriv/tasks.md", "github.example.com/fyodoriv/agentbrew"]) {
     const result = run(t, ["owner-ask", name, "42", "--head", head, explicit, "--apply"]);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /outside the four tooling repos/);
     assert.deepEqual(result.calls, []);
+  }
+});
+
+test("all four active tooling repos route edits to their canonical GitHub repository", (t) => {
+  for (const name of [repo, "fyodoriv/dotfiles", "fyodoriv/careerbrew", "tasksmd/tasks.md"]) {
+    const target = `github.com/${name}`;
+    const result = run(t, ["owner-ask", name, "42", "--head", head, explicit, "--apply"], {
+      pr: { url: `https://${target}/pull/42` },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.edits, [["pr", "edit", "42", "-R", target, "--add-label", "owner-ask"]]);
+  }
+});
+
+test("triage ignores references in examples, quotes and comments", (t) => {
+  for (const body of [
+    "```md\nRefs #7\n```",
+    "  ~~~~markdown\n~~~\nPart of #7\n~~~~",
+    "- ```md\n  Refs #7\n  ```",
+    "    Part of #7",
+    "\tRefs #7",
+    "> Part of #7",
+    "> Example\nPart of #7",
+    "Text <!-- hidden\nPart of #7\n-->",
+  ]) {
+    const result = run(t, [...triageArgs, "--apply"], { pr: { body } });
+    assert.notEqual(result.status, 0, body);
+    assert.deepEqual(result.edits, []);
   }
 });
 

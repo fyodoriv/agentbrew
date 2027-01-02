@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 
-const repos = new Set(["fyodoriv/agentbrew", "fyodoriv/dotfiles", "fyodoriv/careerbrew", "fyodoriv/tasks.md"]);
+const repos = new Set(["fyodoriv/agentbrew", "fyodoriv/dotfiles", "fyodoriv/careerbrew", "tasksmd/tasks.md"]);
 const policyDate = Date.parse("2027-01-01T00:00:00Z");
 const number = /^[1-9]\d*$/;
 const usage = `Usage:
@@ -19,8 +19,32 @@ function gh(args, failure) {
 
 function hasIssueLink(pr, issue, url) {
   if (pr.closingIssuesReferences?.some((ref) => ref.url?.toLowerCase() === url)) return true;
-  const references = (pr.body ?? "").matchAll(/^[ \t]*(?:[-*] +)?(?:Part of|Refs) +#([1-9]\d*)\b/gim);
-  return Array.from(references).some(([, linked]) => linked === issue);
+  let fence;
+  let comment = false;
+  let quote = false;
+  for (const line of (pr.body ?? "").split(/\r?\n/)) {
+    if (fence) {
+      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+      if (closing?.startsWith(fence)) fence = undefined;
+      continue;
+    }
+    if (comment) {
+      comment = !line.includes("-->");
+      continue;
+    }
+    if (line.trim() === "") quote = false;
+    if (/^ {0,3}>/.test(line)) quote = true;
+    if (quote) continue;
+    fence = /^ {0,3}(?:(?:[-*+]|\d+[.)]) +)?(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) continue;
+    const prose = line.replace(/<!--.*?-->/g, "");
+    const commentStart = prose.indexOf("<!--");
+    comment = commentStart !== -1;
+    const text = comment ? prose.slice(0, commentStart) : prose;
+    const linked = /^ {0,3}(?:[-*] +)?(?:Part of|Refs) +#([1-9]\d*)\b/i.exec(text)?.[1];
+    if (linked === issue) return true;
+  }
+  return false;
 }
 
 function label(args) {

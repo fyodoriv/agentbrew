@@ -124,7 +124,7 @@ The opt-in [`pr-merge-review-record` hook](../docs/hook-protocol.md#review-recor
 
 The owner decided on 1 January 2027 that agents apply the labels. After the
 one-time setup, the owner has no label maintenance. This workflow covers
-`fyodoriv/agentbrew`, `fyodoriv/dotfiles`, `fyodoriv/careerbrew` and `fyodoriv/tasks.md`.
+`fyodoriv/agentbrew`, `fyodoriv/dotfiles`, `fyodoriv/careerbrew` and `tasksmd/tasks.md`.
 Use it for work in progress. Leave historical work alone.
 
 - **Linked issue.** Read the issue first. Check that it describes the work in
@@ -145,9 +145,10 @@ node revamp/task-labels.mjs owner-ask OWNER/REPO PR --head SHA --explicit-sessio
 ```
 
 The command checks the open PR and, for triage, checks the same-repo link and
-the open issue. The options record what the agent checked. GitHub cannot verify
-the request or the issue review from those options or from a label applied
-with a shared token.
+the open issue. Use a GitHub closing link or a `Part of #N` or `Refs #N` line
+in the PR description prose. The options record what the agent checked.
+GitHub cannot verify the request or the issue review from those options or
+from a label applied with a shared token.
 
 S05 still uses its written task, checks and reviews. D11, its activation date
 and trusted trains follow [the S05 review rule](#the-s05-review-rule). The old

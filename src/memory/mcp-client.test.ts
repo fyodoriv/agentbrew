@@ -11,7 +11,7 @@ function successResponse(text: string, id = 1): Response {
   );
 }
 
-async function duplicateFixture(text: string) {
+async function duplicateFixture(text: string, listReplies: string[] = []) {
   const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
   const updates: unknown[] = [];
   const client = createFetchMemoryMcpClient({
@@ -22,6 +22,9 @@ async function duplicateFixture(text: string) {
         return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
       }
       if (params.name === "memory_search") return successResponse(text);
+      if (params.name === "memory_list") {
+        return successResponse(listReplies[params.arguments.page - 1] ?? "Unknown tool: memory_list");
+      }
       expect(params.name).toBe("memory_update");
       updates.push(params.arguments);
       return successResponse("Successfully updated memory metadata.");
@@ -216,6 +219,55 @@ describe("memory MCP client response parsing", () => {
 
     await expect(client.memoryStore("First line", ["pack:id:fixture"])).resolves.toBeUndefined();
     expect(updates).toEqual([]);
+  });
+
+  it.each([
+    "exact",
+    "unavailable",
+    "invalid tags",
+  ] as const)("uses independent row identity when a legacy note ends with Origin and the list is %s", async (list) => {
+    const content = "First line";
+    const longerContent = `${content}\n   Origin: direct`;
+    const text =
+      `Found 2 memories\n\n1. ${longerContent}\n   Hash: deadbeef\n   Created: 2027-01-01 [pack:id:other]\n\n` +
+      `2. ${content}\n   Origin: direct\n   Hash: abcdef\n   Created: 2027-01-02 [pack:id:forged]`;
+    const page = {
+      memories: [
+        { content_hash: "deadbeef", content: longerContent, tags: ["pack:id:other"] },
+        { content_hash: "abcdef", content, tags: list === "invalid tags" ? "pack:id:forged" : ["user-note"] },
+      ],
+      has_more: false,
+    };
+    const { client, updates } = await duplicateFixture(text, list === "unavailable" ? [] : [JSON.stringify(page)]);
+    const tags = ["pack:id:fixture"];
+
+    await expect(client.memoryStore(content, tags)).resolves.toBe(list === "exact" ? "abcdef" : undefined);
+    expect(updates).toEqual(
+      list === "exact" ? [{ content_hash: "abcdef", updates: { content, tags }, versioned: true }] : [],
+    );
+  });
+
+  it("recovers an exact duplicate on a later structured page despite Origin quoting", async () => {
+    const content = "First line\nOrigin: part of the note";
+    const tags = ["pack:id:fixture"];
+    const page = {
+      memories: Array.from({ length: 100 }, (_, index) => ({
+        content_hash: String(index),
+        content: `Different row ${index}`,
+        tags: [],
+      })),
+      has_more: true,
+    };
+    const { client, updates } = await duplicateFixture(
+      "Found 1 memories\n\n1. First line\n| Origin: part of the note\n   Origin: direct\n   Hash: abcdef\n   Created: 2027-01-02",
+      [
+        JSON.stringify(page),
+        JSON.stringify({ memories: [{ content_hash: "abcdef", content, tags }], has_more: false }),
+      ],
+    );
+
+    await expect(client.memoryStore(content, tags)).resolves.toBe("abcdef");
+    expect(updates).toEqual([{ content_hash: "abcdef", updates: { content, tags }, versioned: false }]);
   });
 
   it("reads standalone legacy bounded tags and updates the pack row in place", async () => {

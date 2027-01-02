@@ -304,6 +304,11 @@ Result on 2026-12-12 (codex-cli 0.174.0, Claude Code 2.1.336): **pivot**. Keep t
 
 A hand check: with a Claude-format `.mcp.json` added next to `mcp.json` (server path from `${CLAUDE_PLUGIN_ROOT}`), Claude Code starts the server. That is a per-agent translation, which is the job the MCP writer already does.
 
+To check the X23 evidence while D8 is open, pass the outcome list from
+`pilot_meta X23` to `pilot_evidence` in `tests/helpers.bash`. A summary that
+starts with `fail` and exits 0 means the evidence is complete and at least
+one operation failed. Missing evidence exits 1 and names the missing outcomes.
+
 ## Upkeep report
 
 `revamp/bin/upkeep-report` is the weekly upkeep table that S03, S04 and S21 read (#1627). `run.sh` and `metrics.sh` add `revamp/bin` to the end of `PATH`, so an `upkeep-report` earlier on `PATH` still wins.

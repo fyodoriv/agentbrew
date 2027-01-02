@@ -6045,8 +6045,15 @@ shipped_gauge() { # name -> its row in the GAUGES list metrics.sh ships
 }
 
 stub_gh_files() { # gh pr list / run list read $T/gh-prs.json and $T/gh-runs.json
+  prepare_gh_merge_timestamps
   stub_gh_prs <<'SH'
-case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; "repo view") echo main ;; *) exit 1 ;; esac
+case "$1 $2" in
+  "pr list") cat "$FIX/gh-prs.json" ;;
+  "api graphql") exec node "$FIX/gh-merge-timestamps.cjs" "$@" ;;
+  "run list") cat "$FIX/gh-runs.json" ;;
+  "repo view") echo main ;;
+  *) exit 1 ;;
+esac
 SH
 }
 
@@ -6206,6 +6213,163 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6.6 and .pivot_met == true'
 }
 
+stub_gh_merge_timestamps() {
+  stub gh <<'SH'
+if [ "$1 $2" != "api graphql" ]; then
+  printf '%s\n' "$1 $2" >>"$FIX/gh-unexpected"
+  echo 'HTTP 502: detailed PR read refused' >&2
+  exit 1
+fi
+exec node "$FIX/gh-merge-timestamps.cjs" "$@"
+SH
+  prepare_gh_merge_timestamps
+}
+
+prepare_gh_merge_timestamps() {
+  cat >"$T/gh-merge-timestamps.cjs" <<'JS'
+const fs = require("node:fs");
+const { FIX, GH_TIMESTAMP_MODE: mode } = process.env;
+const args = Object.fromEntries(process.argv.slice(4).filter(arg => arg.includes("="))
+  .map(arg => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+const fields = args.query?.match(/\.\.\.\s+on\s+PullRequest\s*\{([^}]+)\}/)?.[1]?.trim().split(/\s+/);
+const span = args.search?.match(/^repo:(fixture\/[\w.-]+) is:pr is:merged merged:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2}) sort:created-asc$/);
+const size = Number(args.query?.match(/first:\s*(\d+)/)?.[1]);
+if (fields?.sort().join(",") !== "createdAt,mergedAt,number" || !span || !(size > 0 && size <= 100)) {
+  fs.appendFileSync(FIX + "/gh-unexpected", "query shape\n");
+  process.exit(1);
+}
+const [, repo, from, to] = span;
+const trace = FIX + "/gh-timestamps";
+let offset = args.cursor ? Number(args.cursor.slice(5)) : 0;
+if (mode === "cursor-cycle" && fs.existsSync(trace)) {
+  offset = fs.readFileSync(trace, "utf8").trim().split("\n").length;
+  if (args.cursor !== ["page:1", "page:2", "page:1"][offset - 1]) process.exit(1);
+}
+fs.appendFileSync(trace, [repo, from, to, offset].join(" ") + "\n");
+const rows = JSON.parse(fs.readFileSync(FIX + "/gh-prs.json", "utf8"))
+  .filter(pr => (!pr.repo || pr.repo === repo) && pr.mergedAt.slice(0, 10) >= from && pr.mergedAt.slice(0, 10) <= to);
+const issueCount = Math.min(rows.length, 1000);
+const nodes = rows.slice(offset, Math.min(offset + size, 1000)).map(({ number, createdAt, mergedAt }) =>
+  ({ number, createdAt, mergedAt }));
+const hasNextPage = offset + size < issueCount;
+const pageInfo = { hasNextPage, endCursor: nodes.length ? "page:" + (offset + nodes.length) : null };
+const reply = { data: { search: { issueCount, pageInfo, nodes } } };
+if (mode === "cursor-cycle" && offset === 2) pageInfo.endCursor = "page:1";
+if (mode === "cursor-cycle" && offset === 3) nodes[0].number = 5;
+if (mode === "cursor-newline" && offset === 0) pageInfo.endCursor += "\n";
+if (mode === "short-first" && offset === 0) nodes.pop();
+if (offset > 0) {
+  if (mode === "short") nodes.pop();
+  if (mode === "duplicate") nodes[0] = { ...rows[0], repo: undefined };
+  if (mode === "outside") nodes[0].mergedAt = "2026-11-22T23:59:59Z";
+  if (mode === "bad-date") nodes[0].createdAt = "2026-11-31T00:00:00Z";
+  if (mode === "wrong-count") reply.data.search.issueCount++;
+  if (mode === "repeat-cursor") pageInfo.endCursor = args.cursor;
+  if (mode === "graphql-error") reply.errors = [{ message: "fixture partial response" }];
+  if (mode === "transport") process.exit(1);
+}
+console.log(JSON.stringify(reply));
+JS
+}
+
+read_merge_timestamps() {
+  bash -c 'REVAMP_METRICS_LIB=1; source "$0"; merged_pr_timestamps "$1"' "$REAL_DIR/metrics.sh" "$1"
+}
+
+timestamp_cursor_fixture() {
+  metrics_fixture; stub_gh_merge_timestamps
+  export REVAMP_GH_LIMIT=1
+  jq -n '[range(1; 5) | {repo:"fixture/one", number:., createdAt:"2026-12-06T00:00:00Z", mergedAt:"2026-12-06T01:00:00Z"}]' >"$T/gh-prs.json"
+}
+
+timestamp_effort_hour() {
+  mkdir -p "$T/perf"
+  # One hour in calls that the shared effort filter accepts.
+  jq -nc 'range(4) | {ts:"2026-11-30T13:26:40Z", project:"one", ms:900000}' >"$T/perf/window.jsonl"
+}
+
+@test "merge timestamp reader: reject a nonadjacent cursor repeat before reading again" {
+  timestamp_cursor_fixture
+  GH_TIMESTAMP_MODE=cursor-cycle run read_merge_timestamps 14
+  [ "$status" -eq 1 ]; [ -z "$output" ]
+  [ "$(wc -l <"$T/gh-timestamps")" -eq 3 ]
+}
+
+@test "merge timestamp reader: reject a cursor with a trailing newline before reading again" {
+  timestamp_cursor_fixture
+  GH_TIMESTAMP_MODE=cursor-newline run read_merge_timestamps 14
+  [ "$status" -eq 1 ]; [ -z "$output" ]
+  [ "$(wc -l <"$T/gh-timestamps")" -eq 1 ]
+}
+
+@test "merge timestamp reader: every row survives a capped range and cursor pages across four repos" {
+  metrics_fixture; stub_gh_merge_timestamps
+  export REVAMP_GH_REPOS="fixture/one fixture/two fixture/three fixture/four"
+  jq -n '[
+      (range(1; 702) | {repo:"fixture/one", number:., createdAt:"2026-11-22T22:00:00Z", mergedAt:"2026-11-23T00:00:00Z"}),
+      (range(702; 1102) | {repo:"fixture/one", number:., createdAt:"2026-12-04T22:00:00Z", mergedAt:"2026-12-05T00:00:00Z"}),
+      (["fixture/two", "fixture/three", "fixture/four"][] | {repo:., number:1, createdAt:"2026-12-06T11:00:00Z", mergedAt:"2026-12-06T13:00:00Z"}),
+      {repo:"fixture/two", number:2, createdAt:"2026-11-22T20:00:00Z", mergedAt:"2026-11-22T23:59:59Z"}
+    ]' >"$T/gh-prs.json"
+  read_merge_timestamps 14 >"$T/actual.json"
+  jq -e --slurpfile actual "$T/actual.json" '
+    map(select(.number != 2 or .repo != "fixture/two")) | sort_by(.repo, .number)
+    | . == ($actual[0] | sort_by(.repo, .number)) and length == 1104' "$T/gh-prs.json"
+  [ ! -e "$T/gh-unexpected" ]
+  grep -Eq '^fixture/one .* [1-9][0-9]*$' "$T/gh-timestamps"
+}
+
+@test "merge timestamp reader: the lead-time date and the effort gauge rolling boundaries differ" {
+  metrics_fixture; stub_gh_merge_timestamps
+  export REVAMP_GH_REPOS="fixture/one" TZ=Pacific/Kiritimati
+  jq -n '[
+    {number:1, createdAt:"2026-11-22T23:00:00Z", mergedAt:"2026-11-22T23:59:59Z"},
+    {number:2, createdAt:"2026-11-22T22:00:00Z", mergedAt:"2026-11-23T00:00:00Z"},
+    {number:3, createdAt:"2026-11-30T09:26:39Z", mergedAt:"2026-11-30T13:26:39Z"},
+    {number:4, createdAt:"2026-11-30T07:26:40Z", mergedAt:"2026-11-30T13:26:40Z"},
+    {number:5, createdAt:"2026-12-06T04:00:00Z", mergedAt:"2026-12-06T12:00:00Z"},
+    {number:6, createdAt:"2026-12-07T03:26:40Z", mergedAt:"2026-12-07T13:26:40Z"}
+  ] | map(. + {repo:"fixture/one"})' >"$T/gh-prs.json"
+  timestamp_effort_hour
+  REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)"$'\n'"$(shipped_gauge agent_hours_per_merge_7d)" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge pr_lead_time_median_h | jq -e '.readable and .value == 6'
+  gauge agent_hours_per_merge_7d | jq -e '.readable and .value == 0.5'
+  [ ! -e "$T/gh-unexpected" ]
+}
+
+@test "merge timestamp reader: a capped single day withholds only the affected window" {
+  metrics_fixture; stub_gh_merge_timestamps
+  jq -n '[
+    (range(1; 1001) | {repo:"fixture/one", number:., createdAt:"2026-11-23T00:00:00Z", mergedAt:"2026-11-23T01:00:00Z"}),
+    {repo:"fixture/one", number:1001, createdAt:"2026-12-06T00:00:00Z", mergedAt:"2026-12-06T01:00:00Z"}
+  ]' >"$T/gh-prs.json"
+  timestamp_effort_hour
+  REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)"$'\n'"$(shipped_gauge agent_hours_per_merge_7d)" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge pr_lead_time_median_h | jq -e '.readable == false and (has("value") | not)'
+  gauge agent_hours_per_merge_7d | jq -e '.readable and .value == 1'
+  grep -qx 'fixture/one 2026-11-23 2026-11-23 0' "$T/gh-timestamps"
+  [ ! -e "$T/gh-unexpected" ]
+}
+
+@test "merge timestamp reader: a bad later page makes timestamp evidence unreadable" {
+  metrics_fixture; stub_gh_merge_timestamps
+  jq -n '[range(1; 206) | {repo:"fixture/one", number:., createdAt:"2026-12-06T00:00:00Z", mergedAt:"2026-12-06T01:00:00Z"}]' >"$T/gh-prs.json"
+  timestamp_effort_hour
+  local mode rows
+  rows="$(shipped_gauge pr_lead_time_median_h)"$'\n'"$(shipped_gauge agent_hours_per_merge_7d)"
+  for mode in short duplicate outside bad-date wrong-count repeat-cursor graphql-error transport; do
+    : >"$T/gh-timestamps"
+    GH_TIMESTAMP_MODE="$mode" REVAMP_GAUGES="$rows" run_metrics --dry-run
+    [ "$status" -eq 0 ]
+    gauge pr_lead_time_median_h | jq -e '.readable == false and (has("value") | not)'
+    gauge agent_hours_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
+    grep -Eq '^fixture/one .* [1-9][0-9]*$' "$T/gh-timestamps"
+  done
+  [ ! -e "$T/gh-unexpected" ]
+}
+
 @test "metrics: agent hours per merge joins the exact seven-day windows" {
   metrics_fixture; stub_gh_files
   export REVAMP_GH_REPOS="fixture/agentbrew"
@@ -6220,7 +6384,7 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
     {ts:"2026-12-06T12:00:00Z", project:"agentbrew", ms:1200000, bg:true},
     {ts:"2026-12-06T12:00:00Z", project:"agentbrew", ms:1200000, agent:"Explore"}' >>"$T/perf/2026-12.jsonl"
   jq -n '["2026-11-30T13:26:39Z","2026-11-30T13:26:40Z","2026-12-06T00:00:00Z",
-    "2026-12-07T13:26:40Z"] | map({mergedAt:.})' >"$T/gh-prs.json"
+    "2026-12-07T13:26:40Z"] | to_entries | map({number:(.key + 1), createdAt:"2026-11-30T00:00:00Z", mergedAt:.value})' >"$T/gh-prs.json"
 
   REVAMP_GAUGES="$row" run_metrics --dry-run
   [ "$status" -eq 0 ]
@@ -6229,7 +6393,7 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   echo '[]' >"$T/gh-prs.json"
   REVAMP_GAUGES="$row" run_metrics --dry-run
   gauge agent_hours_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
-  echo '[{"mergedAt":"2026-12-06T00:00:00Z"}]' >"$T/gh-prs.json"
+  echo '[{"number":1,"createdAt":"2026-12-05T00:00:00Z","mergedAt":"2026-12-06T00:00:00Z"}]' >"$T/gh-prs.json"
   rm "$T/perf/2026-12.jsonl"
   REVAMP_GAUGES="$row" run_metrics --dry-run
   gauge agent_hours_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
@@ -6242,7 +6406,7 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   jq -nc '{ts:"2026-11-30T10:00:00Z", project:"agentbrew", ms:1200000},
     {ts:"2026-12-06T12:00:00Z", project:"agentbrew", ev:"turn"},
     {ts:"2026-12-06T12:00:00Z", project:"other", ms:1200000}' >"$T/perf/2026-12.jsonl"
-  echo '[{"mergedAt":"2026-12-06T00:00:00Z"}]' >"$T/gh-prs.json"
+  echo '[{"number":1,"createdAt":"2026-12-05T00:00:00Z","mergedAt":"2026-12-06T00:00:00Z"}]' >"$T/gh-prs.json"
 
   REVAMP_GAUGES="$(shipped_gauge agent_hours_per_merge_7d)" run_metrics --dry-run
   [ "$status" -eq 0 ]
@@ -6288,15 +6452,15 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
     END { for (g in dir) if (seen[g] != 1) { print g ": " (seen[g] + 0) " METRICS.md rows, want 1"; bad = 1 }; exit bad }' "$REAL_DIR/METRICS.md"
 }
 
-@test "health pivot boundaries: an even count of PRs has the mean of the two middle lead times, and a full page is unreadable" {
+@test "health pivot boundaries: an even count of PRs has the mean of the two middle lead times, including a full final timestamp page" {
   metrics_fixture; stub_gh_files
-  jq -n '[{number: 1, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T02:00:00Z"}, {number: 2, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T04:00:00Z"}]
-    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  jq -n '[{number: 1, createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T02:00:00Z"},
+    {number: 2, createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T04:00:00Z"}]' >"$T/gh-prs.json"
   REVAMP_GAUGES='pr_lead_time_median_h|health|hours|down|24' run_metrics --dry-run
   gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 3'
   REVAMP_GH_LIMIT=2 REVAMP_GAUGES='pr_lead_time_median_h|health|hours|down|24
 open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
-  gauge pr_lead_time_median_h | jq -e '.readable == false'
+  gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 3'
   gauge open_prs_older_7d | jq -e '.readable == false'
 }
 
@@ -6364,10 +6528,12 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   metrics_fixture; stub_gh_files
   export REVAMP_GH_REPOS="fixture/one fixture/two fixture/three"
   # each repo page is about 700 KB, so the pages read before the third exceed the 1 MB argument limit
-  jq -n '("x" * 350000) as $b | [range(2) | {number: ., body: $b, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z",
+  jq -n '("x" * 350000) as $b | [range(1; 3) | {number: ., body: $b, createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z",
     closingIssuesReferences: [{number: 3}], comments: [], headRefOid: "abc1234", statusCheckRollup: []}]' >"$T/gh-prs.json"
   REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)" run_metrics --dry-run
   gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 1'
+  bash -c 'REVAMP_METRICS_LIB=1; source "$0"; merged_prs_json 14' "$REAL_DIR/metrics.sh" |
+    jq -e 'length == 6 and all(.[]; (.body | length) == 350000)'
 }
 
 merge_count_fixture() {
@@ -6437,11 +6603,13 @@ SH
 gh_store_fixture() { # n merged PRs in $T/gh-prs.json; gh logs each call to $T/gh-calls; the default 10-minute reuse is on
   metrics_fixture
   unset REVAMP_GH_CACHE_TTL
+  prepare_gh_merge_timestamps
   stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
 case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
   "api --method") fixture_pr_count ;;
+  "api graphql") exec node "$FIX/gh-merge-timestamps.cjs" "$@" ;;
   "run list") cat "$FIX/gh-runs.json" ;;
   "repo view") echo main ;;
   *) exit 1 ;;
@@ -6455,7 +6623,7 @@ pr_lead_time_median_h|health|hours|down|24
 main_ci_success_pct|health|pct|up|95'
 }
 set_prs() { # n -> gh returns n merged PRs, each with a lead time of n hours
-  jq -n --argjson n "$1" '[range($n) | {number: ., body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T0\($n):00:00Z",
+  jq -n --argjson n "$1" '[range(1; $n+1) | {number: ., body: "", createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T0\($n):00:00Z",
     closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []}]' >"$T/gh-prs.json"
 }
 gh_reads() { wc -l <"$T/gh-calls" 2>/dev/null | tr -d ' '; }
@@ -6466,7 +6634,7 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   gh_store_fixture 2
   run_metrics --dry-run
   [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 5 ] # two counts, one PR detail list, the default branch and its CI runs
+  [ "$(gh_reads)" -eq 5 ] # two counts, one timestamp page, the default branch and its CI runs
   local first; first="$(gauge_values)"
   gauge prs_merged_14d | jq -e '.readable == true and .value == 2'
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 100'
@@ -6512,32 +6680,32 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   REVAMP_GH_REPOS="fixture/one fixture/two" run_metrics --dry-run
   [ "$(gh_reads)" -eq 2 ]; gauge pr_lead_time_median_h | jq -e '.value == 3'
   set_prs 4
-  REVAMP_GH_LIMIT=999 run_metrics --dry-run
+  REVAMP_GH_LIMIT=50 run_metrics --dry-run
   [ "$(gh_reads)" -eq 3 ]; gauge pr_lead_time_median_h | jq -e '.value == 4'
   # the same question again is reused
   set_prs 5
-  REVAMP_GH_LIMIT=999 run_metrics --dry-run
+  REVAMP_GH_LIMIT=50 run_metrics --dry-run
   [ "$(gh_reads)" -eq 3 ]; gauge pr_lead_time_median_h | jq -e '.value == 4'
   # a read stamped after "now" is not trusted
-  REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH - 1)) run_metrics --dry-run
+  REVAMP_GH_LIMIT=50 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH - 1)) run_metrics --dry-run
   [ "$(gh_reads)" -eq 4 ]; gauge pr_lead_time_median_h | jq -e '.value == 5'
   # a day later the window starts a day later: a new question, whatever the old files say
   set_prs 6
   for f in "$T"/home/.cache/revamp/gh/*.json; do
     jq --argjson now "$((REVAMP_NOW_EPOCH + 86400 - 5))" '.fetched = $now' "$f" >"$T/p" && mv "$T/p" "$f"
   done
-  REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
+  REVAMP_GH_LIMIT=50 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
   [ "$(gh_reads)" -eq 5 ]; gauge pr_lead_time_median_h | jq -e '.value == 6'
   # a cut-off file, or a file kept for another question, is no answer
   set_prs 7
   for f in "$T"/home/.cache/revamp/gh/*.json; do printf '{"key":' >"$f"; done
-  REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
+  REVAMP_GH_LIMIT=50 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
   [ "$(gh_reads)" -eq 6 ]; gauge pr_lead_time_median_h | jq -e '.value == 7'
   set_prs 8
   for f in "$T"/home/.cache/revamp/gh/*.json; do
     jq '.key = "pr list of another repo"' "$f" >"$T/p" 2>/dev/null && mv "$T/p" "$f" || true
   done
-  REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
+  REVAMP_GH_LIMIT=50 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
   [ "$(gh_reads)" -eq 7 ]; gauge pr_lead_time_median_h | jq -e '.value == 8'
 }
 
@@ -6557,10 +6725,10 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   gauge pr_lead_time_median_h | jq -e '.readable == false'
   [ "$(gh_kept)" -eq 0 ]
   gh_store_fixture 2; export REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)"
-  # a full page may be cut off: unreadable on the first run and on the reused one
-  REVAMP_GH_LIMIT=2 run_metrics --dry-run
+  # A truncated response with a missing row fails even if the cached response is reused.
+  GH_TIMESTAMP_MODE=short-first run_metrics --dry-run
   gauge pr_lead_time_median_h | jq -e '.readable == false'
-  REVAMP_GH_LIMIT=2 run_metrics --dry-run
+  run_metrics --dry-run
   [[ "$output" == *"1 GitHub reads reuse an answer"* ]]
   gauge pr_lead_time_median_h | jq -e '.readable == false'
   rm -rf "$store"
@@ -6593,14 +6761,14 @@ gh_limit_fixture() { # Refuse Search $1 times and GraphQL ${2:-0} times.
   stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
 case "$1 $2" in
-  "pr list"|"api --method")
-    if [ "$1" = api ]; then refusals="$FIX/search-refusals"; else refusals="$FIX/graphql-refusals"; fi
+  "api graphql"|"api --method")
+    if [ "$2" = --method ]; then refusals="$FIX/search-refusals"; else refusals="$FIX/graphql-refusals"; fi
     n="$(cat "$refusals")"
     if [ "$n" -gt 0 ]; then
       echo $((n - 1)) >"$refusals"
       echo "${GH_REFUSAL:-API rate limit exceeded}" >&2; exit 1
     fi
-    if [ "$1" = api ]; then fixture_pr_count; else cat "$FIX/gh-prs.json"; fi ;;
+    if [ "$2" = --method ]; then fixture_pr_count; else exec node "$FIX/gh-merge-timestamps.cjs" "$@"; fi ;;
   "run list") cat "$FIX/gh-runs.json" ;;
   "api rate_limit")
     echo "$4" >>"$FIX/gh-budget-calls"
@@ -6638,7 +6806,7 @@ $(shipped_gauge pr_lead_time_median_h)"
   [ "$(merged_gauges_sent)" = '[false,false,false,false,false]' ]
   [ "$(tr '\n' ' ' <"$T/slept")" = "60 120 240 60 120 240 " ]
   [ "$(grep -c '^api --method$' "$T/gh-calls")" -eq 4 ]
-  [ "$(grep -c '^pr list$' "$T/gh-calls")" -eq 4 ]
+  [ "$(grep -c '^api graphql$' "$T/gh-calls")" -eq 4 ]
   # Empty primary budgets stop both retry sequences.
   gh_limit_fixture 99 99
   GH_SEARCH_LEFT=0 GH_GRAPHQL_LEFT=0 run_metrics
@@ -6668,7 +6836,7 @@ sent_gauge_flags() {
   [ "$status" -eq 0 ]
   [ "$(sent_gauge_flags)" = '[["prs_merged_14d",false],["pr_lead_time_median_h",true],["prs_merged_7d",false]]' ]
   [ "$(grep -c '^api --method$' "$T/gh-calls")" -eq 1 ]
-  [ "$(grep -c '^pr list$' "$T/gh-calls")" -eq 1 ]
+  [ "$(grep -c '^api graphql$' "$T/gh-calls")" -eq 1 ]
   [ "$(cat "$T/gh-budget-calls")" = '.resources.search.remaining' ]
   [ ! -e "$T/slept" ]
 }
@@ -6679,7 +6847,7 @@ sent_gauge_flags() {
   [ "$status" -eq 0 ]
   [ "$(sent_gauge_flags)" = '[["prs_merged_14d",true],["pr_lead_time_median_h",false],["prs_merged_7d",true]]' ]
   [ "$(grep -c '^api --method$' "$T/gh-calls")" -eq 3 ]
-  [ "$(grep -c '^pr list$' "$T/gh-calls")" -eq 1 ]
+  [ "$(grep -c '^api graphql$' "$T/gh-calls")" -eq 1 ]
   [ "$(cat "$T/gh-budget-calls")" = '.resources.search.remaining
 .resources.graphql.remaining' ]
   [ "$(cat "$T/slept")" = 60 ]

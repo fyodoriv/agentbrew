@@ -299,6 +299,93 @@ merged_pr_count() {
 }
 g_prs_merged_14d() { merged_pr_count 14; }
 g_prs_merged_7d() { merged_pr_count 7; }
+
+merge_timestamp_range() { # repo; from and through as UTC midnight epochs; page size
+  local repo="$1" from="$2" through="$3" size="$4"
+  local start end query reply page count more got wanted cursor="" next total=-1 seen=0 middle left right
+  local issued_cursors=$'\n'
+  local refused="${RUN_TMP:+$RUN_TMP/merge-timestamps.refused}"
+  start="$(fmt_epoch "$from" +%F)" && end="$(fmt_epoch "$through" +%F)" || return 1
+  query='query($search: String!, $cursor: String) {
+    search(query: $search, type: ISSUE, first: '"$size"', after: $cursor) {
+      issueCount
+      pageInfo { hasNextPage endCursor }
+      nodes { ... on PullRequest { number createdAt mergedAt } }
+    }
+  }'
+  while :; do
+    local args=(api graphql -f "query=$query" -f "search=repo:$repo is:pr is:merged merged:$start..$end sort:created-asc")
+    [ -z "$cursor" ] || args+=(-f "cursor=$cursor")
+    reply="$(ghq_patient graphql "${args[@]}")" \
+      || { [ $? != 2 ] || [ -z "$refused" ] || : >"$refused"; return 1; }
+    page="$(jq -cse '
+      def whole: type == "number" and . >= 0 and . <= 2147483647 and . == floor;
+      def valid_cursor: type == "string" and length > 0
+        and (explode | all(. >= 32 and (. < 127 or . > 159)));
+      select(length == 1) | .[0] | select(type == "object" and ((has("errors") | not) or .errors == []))
+      | .data.search | select((.issueCount | whole) and (.nodes | type == "array")
+          and (.pageInfo.hasNextPage | type == "boolean")
+          and (.pageInfo.endCursor == null or (.pageInfo.endCursor | valid_cursor)))
+    ' <<<"$reply")" || return 1
+    IFS=$'\t' read -r count more got < <(jq -r '[.issueCount, .pageInfo.hasNextPage, (.nodes | length)] | @tsv' <<<"$page") || return 1
+    if [ "$seen" -eq 0 ]; then
+      total="$count"
+      # Search exposes at most 1,000 results. Even an apparent total of exactly
+      # 1,000 can be capped. Split at midnight; no date belongs to both children.
+      if [ "$total" -ge 1000 ]; then
+        [ "$from" -lt "$through" ] || return 1
+        middle=$(( ((from + through) / 2 / 86400) * 86400 ))
+        left="$(merge_timestamp_range "$repo" "$from" "$middle" "$size")" || return 1
+        right="$(merge_timestamp_range "$repo" "$((middle + 86400))" "$through" "$size")" || return 1
+        printf '%s\n%s\n' "$left" "$right" | jq -cse --argjson total "$total" '
+          add | select(if $total == 1000 then length >= $total else length == $total end)'
+        return
+      fi
+    fi
+    [ "$count" -eq "$total" ] || return 1
+
+    wanted=$((total - seen))
+    [ "$wanted" -le "$size" ] || wanted="$size"
+    [ "$got" -eq "$wanted" ] || return 1
+    seen=$((seen + got))
+    if [ "$seen" -eq "$total" ]; then
+      [ "$more" = false ] || return 1
+    else
+      [ "$more" = true ] || return 1
+      next="$(jq -r '.pageInfo.endCursor // empty' <<<"$page")" || return 1
+      # Validation above leaves newline as a safe separator within this range.
+      [ -n "$next" ] && [[ "$issued_cursors" != *$'\n'"$next"$'\n'* ]] || return 1
+      issued_cursors+="$next"$'\n'
+    fi
+
+    jq -ce --arg repo "$repo" --arg start "$start" --arg end "$end" '
+      def utc: . as $stamp | (try (fromdateiso8601 | todateiso8601) catch null) == $stamp and type == "string";
+      .nodes | select(all(.[];
+        (.number | type == "number" and . > 0 and . <= 2147483647 and . == floor)
+        and (.createdAt | utc) and (.mergedAt | utc) and .createdAt <= .mergedAt
+        and (.mergedAt[:10] | . >= $start and . <= $end)))
+      | map({$repo, number, createdAt, mergedAt})
+    ' <<<"$page" || return 1
+    [ "$more" = true ] || return 0
+    cursor="$next"
+  done
+}
+
+merged_pr_timestamps() {
+  local repo pages through=$((NOW_EPOCH / 86400 * 86400)) size=100
+  local refused="${RUN_TMP:+$RUN_TMP/merge-timestamps.refused}"
+  # Both windows use the same GraphQL quota. Keep a refusal for this run.
+  [ -z "$refused" ] || [ ! -e "$refused" ] || return 1
+  [[ "$GH_LIMIT" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$GH_LIMIT" -lt "$size" ] && size="$GH_LIMIT"
+  pages="$(
+    for repo in "${GH_REPOS[@]}"; do
+      merge_timestamp_range "$repo" "$((through - $1 * 86400))" "$through" "$size" || exit 1
+    done
+  )" || return 1
+  # Collect only after every range succeeds, and reject duplicates across pages.
+  jq -cse 'add | select(type == "array" and length == (unique_by(.repo, .number) | length))' <<<"$pages"
+}
+
 # Both percentages come from one complete S05 judgment per repo and metrics run.
 s05_percentages() {
   local active window since until repo rows all='[]'
@@ -334,10 +421,11 @@ s05_pct() { # task|review
 g_prs_14d_closing_issue_pct() { s05_pct task; }
 g_prs_14d_reviewed_pct() { s05_pct review; }
 g_pr_lead_time_median_h() {
-  local v
-  v="$(merged_prs_json 14 | jq -e 'if length == 0 then error("none") else
+  local prs v
+  prs="$(merged_pr_timestamps 14)" || return 1
+  v="$(jq -e 'if length == 0 then error("none") else
     [.[] | ((.mergedAt | fromdate) - (.createdAt | fromdate)) / 3600] | sort
-    | if length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end end')" || return 1
+    | if length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end end' <<<"$prs")" || return 1
   dec1 "$v"
 }
 tree_files() { # repo [path] -> tracked file names at GIT_REF, or fails when git cannot read them
@@ -729,7 +817,7 @@ g_ci_runner_min_per_merge_7d() {
 }
 g_agent_hours_per_merge_7d() {
   local prs merges hours since=$((NOW_EPOCH - 7 * 86400))
-  prs="$(merged_prs_json 7)" || return 1
+  prs="$(merged_pr_timestamps 7)" || return 1
   merges="$(jq -er --argjson since "$since" --argjson now "$NOW_EPOCH" "$PERF_ROWS_JQ"'
     [.[] | (.mergedAt | utc_seconds) | select(. >= $since and . < $now)] | length | select(. > 0)' <<<"$prs")" || return 1
   hours="$(set -o pipefail; perf_rows | jq -en --argjson since "$since" --argjson now "$NOW_EPOCH" \

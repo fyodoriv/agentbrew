@@ -39,3 +39,8 @@ jobs:
         run: bats --print-output-on-failure -f '^S05|incomplete search of merged PRs' revamp/tests/acceptance-integrity.bats
       - name: Check merged PR gauges
         run: bats --print-output-on-failure -f 'merge count gauges|GitHub read store|CI runner minutes|S05 gauges read the same rule|PR pages over 1 MB' revamp/tests/acceptance-integrity.bats
+      - name: Check merge timestamp gauges
+        run: >-
+          bats --print-output-on-failure
+          -f '^(merge timestamp reader:|metrics: agent hours per merge |health pivot boundaries: an even count of PRs )'
+          revamp/tests/acceptance-integrity.bats

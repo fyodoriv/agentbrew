@@ -774,15 +774,19 @@ runner_range() {
     ' <<<"$response")" || return 1
     if [ "$page" -eq 1 ]; then
       total="$count"
-      # GitHub may cap even the reported count at 1,000. Its inclusive UTC
-      # range cannot distinguish runs created in the same second.
+      # A list can stop at 1,000 rows. An inclusive UTC range cannot
+      # distinguish runs created in the same second.
       if [ "$total" -ge 1000 ]; then
         [ "$from" -lt "$through" ] || return 1
         mid=$(((from + through) / 2))
         before="$listed"
         runner_range "$repo" "$from" "$mid" && runner_range "$repo" "$((mid + 1))" "$through" || return 1
         got=$((listed - before))
-        if [ "$total" -eq 1000 ]; then [ "$got" -ge "$total" ]; else [ "$got" -eq "$total" ]; fi
+        # A reported count at either observed ceiling is a lower bound.
+        case "$total" in
+          1000|2500) [ "$got" -ge "$total" ] ;;
+          *) [ "$got" -eq "$total" ] ;;
+        esac
         return
       fi
     fi

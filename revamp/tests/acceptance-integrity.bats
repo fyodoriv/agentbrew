@@ -6118,6 +6118,11 @@ case "$1 $2" in
             elif $fault == "duplicate" then .workflow_runs[0].id = $all[0].id
             elif $fault == "count" then .total_count += 1
             else . end
+          else . end
+        | if .total_count > 2500 then
+            if $fault == "cap-2500" then .total_count = 2500
+            elif $fault == "wrong-2499" then .total_count = 2499
+            else . end
           else . end' "$FIX/gh-runs.json" | jq -c "${12}"
       ;;
     *) exit 1 ;;
@@ -6246,6 +6251,26 @@ busy_runner_fixture() {
   run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 1251'
   [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 2501 ]
+  [ ! -e "$T/job-reads" ]
+}
+
+@test "CI runner minutes: a reported count of 2,500 can hide more runs across nested splits" {
+  busy_runner_fixture
+  jq '[range(3407) | {databaseId: (. + 1), status: "completed", attempt: 1,
+    created_at: ("2026-11-30T" + (if . < 600 then "00:00:00" elif . < 1109 then "03:00:00"
+      elif . < 1925 then "06:00:00" elif . < 2717 then "12:00:00" else "18:00:00" end) + "Z")}]
+    + [.[] | select(.repo == "fixture/two")]' "$T/gh-runs.json" >"$T/nested-runs.json"
+  mv "$T/nested-runs.json" "$T/gh-runs.json"
+  awk 'BEGIN { for (i = 2501; i <= 3407; i++) printf "fixture/one\t%d\t1\t1.00\n", i }' >>"$REVAMP_RUNNER_STORE"
+
+  GH_RUN_FAULT=cap-2500 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 1704.5'
+  [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 3408 ]
+  [ ! -e "$T/job-reads" ]
+
+  GH_RUN_FAULT=wrong-2499 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 3408 ]
   [ ! -e "$T/job-reads" ]
 }
 

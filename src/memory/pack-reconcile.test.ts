@@ -65,7 +65,7 @@ function mockClient(rows: Array<{ id: string; content: string; tags: string[] }>
       }
       return id;
     }),
-    previewTagDeletion: vi.fn(async (tags) => {
+    previewTagDeletion: vi.fn<NonNullable<MemoryMcpClient["previewTagDeletion"]>>(async (tags) => {
       const ids = [...store.values()].filter((row) => tags.every((tag) => row.tags.includes(tag))).map((row) => row.id);
       return { count: ids.length, ids: ids.slice(0, 5) };
     }),
@@ -620,6 +620,7 @@ describe("reconciling an adopted duplicate", () => {
           const wanted = args.tags as string[];
           expect(wanted[0]).toBe(`pack:id:${packId}`);
           const hashes = [...rows.values()]
+            .reverse()
             .filter((row) => wanted.every((tag) => row.tags.includes(tag)))
             .map((row) => row.content_hash);
           return reply(tagDeletionPreview(hashes));
@@ -652,10 +653,10 @@ describe("reconciling an adopted duplicate", () => {
             row.tags = tags;
             return reply(`Successfully updated memory metadata for hash ${id}.`);
           }
-          const targetId = id === userId ? adoptedId : updatedId;
+          const targetId = id === userId ? adoptedId : `abcde${String(rows.size + 1).padStart(12, "0")}`;
           row.superseded = true;
           rows.set(targetId, { content_hash: targetId, content: updates.content, tags, superseded: false });
-          const reportedId = id === userId ? adoptedId : reportedUpdateId;
+          const reportedId = id === adoptedId ? reportedUpdateId : targetId;
           return reply(`Versioned update successful. New hash: ${reportedId}, parent hash: ${id}.`);
         }
         if (name === "memory_delete") {
@@ -810,6 +811,36 @@ describe("reconciling an adopted duplicate", () => {
 
     expect([...rows.keys()]).toEqual([userId]);
     expect(readPackLedger(packId)).toBeUndefined();
+  });
+
+  it("verifies and removes all six versions after five body edits of the same key", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    for (let revision = 2; revision <= 6; revision++) {
+      writePack(`${revision}.0.0`, { ...record, content: `Changed note ${revision}.`, revision });
+      await reconcileInstalledPack(client, packDir);
+    }
+    const ledger = readPackLedger(packId);
+    if (!ledger) throw new Error("Missing fixture ledger");
+    writes.length = 0;
+
+    expect(await uninstallPack(client, packId)).toEqual({ deleted: 6, dryRun: true });
+    expect(writes).toEqual([]);
+    expect(readPackLedger(packId)).toEqual(ledger);
+    expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 6, dryRun: false });
+    expect([...rows.keys()]).toEqual([userId]);
+    expect(readPackLedger(packId)).toBeUndefined();
+  });
+
+  it("verifies hidden ownership when a supported topic tag contains brackets", async () => {
+    const { client, rows } = exactDuplicateServer(["topic:[fixture]"]);
+    await reconcileInstalledPack(client, packDir);
+    writePack("2.0.0", { ...record, content: "Second fixture note.", revision: 2 });
+    await reconcileInstalledPack(client, packDir);
+
+    expect(rows.get(adoptedId)?.tags).toContain("topic:[fixture]");
+    expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 2, dryRun: false });
+    expect([...rows.keys()]).toEqual([userId]);
   });
 
   it("leaves current rows and the ledger when the hidden preview is incomplete", async () => {

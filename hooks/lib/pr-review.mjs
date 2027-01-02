@@ -2,6 +2,7 @@
 // `ready` guards a merge; story S05 and its gauges run `check-merged` over the eligible window.
 // It lives in hooks/lib so sync deploys it beside the pr-merge-review-record hook.
 // People and agents run it as revamp/pr-review.mjs.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -38,8 +39,26 @@ const exec = promisify(execFile);
 const sha = /^[0-9a-f]{40}$/;
 const riskyFile = join(import.meta.dirname, "risky-paths.tsv");
 
+// The deadline belongs to one check-merged invocation and its async reads.
+const auditBudget = new AsyncLocalStorage();
+const auditTimeoutMs = 300_000;
+
+function currentAuditBudget() {
+  const budget = auditBudget.getStore();
+  if (budget && (budget.signal.aborted || performance.now() >= budget.deadline)) {
+    throw new Error("check-merged exceeded its five-minute limit");
+  }
+  return budget;
+}
+
 async function gh(args, options = ghOptions) {
-  return (await exec("gh", args, options)).stdout;
+  const budget = currentAuditBudget();
+  try {
+    const config = budget ? { ...options, signal: budget.signal, killSignal: "SIGKILL" } : options;
+    return (await exec("gh", args, config)).stdout;
+  } finally {
+    if (budget) currentAuditBudget();
+  }
 }
 
 export function riskyPatterns(repo, file = riskyFile) {
@@ -626,7 +645,11 @@ async function trainHistory(repo, pr) {
   // Only the train's first-parent history can name a take or repair a member.
   const taken = new Set();
   const mainline = [];
+  const visited = new Set();
   for (let commit = members.get(head); commit; commit = members.get(commit.parent)) {
+    currentAuditBudget();
+    if (visited.has(commit.oid)) throw new Error(`#${pr.number}: train history contains a first-parent cycle`);
+    visited.add(commit.oid);
     mainline.push(commit);
     if (commit.count !== "1") continue;
     const match = /^Take pull request #([1-9]\d*) as one commit(?: into train .+)?$/.exec(commit.subject);
@@ -685,46 +708,32 @@ function memberChecks(runs, trains) {
   return null;
 }
 
-async function closedMembers(rows, options, since) {
-  const taken = new Set(rows.flatMap((row) => [...(row.taken ?? [])]));
-  const closed = new Map();
-  if (since && rows.some((row) => row.members)) {
-    const list = JSON.parse(
-      await gh([
-        "pr",
-        "list",
-        "--repo",
-        options.repo,
-        "--state",
-        "closed",
-        "--search",
-        `is:unmerged closed:>=${since}`,
-        "--limit",
-        "1000",
-        "--json",
-        "number,headRefOid",
-      ]),
-    );
-    if (list.length === 1000) throw new Error("Closed PR list may be incomplete");
-    for (const pr of list) closed.set(pr.number, pr.headRefOid);
-  }
-  for (const number of taken) if (!closed.has(number)) closed.set(number, null);
-  for (const row of rows) closed.delete(row.result.number);
-  return inBatches([...closed], async ([number, expected]) => {
+const closureFields = "state,mergedAt";
+
+async function closedMembers(rows, options) {
+  const candidates = new Set(rows.flatMap((row) => [...(row.taken ?? [])]));
+  for (const row of rows) candidates.delete(row.result.number);
+  return inBatches([...candidates], async (number) => {
     const skipped = { number, notCounted: true, task: null, review: null, checks: null };
-    if (!taken.has(number)) return skipped;
-    const pr = await view(options.repo, number, `${prFields},state,mergedAt`);
+    const candidate = await view(options.repo, number, `number,headRefOid,${closureFields}`);
     if (
-      pr.number !== number ||
-      pr.state !== "CLOSED" ||
-      pr.mergedAt ||
-      pr.author?.is_bot ||
-      !sha.test(pr.headRefOid) ||
-      (expected && expected !== pr.headRefOid) ||
-      checkProblem(pr) ||
-      (await riskAwareReview(pr, options))
+      candidate?.number !== number ||
+      typeof candidate.headRefOid !== "string" ||
+      !sha.test(candidate.headRefOid) ||
+      !["OPEN", "CLOSED", "MERGED"].includes(candidate.state) ||
+      (candidate.state === "MERGED" ? !Number.isFinite(epochSecond(candidate.mergedAt)) : candidate.mergedAt !== null)
     )
-      return skipped;
+      throw new Error(`#${number}: unreadable train candidate metadata`);
+    if (candidate.state !== "CLOSED") return skipped;
+    const pr = await view(options.repo, number, `${prFields},${closureFields}`);
+    if (
+      pr?.number !== number ||
+      pr.headRefOid !== candidate.headRefOid ||
+      pr.state !== candidate.state ||
+      pr.mergedAt !== candidate.mergedAt
+    )
+      throw new Error(`#${number}: train candidate changed during the read`);
+    if (pr.author?.is_bot || checkProblem(pr) || (await riskAwareReview(pr, options))) return skipped;
     return {
       number,
       bot: false,
@@ -736,7 +745,7 @@ async function closedMembers(rows, options, since) {
 }
 
 // Only reports share checks. Reuse the gauge's file reads within this report.
-async function judgeMerged(items, options, read = (pr) => pr, since) {
+async function judgeMerged(items, options, read = (pr) => pr) {
   if (!options.fileCache) {
     const files = new Map();
     const key = (pr) => `${pr.number}:${pr.headRefOid}`;
@@ -772,7 +781,7 @@ async function judgeMerged(items, options, read = (pr) => pr, since) {
       !members && result.review && Number.isFinite(pr.approvedAt) && (await repaired(pr, matches, options));
     return { ...result, checks, review: covered ? null : result.review };
   });
-  return results.concat(await closedMembers(rows, options, since));
+  return results.concat(await closedMembers(rows, options));
 }
 
 async function checkMerged(repo, since, until = utcSecond(Math.floor(Date.now() / 1000))) {
@@ -787,7 +796,6 @@ async function checkMerged(repo, since, until = utcSecond(Math.floor(Date.now() 
         throw new Error(`#${number}: merged head changed during the read`);
       return { ...pr, mergedAt };
     },
-    since,
   );
 }
 
@@ -804,7 +812,13 @@ async function main([mode, repo, number, ...rest]) {
     return console.log(JSON.stringify(await judgeMerged(JSON.parse(readFileSync(0, "utf8")), rule(repo))));
   }
   if (mode === "check-merged" && number && rest.length <= 1) {
-    return console.log(JSON.stringify(await checkMerged(repo, number, rest[0])));
+    const deadline = performance.now() + auditTimeoutMs;
+    const signal = AbortSignal.timeout(auditTimeoutMs);
+    return auditBudget.run({ deadline, signal }, async () => {
+      const report = JSON.stringify(await checkMerged(repo, number, rest[0]));
+      currentAuditBudget();
+      console.log(report);
+    });
   }
   if (!/^[1-9]\d*$/.test(number ?? "")) throw new Error(usage);
   if (mode === "ready" && !rest.length) return ready(repo, number);

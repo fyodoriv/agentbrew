@@ -41,6 +41,7 @@ function run(args: string[], input?: string, entry = script, ids: Record<string,
   return spawnSync(process.execPath, [entry, ...args], {
     encoding: "utf8",
     input,
+    timeout: 10_000,
     env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, OSS_READINESS_INTERNAL_PATTERN: "made-up-private-name", ...ids },
   });
 }
@@ -59,10 +60,19 @@ cd "$(dirname "$0")"
 case "$1 $2" in
 'pr view')
   echo "$*" >>fields
+  if [ -e slow-audit ]; then sleep 1.25; fi
+  if [ -e "fail-pr-$3" ]; then echo 'API rate limit exceeded' >&2; exit 1; fi
+  case "$*" in
+    *'--json number,headRefOid,state,mergedAt')
+      if [ -e "pr-$3-meta" ]; then cat "pr-$3-meta"; exit; fi ;;
+  esac
   if [ -e moved ] && [ -e seen ]; then cat moved; elif [ -e "pr-$3" ]; then cat "pr-$3"; else cat pr; fi
   printf '%s\\n' "$3" >>views; : >seen ;;
-'api graphql') printf '%s\\n' "$@" >search; cat pages ;;
-'pr list') cat closed 2>/dev/null || echo '[]' ;;
+'api graphql')
+  printf '%s\\n' "$@" >search
+  if [ -e slow-audit ]; then sleep 1.25; fi
+  cat pages ;;
+'pr list') : >closures; cat closed 2>/dev/null || echo '[]' ;;
 'api repos/${repo}/issues/7') cat issue 2>/dev/null || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;
 'api repos/${repo}') echo '{"default_branch":"main"}' ;;
 'api repos/${repo}/compare/${base}...main?per_page=1') cat default-compare ;;
@@ -484,8 +494,8 @@ it("uses the newest green run per workflow and check in either train order", () 
 
 const tip = "c".repeat(40);
 const take = "Take pull request #44 as one commit into train example";
-function oneCommit(over = {}, subject = take) {
-  trainFixture();
+function oneCommit(over = {}, subject = take, train = {}) {
+  trainFixture({}, train);
   answer({ number: 44, state: "CLOSED", mergedAt: null, ...over }, "pr-44");
   writeFileSync(join(dir, "closed"), JSON.stringify([{ number: 44, headRefOid: head }]));
   writeFileSync(join(dir, "train-commits"), `${tip}\t${base}\t1\t${subject}\n`);
@@ -504,6 +514,27 @@ it("counts a closed one-commit member exactly once with its own green checks and
   const expected = { number: 44, checks: null, review: null, task: null };
   expect(JSON.parse(merged().stdout)).toMatchObject([{ number: 42 }, { number: 43 }, expected]);
   expect(gaugeRows()).toMatchObject([{ number: 42 }, { number: 43 }, expected]);
+});
+
+it.each([
+  take,
+  `Example: ${take}`,
+])("reports a missing train approval after 1,000 unrelated closures (%s)", (subject) => {
+  oneCommit({}, subject, { comments: [] });
+  writeFileSync(
+    join(dir, "closed"),
+    JSON.stringify(Array.from({ length: 1_000 }, (_, index) => ({ number: index + 100, headRefOid: head }))),
+  );
+  const result = merged();
+  expect(result.status, result.stderr).toBe(0);
+  const rows = JSON.parse(result.stdout);
+  expect(rows.map(({ number }: { number: number }) => number)).toEqual(subject === take ? [42, 43, 44] : [42, 43]);
+  expect(rows[1]).toMatchObject({ checks: null, task: null, review: expect.any(String) });
+  if (subject === take) expect(rows[2]).toEqual({ number: 44, bot: false, checks: null, task: null, review: null });
+  expect(existsSync(join(dir, "closures"))).toBe(false);
+  expect(new Set(readFileSync(join(dir, "views"), "utf8").trim().split("\n"))).toEqual(
+    new Set(subject === take ? ["42", "43", "44"] : ["42", "43"]),
+  );
 });
 
 it.each([
@@ -534,9 +565,96 @@ it("counts a risky one-commit member only after two distinct approvals", () => {
 
 it("does not count an unmarked closure or a marker embedded in prose", () => {
   oneCommit({}, `Example: ${take}`);
-  expect(JSON.parse(merged().stdout)[2]).toMatchObject({ number: 44, notCounted: true });
+  expect(JSON.parse(merged().stdout)).toHaveLength(2);
   expect(gaugeRows()).toHaveLength(2);
+  expect(readFileSync(join(dir, "views"), "utf8").trim().split("\n")).not.toContain("44");
+  expect(existsSync(join(dir, "closures"))).toBe(false);
 });
+
+it.each([
+  { state: "OPEN", mergedAt: null },
+  { state: "MERGED", mergedAt: since },
+  { state: "CLOSED", mergedAt: null, author: { login: "automation", is_bot: true } },
+])("keeps an ineligible train candidate visible as not counted (%j)", (over) => {
+  oneCommit(over);
+  const result = merged();
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)[2]).toEqual({
+    number: 44,
+    notCounted: true,
+    checks: null,
+    review: null,
+    task: null,
+  });
+  if (over.state !== "CLOSED") {
+    expect(readFileSync(join(dir, "fields"), "utf8")).not.toMatch(/pr view 44 .*statusCheckRollup/);
+  }
+});
+
+it.each([
+  { number: 45 },
+  { headRefOid: "invalid" },
+  { state: "UNKNOWN" },
+  { mergedAt: "yesterday" },
+])("fails the audit for unreadable train candidate metadata (%j)", (over) => {
+  oneCommit();
+  answer({ number: 44, state: "CLOSED", mergedAt: null, ...over }, "pr-44-meta");
+  const result = merged();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("#44: unreadable train candidate metadata");
+  expect(result.stdout).toBe("");
+  expect(readFileSync(join(dir, "fields"), "utf8")).not.toMatch(/pr view 44 .*statusCheckRollup/);
+});
+
+it.each([
+  { headRefOid: base },
+  { state: "OPEN" },
+  { number: 45 },
+])("fails the audit when the train candidate changes between reads (%j)", (over) => {
+  oneCommit(over);
+  answer({ number: 44, state: "CLOSED", mergedAt: null }, "pr-44-meta");
+  const result = merged();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("#44: train candidate changed during the read");
+  expect(result.stdout).toBe("");
+});
+
+it("fails the audit when a train candidate lookup fails", () => {
+  oneCommit();
+  writeFileSync(join(dir, "fail-pr-44"), "");
+  const result = merged();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("API rate limit exceeded");
+  expect(result.stdout).toBe("");
+});
+
+it("fails the audit on a cyclic first-parent train history", () => {
+  oneCommit();
+  writeFileSync(join(dir, "train-commits"), `${tip}\t${base}\t1\t${take}\n${base}\t${tip}\t1\tfix: cycle\n`);
+  const result = merged();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("#43: train history contains a first-parent cycle");
+  expect(result.stdout).toBe("");
+});
+
+it("shares a deadline across search and evidence reads without imposing it on ready", () => {
+  pages([head]);
+  writeFileSync(join(dir, "slow-audit"), "");
+  const preload = join(dir, "deadline.mjs");
+  writeFileSync(
+    preload,
+    `const timeout = AbortSignal.timeout;
+AbortSignal.timeout = (ms) => timeout(ms === 300_000 ? 2_000 : ms);`,
+  );
+  const env = { NODE_OPTIONS: `--import=${preload}` };
+  const result = run(["check-merged", repo, since], undefined, script, env);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("check-merged exceeded its five-minute limit");
+  expect(result.stdout).toBe("");
+  expect(readFileSync(join(dir, "fields"), "utf8")).toContain("pr view 42");
+  expect(existsSync(join(dir, "views"))).toBe(false);
+  expect(run(["ready", repo, "42"], undefined, script, env).status).toBe(0);
+}, 10_000);
 
 function repairedMember(over = {}, train = {}, path = "hooks/checks/x.sh", minute = 2) {
   const merge = "d".repeat(40);

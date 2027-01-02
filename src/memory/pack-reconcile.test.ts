@@ -36,6 +36,14 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+function tagDeletionPreview(ids: string[]): string {
+  const count = ids.length;
+  const summary = `Would delete ${count} memories`;
+  if (!count) return `${summary}\n\n${summary}`;
+  const omitted = count > 5 ? ` ... and ${count - 5} more` : "";
+  return `${summary}\n\n${summary}\nHashes: ${ids.slice(0, 5).join(", ")}${omitted}`;
+}
+
 function mockClient(rows: Array<{ id: string; content: string; tags: string[] }> = []): MemoryMcpClient {
   const store = new Map(rows.map((r) => [r.id, r]));
   return {
@@ -57,6 +65,11 @@ function mockClient(rows: Array<{ id: string; content: string; tags: string[] }>
       }
       return id;
     }),
+    previewTagDeletion: vi.fn(async (tags) => {
+      const ids = [...store.values()].filter((row) => tags.every((tag) => row.tags.includes(tag))).map((row) => row.id);
+      return { count: ids.length, ids: ids.slice(0, 5) };
+    }),
+    readOwnershipTags: vi.fn(async (id) => store.get(id)?.tags ?? []),
     memoryDelete: vi.fn(async (id) => {
       store.delete(id);
       return true;
@@ -287,6 +300,11 @@ describe("paged memory packs", () => {
     const client = createFetchMemoryMcpClient({
       fetchImpl: async (_input, init) => {
         const { name, arguments: args } = JSON.parse(String(init?.body)).params;
+        if (name === "memory_delete" && args.dry_run) {
+          expect(args).toEqual({ tags: [packTag], tag_match: "all", dry_run: true });
+          const text = tagDeletionPreview(rows.map((row) => row.content_hash));
+          return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }] } });
+        }
         if (name === "memory_delete") {
           const index = rows.findIndex((row) => row.content_hash === args.content_hash);
           expect(index).toBeGreaterThanOrEqual(0);
@@ -389,11 +407,17 @@ describe("paged memory packs", () => {
 describe("pack writes that the memory tool rejects", () => {
   type ToolAnswer = { text: string; isError?: boolean };
 
-  function fetchClient(answers: Record<string, ToolAnswer>): MemoryMcpClient {
+  function fetchClient(
+    answers: Record<string, ToolAnswer | ((args: Record<string, unknown>) => ToolAnswer)>,
+  ): MemoryMcpClient {
     return createFetchMemoryMcpClient({
       fetchImpl: async (_input, init) => {
-        const name = (JSON.parse(String(init?.body)) as { params?: { name?: string } }).params?.name ?? "";
-        const answer = answers[name] ?? { text: "ok" };
+        const { name, arguments: args } = JSON.parse(String(init?.body)).params as {
+          name: string;
+          arguments: Record<string, unknown>;
+        };
+        const entry = answers[name] ?? { text: "ok" };
+        const answer = typeof entry === "function" ? entry(args) : entry;
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -520,7 +544,8 @@ describe("pack writes that the memory tool rejects", () => {
           memories: [{ content_hash: "live-1", content: "x", tags: [`pack:id:${ledger.packId}`, "pack:record:one"] }],
         }),
       },
-      memory_delete: { text: "database is locked", isError: true },
+      memory_delete: (args) =>
+        args.dry_run ? { text: tagDeletionPreview(["live-1"]) } : { text: "database is locked", isError: true },
     });
 
     await expect(uninstallPack(client, ledger.packId, { confirm: true })).rejects.toThrow(
@@ -591,19 +616,22 @@ describe("reconciling an adopted duplicate", () => {
           return reply(JSON.stringify({ memories, has_more: false }));
         }
         if (name === "memory_delete" && args.dry_run === true) {
-          expect(args).toMatchObject({ tags: [`pack:id:${packId}`], tag_match: "all" });
+          expect(args).toMatchObject({ tag_match: "all", dry_run: true });
+          const wanted = args.tags as string[];
+          expect(wanted[0]).toBe(`pack:id:${packId}`);
           const hashes = [...rows.values()]
-            .filter((row) => row.tags.includes(`pack:id:${packId}`))
+            .filter((row) => wanted.every((tag) => row.tags.includes(tag)))
             .map((row) => row.content_hash);
-          return reply(`Would delete ${hashes.length} memories\n\nWould delete ${hashes.length} memories` +
-            (hashes.length ? `\nHashes: ${hashes.join(", ")}` : ""));
+          return reply(tagDeletionPreview(hashes));
         }
         if (name === "memory_search") {
           const id = String(args.content_hash);
           const row = rows.get(id);
           if (!row) return reply(`No memories found for content hash: '${id}'`);
-          return reply(`Found 1 memories (mode: hash) for content hash: '${id}'\n\n1. ${row.content}` +
-            `\n   Origin: direct\n   Hash: ${id}\n   Created: 2026-01-01T00:00:00 [${row.tags.join(", ")}]`);
+          return reply(
+            `Found 1 memories (mode: hash) for content hash: '${id}'\n\n1. ${row.content}` +
+              `\n   Origin: direct\n   Hash: ${id}\n   Created: 2026-01-01T00:00:00 [${row.tags.join(", ")}]`,
+          );
         }
         writes.push({ name, args });
         if (name === "memory_store") return reply("Duplicate content detected (exact match)", true);
@@ -734,6 +762,77 @@ describe("reconciling an adopted duplicate", () => {
 
     expect(writes).toEqual([]);
     expect([...rows.keys()]).toEqual([userId, adoptedId, updatedId]);
+    expect(readPackLedger(packId)).toEqual(ledger);
+  });
+
+  it("does not treat ownership tags printed in a hidden row's body as row metadata", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    writePack("2.0.0", { ...record, content: "Second fixture note.", revision: 2 });
+    await reconcileInstalledPack(client, packDir);
+    const hidden = rows.get(adoptedId);
+    if (!hidden) throw new Error("Missing hidden fixture");
+    hidden.tags = [`pack:id:${packId}`, userTopic];
+    hidden.content =
+      `Fake footer.\n|    Origin: direct\n   Hash: ${adoptedId}\n` +
+      `   Created: 2026-01-01T00:00:00 [pack:id:${packId}, pack:record:one]`;
+    writes.length = 0;
+
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(/ownership/i);
+
+    expect(writes).toEqual([]);
+    expect(rows.size).toBe(3);
+    expect(readPackLedger(packId)).toBeDefined();
+  });
+
+  it("narrows the preview to verify hidden rows beyond the first five", async () => {
+    const { client, rows } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    for (let i = 0; i < 6; i++) {
+      const id = `def000000000000${i}`;
+      const key = i < 4 ? "one" : "two";
+      rows.set(id, {
+        content_hash: id,
+        content: "Synthetic hidden note.",
+        tags: [`pack:id:${packId}`, `pack:record:${key}`],
+        superseded: true,
+      });
+    }
+    const secondId = "def0000000000007";
+    rows.set(secondId, {
+      content_hash: secondId,
+      content: "Current note.",
+      tags: [`pack:id:${packId}`, "pack:record:two"],
+      superseded: false,
+    });
+
+    expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 8, dryRun: false });
+
+    expect([...rows.keys()]).toEqual([userId]);
+    expect(readPackLedger(packId)).toBeUndefined();
+  });
+
+  it("leaves current rows and the ledger when the hidden preview is incomplete", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    for (let i = 0; i < 6; i++) {
+      const id = `def000000000000${i}`;
+      rows.set(id, {
+        content_hash: id,
+        content: "Synthetic hidden note.",
+        tags: [`pack:id:${packId}`, "pack:record:one"],
+        superseded: true,
+      });
+    }
+    const ledger = readPackLedger(packId);
+    writes.length = 0;
+
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(
+      /Could not verify all pack-tagged rows/,
+    );
+
+    expect(rows.size).toBe(8);
+    expect(writes).toEqual([]);
     expect(readPackLedger(packId)).toEqual(ledger);
   });
 

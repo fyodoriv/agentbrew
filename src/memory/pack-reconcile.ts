@@ -141,7 +141,7 @@ export function planPackReconcile(
   return actions;
 }
 
-function ownedRecordKey(row: PackMemoryRow, packId: string): string | undefined {
+function ownedRecordKey(row: Pick<PackMemoryRow, "tags">, packId: string): string | undefined {
   const idTag = `pack:id:${packId}`;
   if (!row.tags.includes(idTag)) return undefined;
   const recordPrefix = "pack:record:";
@@ -412,26 +412,68 @@ export async function uninstallPack(
   return options.dryRun || !options.confirm ? remove() : withStoreLock(remove);
 }
 
+async function findHiddenPackRows(
+  previewTagDeletion: NonNullable<MemoryMcpClient["previewTagDeletion"]>,
+  packId: string,
+  owned: Map<string, string | undefined>,
+): Promise<string[]> {
+  const packTag = `pack:id:${packId}`;
+  const preview = await previewTagDeletion([packTag]);
+  const ids = new Set([...owned.keys(), ...preview.ids]);
+  if (ids.size < preview.count) {
+    // The preview shows five IDs. Ledger keys only narrow the preview.
+    // Each hidden row must prove ownership independently.
+    const ledgerKeys = Object.keys(readPackLedger(packId)?.records ?? {});
+    const keys = new Set([...owned.values(), ...ledgerKeys]);
+    for (const key of keys) {
+      if (ids.size >= preview.count) break;
+      if (!key) continue;
+      const recordPreview = await previewTagDeletion([packTag, `pack:record:${key}`]);
+      for (const id of recordPreview.ids) ids.add(id);
+    }
+  }
+  if (ids.size !== preview.count) {
+    throw new Error(`Could not verify all pack-tagged rows for ${packId}. Kept the install ledger.`);
+  }
+  return [...ids].filter((id) => !owned.has(id));
+}
+
 async function removePackRows(
   client: MemoryMcpClient,
   packId: string,
   options: { confirm?: boolean; dryRun?: boolean },
 ): Promise<{ deleted: number; dryRun: boolean }> {
-  // The ledger is written last, so an install that stopped halfway has rows and no ledger (#3063).
+  // An interrupted install can leave rows before it writes a ledger (#3063).
   const rows = await fetchPackExistingRows(client, packId);
-  const toDelete = rows.filter((row) => ownedRecordKey(row, packId));
+  const owned = new Map(rows.map((row) => [row.id, ownedRecordKey(row, packId)]));
+  if (!client.previewTagDeletion || !client.readOwnershipTags) {
+    throw new Error("The memory client cannot verify pack history. Kept the install ledger.");
+  }
+  if ([...owned.values()].some((key) => !key)) {
+    throw new Error(`Pack-tagged rows remain for ${packId} without a record tag. Kept the install ledger.`);
+  }
+
+  const hidden = await findHiddenPackRows(client.previewTagDeletion, packId, owned);
+  for (const id of hidden) {
+    const tags = await client.readOwnershipTags(id);
+    if (!ownedRecordKey({ tags }, packId)) {
+      throw new Error(`Could not verify pack ownership for ${packId}. Kept the install ledger.`);
+    }
+  }
+  const ids = [...hidden, ...owned.keys()];
 
   if (options.dryRun || !options.confirm) {
-    return { deleted: toDelete.length, dryRun: true };
+    return { deleted: ids.length, dryRun: true };
   }
 
   let deleted = 0;
-  for (const row of toDelete) {
-    const ok = await client.memoryDelete(row.id);
+  for (const id of ids) {
+    const ok = await client.memoryDelete(id);
     if (ok) deleted++;
   }
+  const packTag = `pack:id:${packId}`;
   const remaining = await fetchPackExistingRows(client, packId);
-  if (remaining.some((row) => row.tags.includes(`pack:id:${packId}`))) {
+  if (remaining.some((row) => row.tags.includes(packTag)) || (await client.previewTagDeletion([packTag])).count > 0) {
     throw new Error(`Pack-tagged rows remain for ${packId}. Kept the install ledger for retry.`);
   }
   deletePackLedger(packId);

@@ -49,6 +49,8 @@ export interface MemoryMcpClient {
     options?: { versioned?: boolean },
   ): Promise<string | undefined>;
   memoryDelete(id: string): Promise<boolean>;
+  previewTagDeletion?(tags: string[]): Promise<{ count: number; ids: string[] }>;
+  readOwnershipTags?(id: string): Promise<string[]>;
 }
 
 export interface FetchMemoryMcpClientOptions {
@@ -1206,6 +1208,48 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       });
       throwOnPlainTextFailure("memory_update", result, PLAIN_TEXT_UPDATE_FAILURE);
       return extractMemoryId(result) ?? id;
+    },
+    async previewTagDeletion(tags) {
+      const result = await post("tools/call", {
+        name: "memory_delete",
+        arguments: { tags, tag_match: "all", dry_run: true },
+      });
+      throwOnPlainTextFailure("memory_delete", result, PLAIN_TEXT_WRITE_FAILURE);
+      // The deletion preview includes superseded rows. It displays at most five IDs.
+      const text = toolResultText(result);
+      const match =
+        /^Would delete (\d+) memories\n\nWould delete \1 memories(?:\nHashes: ([a-z0-9-]+(?:, [a-z0-9-]+)*)(?: \.\.\. and (\d+) more)?)?$/.exec(
+          text,
+        );
+      const count = Number(match?.[1]);
+      const ids = match?.[2]?.split(", ") ?? [];
+      const omitted = Number(match?.[3] ?? 0);
+      if (
+        !Number.isSafeInteger(count) ||
+        ids.length !== Math.min(count, 5) ||
+        new Set(ids).size !== ids.length ||
+        count !== ids.length + omitted
+      ) {
+        throw new Error("Could not verify the memory deletion preview. Kept the install ledger.");
+      }
+      return { count, ids };
+    },
+    async readOwnershipTags(id) {
+      if (!/^[a-f0-9]+$/.test(id)) throw new Error("Invalid memory ID in the deletion preview.");
+      const result = await post("tools/call", {
+        name: "memory_search",
+        arguments: { content_hash: id, max_response_chars: 0 },
+      });
+      const text = toolResultText(result);
+      // v14.1 neutralizes every client-authored Origin line. Accept only a
+      // complete single-hash response with one server Origin and a strict footer.
+      const header = `Found 1 memories (mode: hash) for content hash: '${id}'\n\n1. `;
+      const parts = text.split(/\n {3}Origin: [^\n]+\n/g);
+      const footer = /^ {3}Hash: ([a-f0-9]+)\n {3}Created: [0-9T:.+Z-]+ \[([^\]\r\n[]+)\]$/.exec(parts[1] ?? "");
+      if (!text.startsWith(header) || parts.length !== 2 || footer?.[1] !== id) {
+        throw new Error("Could not verify memory ownership by ID. Kept the install ledger.");
+      }
+      return footer[2].split(", ");
     },
     async memoryDelete(id) {
       const result = await post("tools/call", {

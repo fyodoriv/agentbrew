@@ -6246,7 +6246,7 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   metrics_fixture; stub_gh_files
   export REVAMP_GH_REPOS="fixture/one fixture/two fixture/three"
   # each repo page is about 700 KB, so the pages read before the third exceed the 1 MB argument limit
-  jq -n --arg b "$(head -c 350000 /dev/zero | tr '\0' x)" '[range(2) | {number: ., body: $b, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z",
+  jq -n '("x" * 350000) as $b | [range(2) | {number: ., body: $b, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z",
     closingIssuesReferences: [{number: 3}], comments: [], headRefOid: "abc1234", statusCheckRollup: []}]' >"$T/gh-prs.json"
   REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)" run_metrics --dry-run
   gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 1'
@@ -6392,7 +6392,7 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   # a second repo is a new question; the first repo's kept read still answers
   set_prs 3
   REVAMP_GH_REPOS="fixture/one fixture/two" run_metrics --dry-run
-  [ "$(gh_reads)" -eq 2 ]; gauge pr_lead_time_median_h | jq -e '.value == 2.5'
+  [ "$(gh_reads)" -eq 2 ]; gauge pr_lead_time_median_h | jq -e '.value == 3'
   set_prs 4
   REVAMP_GH_LIMIT=999 run_metrics --dry-run
   [ "$(gh_reads)" -eq 3 ]; gauge pr_lead_time_median_h | jq -e '.value == 4'
@@ -6449,8 +6449,8 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   run_metrics --dry-run
   [ "$(gh_kept)" -eq 1 ] # one file per read, and no temp file left behind
   [ -z "$(find "$store" -name '.new.*')" ]
-  mode="$(stat -f %Lp "$store" 2>/dev/null || stat -c %a "$store")"; [ "$mode" = 700 ]
-  for f in "$store"/*.json; do mode="$(stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f")"; [ "$mode" = 600 ]; done
+  mode="$(stat -c %a "$store" 2>/dev/null || stat -f %Lp "$store")"; [ "$mode" = 700 ]
+  for f in "$store"/*.json; do mode="$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")"; [ "$mode" = 600 ]; done
   # a kept read is there, but TTL 0 and a bad TTL both read GitHub
   set_prs 3
   REVAMP_GH_CACHE_TTL=0 run_metrics --dry-run

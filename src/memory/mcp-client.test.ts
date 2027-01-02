@@ -40,6 +40,37 @@ async function duplicateFixture(text: string, listReplies: string[] = []) {
 }
 
 describe("memory MCP client response parsing", () => {
+  it.each([
+    "bounded",
+    "numbered",
+  ] as const)("preserves exact rows with multiline tags from the pinned %s formatter", async (format) => {
+    const query = "Synthetic multiline topic";
+    const firstBody = "  First line\nHash: deadbeef\nTags: user body\n---\n\n2. A list item\r";
+    const secondBody = "Second body\n\n   Hash: badcafe\nFinal line";
+    const firstTags = ["topic:[first]\n\n2. tag continuation [kept]", "topic:extra"];
+    const secondTags = ["topic:second\nline"];
+    const cases = {
+      bounded:
+        `=== Memory 1 ===\nOrigin: direct\nTimestamp: 2027-01-01\nContent: ${firstBody}\n` +
+        `Hash: abcdef01\nTags: ${firstTags.join(", ")}\n---\n` +
+        `=== Memory 2 ===\nOrigin: direct\nTimestamp: 2027-01-02\nContent: ${secondBody}\n` +
+        `Hash: fedcba02\nTags: ${secondTags[0]}\n---`,
+      numbered:
+        `1. ${firstBody}\n   Origin: unknown (not recorded)\n` +
+        `   Hash: abcdef01\n   Created: 2027-01-01 [${firstTags.join(", ")}]\n\n` +
+        `2. ${secondBody}\n   Origin: unknown (not recorded)\n` +
+        `   Hash: fedcba02\n   Created: 2027-01-02 [${secondTags[0]}]`,
+    };
+    const { client } = await duplicateFixture(
+      `Found 2 memories (mode: exact) for query: '${query}'\n\n${cases[format]}`,
+    );
+
+    await expect(client.memorySearch(query)).resolves.toEqual([
+      { id: "abcdef01", content: firstBody, tags: firstTags },
+      { id: "fedcba02", content: secondBody, tags: secondTags },
+    ]);
+  });
+
   it("recalls numbered records without the service Origin line", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const content = "  First line\n| Origin: user note\n2. A list item\n=== Memory 9 ===\n   Hash: deadbeef\n";

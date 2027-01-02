@@ -628,6 +628,7 @@ describe("reconciling an adopted duplicate", () => {
         if (name === "memory_search") {
           if (args.include_superseded === true) {
             expect(args).toMatchObject({ tags: [`pack:id:${packId}`], tag_match: "all", max_response_chars: 0 });
+            expect(Number(args.limit)).toBeLessThanOrEqual(100);
             const wanted = args.tags as string[];
             const matches = [...rows.values()]
               .reverse()
@@ -918,11 +919,14 @@ describe("reconciling an adopted duplicate", () => {
     expect(readPackLedger(packId)).toEqual(ledger);
   });
 
-  it("leaves current rows and the ledger when the hidden preview is incomplete", async () => {
-    const { client, rows, writes } = exactDuplicateServer([userTopic], updatedId, 5);
+  it.each([
+    [6, 5],
+    [100, 100],
+  ])("keeps all rows and the ledger when %i hidden versions exceed the %i returned candidates", async (hidden, limit) => {
+    const { client, rows, writes } = exactDuplicateServer([userTopic], updatedId, limit);
     await reconcileInstalledPack(client, packDir);
-    for (let i = 0; i < 6; i++) {
-      const id = `def000000000000${i}`;
+    for (let i = 0; i < hidden; i++) {
+      const id = `def${i.toString(16).padStart(13, "0")}`;
       rows.set(id, {
         content_hash: id,
         content: "Synthetic hidden note.",
@@ -937,7 +941,7 @@ describe("reconciling an adopted duplicate", () => {
       /Could not verify all pack-tagged rows/,
     );
 
-    expect(rows.size).toBe(8);
+    expect(rows.size).toBe(hidden + 2);
     expect(writes).toEqual([]);
     expect(readPackLedger(packId)).toEqual(ledger);
   });

@@ -790,14 +790,17 @@ runner_range() {
     [ "$expected" -le 100 ] || expected=100
     rows="$(jq -er --arg repo "$repo" --arg start "$start" --arg end "$end" --argjson expected "$expected" '
       def positive: type == "number" and . > 0 and . <= 9007199254740991 and . == floor;
+      def proof_identity($marker):
+        if (.path | type == "string" and test("^\\.github/workflows/[^/[:cntrl:]\\\\]+\\.ya?ml\\z"))
+          and (.head_sha | type == "string" and test("^[0-9a-f]{40}\\z")) and (.check_suite_id | positive)
+        then ["\($marker):\(.head_sha):\(.check_suite_id):\(.path)", .path, .head_sha, .check_suite_id]
+        else ["-"] end;
       def empty_proof:
-        if .status != "completed" or .run_attempt != 1 then ["-"]
-        elif .conclusion == "cancelled" then ["cancelled-v1"]
-        elif .conclusion == "failure" and .event == "push" and .name == .path
-          and (.path | type == "string" and test("^\\.github/workflows/[^/[:cntrl:]\\\\]+\\.ya?ml\\z"))
-          and (.head_sha | type == "string" and test("^[0-9a-f]{40}\\z"))
-          and (.check_suite_id | positive)
-        then ["failed-v2:\(.head_sha):\(.check_suite_id):\(.path)", .path, .head_sha, .check_suite_id]
+        if .status != "completed" then ["-"]
+        elif .conclusion == "cancelled" then
+          if .run_attempt == 1 then ["cancelled-v1"] else proof_identity("cancelled-retry-v1") end
+        elif .run_attempt == 1 and .conclusion == "failure" and .event == "push" and .name == .path
+        then proof_identity("failed-v2")
         else ["-"] end;
       .workflow_runs | select(length == $expected and all(.[];
         (.id | positive)
@@ -857,10 +860,30 @@ runner_job_call() {
 runner_empty_list() {
   jq -se --arg field "$1" 'length == 1 and (.[0] | .total_count == 0 and .[$field] == [])' <<<"$job_reply" >/dev/null
 }
+runner_retry_list() {
+  local field="$1" id="$2"
+  jq -se --arg field "$field" --argjson run "$id" --rawfile prior "$scratch/jobs" '
+    def evidence: {id, status, conclusion, started_at, completed_at};
+    ($prior | [split("\n")[] | select(length > 0) | (split("\t")[2] | fromjson)]) as $earlier
+    | ($earlier | length) as $count
+    | ($earlier | INDEX(.id)) as $by_id
+    | select(length == 1 and $count <= 100 and ($by_id | length) == $count) | .[0]
+    | .[$field] as $items
+    | .total_count == $count and ($items | type == "array" and length == $count)
+      and ($field != "jobs" or all($items[];
+        .run_id == $run and (.run_attempt == null or .run_attempt == $by_id[.id | tostring].attempt)))
+      and ($items | map(evidence) | sort_by(.id)) == ($earlier | map(evidence) | sort_by(.id))
+  ' <<<"$job_reply" >/dev/null
+}
 runner_verify_empty_attempt() { # Uses the listing evidence for this runner_read call.
-  local endpoint="$1" id="$2" conclusion suite suite_id head
+  local endpoint="$1" id="$2" attempt="$3" conclusion suite suite_id head
+  [ "$attempt" -eq "$latest_attempt" ] || return 1
   case "${empty_marker%%:*}" in
     cancelled-v1) conclusion=cancelled ;;
+    cancelled-retry-v1)
+      conclusion=cancelled
+      # Prove the earlier jobs against complete lists that fit in one page each.
+      awk -F'\t' '$2 > 0 { timed = 1 } END { exit !(timed && NR <= 100) }' "$scratch/jobs" || return 1 ;;
     failed-v2) conclusion=failure ;;
     *) return 1 ;;
   esac
@@ -871,14 +894,12 @@ runner_verify_empty_attempt() { # Uses the listing evidence for this runner_read
     return 1
   fi
   runner_job_call "$endpoint" || return 1
-  suite="$(jq -ser --argjson id "$id" --arg conclusion "$conclusion" --arg path "$listed_path" \
+  suite="$(jq -ser --argjson id "$id" --argjson attempt "$attempt" --arg conclusion "$conclusion" --arg path "$listed_path" \
     --arg head "$listed_head" --argjson suite_id "${listed_suite:-null}" '
     select(length == 1) | .[0]
-    | select(.id == $id and .run_attempt == 1 and .status == "completed" and .conclusion == $conclusion)
-    | select(if $conclusion == "failure" then
-        .event == "push" and .name == $path and .path == $path
-        and .head_sha == $head and .check_suite_id == $suite_id
-      else true end)
+    | select(.id == $id and .run_attempt == $attempt and .status == "completed" and .conclusion == $conclusion)
+    | select($path == "" or (.path == $path and .head_sha == $head and .check_suite_id == $suite_id))
+    | select($conclusion != "failure" or (.event == "push" and .name == $path))
     | select(.check_suite_id | type == "number" and . > 0 and . <= 9007199254740991 and . == floor)
     | select(.head_sha | type == "string" and length == 40 and test("^[0-9a-f]+$"))
     | [.check_suite_id, .head_sha] | @tsv
@@ -890,8 +911,15 @@ runner_verify_empty_attempt() { # Uses the listing evidence for this runner_read
     | .id == $id and .head_sha == $head and .app.slug == "github-actions"
     and .status == "completed" and .conclusion == $conclusion
     and .latest_check_runs_count == 0)' <<<"$job_reply" >/dev/null || return 1
-  runner_job_call "$suite/check-runs?filter=all&per_page=100&page=1" && runner_empty_list check_runs || return 1
-  runner_job_call "$endpoint/jobs?filter=all&per_page=100&page=1" && runner_empty_list jobs
+  runner_job_call "$suite/check-runs?filter=all&per_page=100&page=1" || return 1
+  if [ "$attempt" -gt 1 ]; then
+    runner_retry_list check_runs "$id" || return 1
+    runner_job_call "$endpoint/jobs?filter=all&per_page=100&page=1" && runner_retry_list jobs "$id" || return 1
+    verified_marker="$empty_marker"
+  else
+    runner_empty_list check_runs || return 1
+    runner_job_call "$endpoint/jobs?filter=all&per_page=100&page=1" && runner_empty_list jobs
+  fi
 }
 runner_attempt_jobs() {
   local endpoint="$1" id="$2" attempt="$3"
@@ -903,22 +931,27 @@ runner_attempt_jobs() {
     count="$(jq -se 'select(length == 1) | .[0] | .total_count
       | select(type == "number" and . >= 0 and . <= 2147483647 and . == floor)' <<<"$job_reply")" || return 1
     if [ "$count" -eq 0 ]; then
-      [ "$total" -eq -1 ] && runner_verify_empty_attempt "$endpoint" "$id"
+      [ "$total" -eq -1 ] && runner_verify_empty_attempt "$endpoint" "$id" "$attempt"
       return
     fi
     [ "$total" -ne -1 ] || total="$count"
     [ "$count" -eq "$total" ] || return 1
     expected=$((total - seen))
     [ "$expected" -le 100 ] || expected=100
-    rows="$(jq -er --argjson expected "$expected" --argjson run "$id" --argjson attempt "$attempt" '
+    rows="$(jq -er --argjson expected "$expected" --argjson run "$id" --argjson attempt "$attempt" \
+      --arg marker "${empty_marker%%:*}" '
       def timestamp: . as $time | fromdateiso8601 | select(todateiso8601 == $time);
       .jobs | select(type == "array" and length == $expected and all(.[];
         (.id | type == "number" and . > 0 and . <= 9007199254740991 and . == floor)
         and .run_id == $run and (.run_attempt == null or .run_attempt == $attempt)
         and .status == "completed" and (.conclusion | type == "string" and length > 0)))
-      | map([.id, (if .conclusion == "skipped" then 0
-        else (.completed_at | timestamp) - (.started_at | timestamp) end)] | select(length == 2 and .[1] >= 0))
-      | select(length == $expected) | map(@tsv) | join("\n")
+      | map(. as $job | [.id, (if .conclusion == "skipped" then 0
+        else (.completed_at | timestamp) - (.started_at | timestamp) end)]
+        | select(length == 2 and .[1] >= 0) | @tsv
+        | if $marker == "cancelled-retry-v1" then
+            . + "\t" + ($job | {id, status, conclusion, started_at, completed_at, attempt: $attempt} | @json)
+          else . end)
+      | select(length == $expected) | join("\n")
     ' <<<"$job_reply")" || return 1
     printf '%s\n' "$rows" >>"$scratch/jobs" || return 1
     seen=$((seen + expected))
@@ -927,20 +960,20 @@ runner_attempt_jobs() {
   done
 }
 runner_read() { # Add a row after every attempt verifies.
-  local repo="$1" id="$2" attempt="$3" empty_marker="$4" n
-  local listed_path="$5" listed_head="$6" listed_suite="$7"
+  local repo="$1" id="$2" latest_attempt="$3" empty_marker="$4" n
+  local listed_path="$5" listed_head="$6" listed_suite="$7" verified_marker=jobs-v2
   : >"$scratch/jobs" || return 1
-  for ((n = 1; n <= attempt; n++)); do
+  for ((n = 1; n <= latest_attempt; n++)); do
     runner_attempt_jobs "repos/$repo/actions/runs/$id" "$id" "$n" || return 1
   done
   if [ ! -s "$scratch/jobs" ]; then
-    printf '%s\t%s\t%s\t0\t%s\n' "$repo" "$id" "$attempt" "$empty_marker"
+    printf '%s\t%s\t%s\t0\t%s\n' "$repo" "$id" "$latest_attempt" "$empty_marker"
     return
   fi
-  awk -F'\t' -v r="$repo" -v id="$id" -v a="$attempt" -v max="$RUNNER_MAX_SECONDS" '
+  awk -F'\t' -v r="$repo" -v id="$id" -v a="$latest_attempt" -v max="$RUNNER_MAX_SECONDS" -v marker="$verified_marker" '
     seen[$1]++ { duplicate = 1 }
     { s += $2 }
-    END { if (duplicate || s > max) exit 1; printf "%s\t%s\t%s\t%.0f\tjobs-v2\n", r, id, a, s }' "$scratch/jobs"
+    END { if (duplicate || s > max) exit 1; printf "%s\t%s\t%s\t%.0f\t%s\n", r, id, a, s, marker }' "$scratch/jobs"
 }
 
 runner_collect() { # Runs in the command worker or the gauge's command substitution.
@@ -972,12 +1005,14 @@ runner_collect() { # Runs in the command worker or the gauge's command substitut
     [ "${merges:-0}" -gt 0 ] || return 1
   fi
   [ -e "$store" ] || store=/dev/null
-  # A verified row needs the same listed attempt. Failure proof also needs the same listed fields.
+  # Empty retry and startup failure proof also need the same listed identity.
   awk -F'\t' -v max="$RUNNER_MAX_SECONDS" '
     NR == FNR { want[$1 FS $2 FS $3] = $4; next }
     { key = $1 FS $2 FS $3 }
     NF != 5 || !(key in want) { next }
-    ($5 == "jobs-v2" && $4 ~ /^(0|[1-9][0-9]*)$/ && $4 <= max) ||
+    $4 !~ /^(0|[1-9][0-9]*)$/ || $4 > max { next }
+    $5 == "jobs-v2" ||
+    ($5 ~ /^cancelled-retry-v1:/ && $3 > 1 && $4 > 0 && $5 == want[key]) ||
     (($5 == "cancelled-v1" || $5 ~ /^failed-v2:/) && $3 == 1 && $4 == "0" && $5 == want[key]) { print; delete want[key] }
   ' "$scratch/runs" "$store" >"$scratch/kept" || return 1
   awk -F'\t' -v store="$scratch/kept" 'FILENAME == store { cached[$1 FS $2 FS $3] = 1; next }

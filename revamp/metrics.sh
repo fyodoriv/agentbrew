@@ -303,6 +303,7 @@ g_prs_merged_7d() { merged_pr_count 7; }
 merge_timestamp_range() { # repo; from and through as UTC midnight epochs; page size
   local repo="$1" from="$2" through="$3" size="$4"
   local start end query reply page count more got wanted cursor="" next total=-1 seen=0 middle left right
+  local issued_cursors=$'\n'
   local refused="${RUN_TMP:+$RUN_TMP/merge-timestamps.refused}"
   start="$(fmt_epoch "$from" +%F)" && end="$(fmt_epoch "$through" +%F)" || return 1
   query='query($search: String!, $cursor: String) {
@@ -319,10 +320,12 @@ merge_timestamp_range() { # repo; from and through as UTC midnight epochs; page 
       || { [ $? != 2 ] || [ -z "$refused" ] || : >"$refused"; return 1; }
     page="$(jq -cse '
       def whole: type == "number" and . >= 0 and . <= 2147483647 and . == floor;
+      def valid_cursor: type == "string" and length > 0
+        and (explode | all(. >= 32 and (. < 127 or . > 159)));
       select(length == 1) | .[0] | select(type == "object" and ((has("errors") | not) or .errors == []))
       | .data.search | select((.issueCount | whole) and (.nodes | type == "array")
           and (.pageInfo.hasNextPage | type == "boolean")
-          and (.pageInfo.endCursor == null or (.pageInfo.endCursor | type == "string")))
+          and (.pageInfo.endCursor == null or (.pageInfo.endCursor | valid_cursor)))
     ' <<<"$reply")" || return 1
     IFS=$'\t' read -r count more got < <(jq -r '[.issueCount, .pageInfo.hasNextPage, (.nodes | length)] | @tsv' <<<"$page") || return 1
     if [ "$seen" -eq 0 ]; then
@@ -350,7 +353,9 @@ merge_timestamp_range() { # repo; from and through as UTC midnight epochs; page 
     else
       [ "$more" = true ] || return 1
       next="$(jq -r '.pageInfo.endCursor // empty' <<<"$page")" || return 1
-      [ -n "$next" ] && [ "$next" != "$cursor" ] || return 1
+      # Validation above leaves newline as a safe separator within this range.
+      [ -n "$next" ] && [[ "$issued_cursors" != *$'\n'"$next"$'\n'* ]] || return 1
+      issued_cursors+="$next"$'\n'
     fi
 
     jq -ce --arg repo "$repo" --arg start "$start" --arg end "$end" '

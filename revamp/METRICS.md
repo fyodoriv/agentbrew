@@ -202,8 +202,9 @@ The rolling window includes the exact start instant and excludes the report inst
 The lead-time median instead starts at midnight UTC on the date 14 days earlier.
 
 Both gauges read PR numbers and creation and merge timestamps through GitHub GraphQL.
-The collector checks every page against the result count, checks timestamps and
-rejects duplicate numbers within a repo. It splits windows at UTC midnight when
+The collector checks every page against the result count, validates timestamps
+and cursors, and rejects repeated cursors within a search or duplicate PR
+numbers within a repo. It splits windows at UTC midnight when
 they reach GitHub's 1,000-result search cap. An incomplete page or a single day
 at the cap makes that window unreadable.
 

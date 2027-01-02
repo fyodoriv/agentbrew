@@ -6167,8 +6167,13 @@ if (fields?.sort().join(",") !== "createdAt,mergedAt,number" || !span || !(size 
   process.exit(1);
 }
 const [, repo, from, to] = span;
-const offset = args.cursor ? Number(args.cursor.slice(5)) : 0;
-fs.appendFileSync(FIX + "/gh-timestamps", [repo, from, to, offset].join(" ") + "\n");
+const trace = FIX + "/gh-timestamps";
+let offset = args.cursor ? Number(args.cursor.slice(5)) : 0;
+if (mode === "cursor-cycle" && fs.existsSync(trace)) {
+  offset = fs.readFileSync(trace, "utf8").trim().split("\n").length;
+  if (args.cursor !== ["page:1", "page:2", "page:1"][offset - 1]) process.exit(1);
+}
+fs.appendFileSync(trace, [repo, from, to, offset].join(" ") + "\n");
 const rows = JSON.parse(fs.readFileSync(FIX + "/gh-prs.json", "utf8"))
   .filter(pr => (!pr.repo || pr.repo === repo) && pr.mergedAt.slice(0, 10) >= from && pr.mergedAt.slice(0, 10) <= to);
 const issueCount = Math.min(rows.length, 1000);
@@ -6177,6 +6182,9 @@ const nodes = rows.slice(offset, Math.min(offset + size, 1000)).map(({ number, c
 const hasNextPage = offset + size < issueCount;
 const pageInfo = { hasNextPage, endCursor: nodes.length ? "page:" + (offset + nodes.length) : null };
 const reply = { data: { search: { issueCount, pageInfo, nodes } } };
+if (mode === "cursor-cycle" && offset === 2) pageInfo.endCursor = "page:1";
+if (mode === "cursor-cycle" && offset === 3) nodes[0].number = 5;
+if (mode === "cursor-newline" && offset === 0) pageInfo.endCursor += "\n";
 if (mode === "short-first" && offset === 0) nodes.pop();
 if (offset > 0) {
   if (mode === "short") nodes.pop();
@@ -6194,6 +6202,32 @@ JS
 
 read_merge_timestamps() {
   bash -c 'REVAMP_METRICS_LIB=1; source "$0"; merged_pr_timestamps "$1"' "$REAL_DIR/metrics.sh" "$1"
+}
+
+timestamp_cursor_fixture() {
+  metrics_fixture; stub_gh_merge_timestamps
+  export REVAMP_GH_LIMIT=1
+  jq -n '[range(1; 5) | {repo:"fixture/one", number:., createdAt:"2026-12-06T00:00:00Z", mergedAt:"2026-12-06T01:00:00Z"}]' >"$T/gh-prs.json"
+}
+
+timestamp_effort_hour() {
+  mkdir -p "$T/perf"
+  # One hour in calls that the shared effort filter accepts.
+  jq -nc 'range(4) | {ts:"2026-11-30T13:26:40Z", project:"one", ms:900000}' >"$T/perf/window.jsonl"
+}
+
+@test "merge timestamp reader: reject a nonadjacent cursor repeat before reading again" {
+  timestamp_cursor_fixture
+  GH_TIMESTAMP_MODE=cursor-cycle run read_merge_timestamps 14
+  [ "$status" -eq 1 ]; [ -z "$output" ]
+  [ "$(wc -l <"$T/gh-timestamps")" -eq 3 ]
+}
+
+@test "merge timestamp reader: reject a cursor with a trailing newline before reading again" {
+  timestamp_cursor_fixture
+  GH_TIMESTAMP_MODE=cursor-newline run read_merge_timestamps 14
+  [ "$status" -eq 1 ]; [ -z "$output" ]
+  [ "$(wc -l <"$T/gh-timestamps")" -eq 1 ]
 }
 
 @test "merge timestamp reader: every row survives a capped range and cursor pages across four repos" {
@@ -6224,8 +6258,7 @@ read_merge_timestamps() {
     {number:5, createdAt:"2026-12-06T04:00:00Z", mergedAt:"2026-12-06T12:00:00Z"},
     {number:6, createdAt:"2026-12-07T03:26:40Z", mergedAt:"2026-12-07T13:26:40Z"}
   ] | map(. + {repo:"fixture/one"})' >"$T/gh-prs.json"
-  mkdir -p "$T/perf"
-  jq -nc '{ts:"2026-11-30T13:26:40Z", project:"one", ms:3600000}' >"$T/perf/window.jsonl"
+  timestamp_effort_hour
   REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)"$'\n'"$(shipped_gauge agent_hours_per_merge_7d)" run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge pr_lead_time_median_h | jq -e '.readable and .value == 6'
@@ -6239,8 +6272,7 @@ read_merge_timestamps() {
     (range(1; 1001) | {repo:"fixture/one", number:., createdAt:"2026-11-23T00:00:00Z", mergedAt:"2026-11-23T01:00:00Z"}),
     {repo:"fixture/one", number:1001, createdAt:"2026-12-06T00:00:00Z", mergedAt:"2026-12-06T01:00:00Z"}
   ]' >"$T/gh-prs.json"
-  mkdir -p "$T/perf"
-  jq -nc '{ts:"2026-11-30T13:26:40Z", project:"one", ms:3600000}' >"$T/perf/window.jsonl"
+  timestamp_effort_hour
   REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)"$'\n'"$(shipped_gauge agent_hours_per_merge_7d)" run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge pr_lead_time_median_h | jq -e '.readable == false and (has("value") | not)'
@@ -6252,8 +6284,7 @@ read_merge_timestamps() {
 @test "merge timestamp reader: a bad later page makes timestamp evidence unreadable" {
   metrics_fixture; stub_gh_merge_timestamps
   jq -n '[range(1; 206) | {repo:"fixture/one", number:., createdAt:"2026-12-06T00:00:00Z", mergedAt:"2026-12-06T01:00:00Z"}]' >"$T/gh-prs.json"
-  mkdir -p "$T/perf"
-  jq -nc '{ts:"2026-11-30T13:26:40Z", project:"one", ms:3600000}' >"$T/perf/window.jsonl"
+  timestamp_effort_hour
   local mode rows
   rows="$(shipped_gauge pr_lead_time_median_h)"$'\n'"$(shipped_gauge agent_hours_per_merge_7d)"
   for mode in short duplicate outside bad-date wrong-count repeat-cursor graphql-error transport; do

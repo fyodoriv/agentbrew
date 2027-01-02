@@ -777,7 +777,7 @@ runner_range() {
     budget=$((budget - 1))
     response="$(to gh api --method GET "repos/$repo/actions/runs" -f "created=$start..$end" \
       -f per_page=100 -f "page=$page" --jq '{total_count, workflow_runs:
-        (.workflow_runs | if type == "array" then map({id, status, run_attempt, created_at}) else . end)}')" || return 1
+        (.workflow_runs | if type == "array" then map({id, status, conclusion, run_attempt, created_at}) else . end)}')" || return 1
     count="$(jq -se '
       select(length == 1) | .[0] | select(.workflow_runs | type == "array")
       | .total_count | select(type == "number" and . >= 0 and . <= 2147483647 and . == floor)
@@ -794,7 +794,8 @@ runner_range() {
           and ($time | type) == "string" and $time >= $start and $time <= $end)
         and (.status | IN("completed", "queued", "in_progress", "requested", "waiting", "pending"))
         and (if .status == "completed" then (.run_attempt | positive) else true end)))
-      | map([$repo, .id, (if .status == "completed" then .run_attempt else 0 end)] | @tsv) | join("\n")
+      | map([$repo, .id, (if .status == "completed" then .run_attempt else 0 end),
+          (if .conclusion == "cancelled" then 1 else 0 end)] | @tsv) | join("\n")
     ' <<<"$response")" || return 1
     # An inclusive UTC range cannot distinguish runs created in the same second.
     if [ "$total" -ge 1000 ]; then
@@ -832,7 +833,7 @@ runner_runs() {
     done
   done
 }
-# Every attempt page spends one request from both limits.
+# Every job page and cancellation evidence read spends one request from both limits.
 runner_job_call() {
   if [ "$budget" -le 0 ] || [ "$job_calls" -le 0 ]; then
     job_limit_hit=1
@@ -842,14 +843,48 @@ runner_job_call() {
   job_calls=$((job_calls - 1))
   job_reply="$(to gh api "$@" 2>/dev/null)"
 }
+runner_empty_list() {
+  jq -se --arg field "$1" 'length == 1 and (.[0] | .total_count == 0 and .[$field] == [])' <<<"$job_reply" >/dev/null
+}
+runner_cancelled_empty() {
+  local endpoint="$1" id="$2" suite suite_id head
+  runner_empty_list jobs || return 1
+  # Start the extra reads only if there is room for the whole proof.
+  if [ "$budget" -lt 4 ] || [ "$job_calls" -lt 4 ]; then
+    job_limit_hit=1
+    return 1
+  fi
+  runner_job_call "$endpoint" || return 1
+  suite="$(jq -ser --argjson id "$id" '
+    select(length == 1) | .[0]
+    | select(.id == $id and .run_attempt == 1 and .status == "completed" and .conclusion == "cancelled")
+    | select(.check_suite_id | type == "number" and . > 0 and . <= 9007199254740991 and . == floor)
+    | select(.head_sha | type == "string" and length == 40 and test("^[0-9a-f]+$"))
+    | [.check_suite_id, .head_sha] | @tsv
+  ' <<<"$job_reply")" || return 1
+  IFS=$'\t' read -r suite_id head <<<"$suite"
+  suite="${endpoint%/actions/runs/*}/check-suites/$suite_id"
+  runner_job_call "$suite" || return 1
+  jq -se --argjson id "$suite_id" --arg head "$head" 'length == 1 and (.[0]
+    | .id == $id and .head_sha == $head and .app.slug == "github-actions"
+    and .status == "completed" and .conclusion == "cancelled"
+    and .latest_check_runs_count == 0)' <<<"$job_reply" >/dev/null || return 1
+  runner_job_call "$suite/check-runs?filter=all&per_page=100&page=1" && runner_empty_list check_runs || return 1
+  runner_job_call "$endpoint/jobs?filter=all&per_page=100&page=1" && runner_empty_list jobs
+}
 runner_attempt_jobs() {
-  local endpoint="$1" id="$2" attempt="$3" page=1 seen=0 total=-1 count expected job_reply rows
+  local endpoint="$1" id="$2" attempt="$3" allow_empty="$4"
+  local page=1 seen=0 total=-1 count expected job_reply rows
   while :; do
     runner_job_call "$endpoint/attempts/$attempt/jobs?per_page=100&page=$page" --jq \
       '{total_count, jobs: (.jobs | if type == "array" then
         map({id, run_id, run_attempt, status, conclusion, started_at, completed_at}) else . end)}' || return 1
     count="$(jq -se 'select(length == 1) | .[0] | .total_count
-      | select(type == "number" and . > 0 and . <= 2147483647 and . == floor)' <<<"$job_reply")" || return 1
+      | select(type == "number" and . >= 0 and . <= 2147483647 and . == floor)' <<<"$job_reply")" || return 1
+    if [ "$count" -eq 0 ]; then
+      [ "$total" -eq -1 ] && [ "$allow_empty" = 1 ] && runner_cancelled_empty "$endpoint" "$id"
+      return
+    fi
     [ "$total" -ne -1 ] || total="$count"
     [ "$count" -eq "$total" ] || return 1
     expected=$((total - seen))
@@ -870,12 +905,17 @@ runner_attempt_jobs() {
     page=$((page + 1))
   done
 }
-runner_read() { # repo, run ID, last attempt. Add a row after every attempt verifies.
-  local repo="$1" id="$2" attempt="$3" n
+runner_read() { # Add a row after every attempt verifies.
+  local repo="$1" id="$2" attempt="$3" cancelled="$4" n allow_empty=0
+  [ "$attempt" != 1 ] || allow_empty="$cancelled"
   : >"$scratch/jobs" || return 1
   for ((n = 1; n <= attempt; n++)); do
-    runner_attempt_jobs "repos/$repo/actions/runs/$id" "$id" "$n" || return 1
+    runner_attempt_jobs "repos/$repo/actions/runs/$id" "$id" "$n" "$allow_empty" || return 1
   done
+  if [ ! -s "$scratch/jobs" ]; then
+    printf '%s\t%s\t%s\t0\tcancelled-v1\n' "$repo" "$id" "$attempt"
+    return
+  fi
   awk -F'\t' -v r="$repo" -v id="$id" -v a="$attempt" -v max="$RUNNER_MAX_SECONDS" '
     seen[$1]++ { duplicate = 1 }
     { s += $2 }
@@ -885,7 +925,7 @@ runner_read() { # repo, run ID, last attempt. Add a row after every attempt veri
 runner_collect() { # Runs in the command worker or the gauge's command substitution.
   local prepare="$1" budget left job_calls scratch job_limit_hit=0
   local runner_group=1 stopped=0 store="$RUNNER_STORE"
-  local count merges repo id attempt need remaining failed=0
+  local count merges repo id attempt cancelled need remaining failed=0
   umask 077
   [[ "$RUNNER_RESERVE" =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
   # One process owns the store while listing, fetching and replacing rows. A
@@ -911,14 +951,16 @@ runner_collect() { # Runs in the command worker or the gauge's command substitut
     [ "${merges:-0}" -gt 0 ] || return 1
   fi
   [ -e "$store" ] || store=/dev/null
-  # Only rows from verified attempt jobs can answer for a listed attempt.
+  # A verified row can answer only for the same listed attempt.
   awk -F'\t' -v max="$RUNNER_MAX_SECONDS" '
-    NR == FNR { want[$0] = 1; next }
+    NR == FNR { want[$1 FS $2 FS $3] = $4; next }
     { key = $1 FS $2 FS $3 }
-    NF == 5 && $5 == "jobs-v2" && $4 ~ /^(0|[1-9][0-9]*)$/ && $4 <= max && key in want { print; delete want[key] }
+    NF != 5 || !(key in want) { next }
+    ($5 == "jobs-v2" && $4 ~ /^(0|[1-9][0-9]*)$/ && $4 <= max) ||
+    ($5 == "cancelled-v1" && $3 == 1 && $4 == "0" && want[key] == 1) { print; delete want[key] }
   ' "$scratch/runs" "$store" >"$scratch/kept" || return 1
   awk -F'\t' -v store="$scratch/kept" 'FILENAME == store { cached[$1 FS $2 FS $3] = 1; next }
-    !($0 in cached)' "$scratch/kept" "$scratch/runs" >"$scratch/todo" || return 1
+    !(($1 FS $2 FS $3) in cached)' "$scratch/kept" "$scratch/runs" >"$scratch/todo" || return 1
   need="$(count_lines <"$scratch/todo")"
   remaining="$need"
   if [ "$need" -gt 0 ]; then
@@ -929,9 +971,9 @@ runner_collect() { # Runs in the command worker or the gauge's command substitut
     [ "$prepare" -gt 0 ] || awk -v budget="$budget" '$3 > budget - used { exit 1 } { used += $3 }' "$scratch/todo" || return 1
     job_calls="$budget"
     [ "$prepare" -eq 0 ] || job_calls="$prepare"
-    while IFS=$'\t' read -r repo id attempt; do
+    while IFS=$'\t' read -r repo id attempt cancelled; do
       [ "$attempt" -le "$budget" ] && [ "$attempt" -le "$job_calls" ] || break
-      if ! runner_read "$repo" "$id" "$attempt" >>"$scratch/kept"; then
+      if ! runner_read "$repo" "$id" "$attempt" "$cancelled" >>"$scratch/kept"; then
         [ "$job_limit_hit" = 1 ] || failed=1
         break
       fi

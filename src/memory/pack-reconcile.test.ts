@@ -545,17 +545,18 @@ describe("reconciling an adopted duplicate", () => {
   const userTopic = "topic:user";
   let packDir: string;
 
-  function writePack(version: string, source = record) {
+  function writePack(version: string, source = record, additional = [] as (typeof record)[]) {
+    const records = [source, ...additional];
     writeFileSync(
       join(packDir, "pack.yaml"),
       JSON.stringify({
         id: packId,
         version,
         title: "Adoption fixture",
-        fingerprint: computeRecordsFingerprint([source]),
+        fingerprint: computeRecordsFingerprint(records),
       }),
     );
-    writeFileSync(join(packDir, "records.jsonl"), JSON.stringify(source));
+    writeFileSync(join(packDir, "records.jsonl"), records.map((entry) => JSON.stringify(entry)).join("\n"));
   }
 
   beforeEach(() => {
@@ -596,7 +597,13 @@ describe("reconciling an adopted duplicate", () => {
           const updates = args.updates as { content: string; tags: string[] };
           const row = rows.get(id);
           if (!row) return reply("Error: Memory not found", true);
-          const tags = [...new Set(updates.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))];
+          const tags = [
+            ...new Set(
+              updates.tags
+                .map((tag) => Array.from(tag.trim().replaceAll(",", "-")).slice(0, 100).join("").toLowerCase())
+                .filter(Boolean),
+            ),
+          ].slice(0, 100);
           if (!args.versioned) {
             row.tags = tags;
             return reply(`Successfully updated memory metadata for hash ${id}.`);
@@ -747,6 +754,81 @@ describe("reconciling an adopted duplicate", () => {
     expect(writes).toEqual([]);
     expect(rows.get(adoptedId)?.tags).toContain(userTopic);
     expect(readPackLedger(packId)?.records.one?.sourceTags).toEqual(["topic:fixture"]);
+  });
+
+  const topicTags = (length: number) => Array.from({ length }, (_, index) => `topic:fixture-${index}`);
+
+  it("rejects an oversized later record before updating an earlier record", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    const prior = readPackLedger(packId);
+    const priorRow = { ...rows.get(adoptedId) };
+    writes.length = 0;
+    writePack("2.0.0", { ...record, content: "Changed fixture body." }, [
+      { ...record, key: "two", content: "Second fixture body.", tags: topicTags(98) },
+    ]);
+
+    await expect(reconcileInstalledPack(client, packDir)).rejects.toThrow(/100 tags/i);
+    expect(writes).toEqual([]);
+    expect(readPackLedger(packId)).toEqual(prior);
+    expect(rows.get(adoptedId)).toEqual(priorRow);
+  });
+
+  it("counts retained topics before updating an installed record", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    const prior = readPackLedger(packId);
+    writes.length = 0;
+    writePack("2.0.0", { ...record, content: "Changed fixture body.", tags: topicTags(97) });
+
+    await expect(reconcileInstalledPack(client, packDir)).rejects.toThrow(/100 tags/i);
+    expect(writes).toEqual([]);
+    expect(readPackLedger(packId)).toEqual(prior);
+    expect(rows.get(adoptedId)?.superseded).toBe(false);
+  });
+
+  it("counts the exact duplicate's topics before creating an adopted version", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    writePack("1.0.0", { ...record, tags: topicTags(97) });
+
+    await expect(reconcileInstalledPack(client, packDir)).rejects.toThrow(/100 tags/i);
+    expect(writes.map(({ name }) => name)).toEqual(["memory_store"]);
+    expect(rows.get(userId)).toMatchObject({ superseded: false, tags: [userTopic] });
+    expect(readPackLedger(packId)).toBeUndefined();
+  });
+
+  it.each([
+    " PACK:RECORD:other ",
+    " PACK:VERSION:1.0.1 ",
+  ])("rejects conflicting normalized reserved tag %s before sending any write", async (tag) => {
+    const { client, writes } = exactDuplicateServer();
+    writePack("1.0.0", { ...record, tags: [tag] });
+
+    await expect(reconcileInstalledPack(client, packDir)).rejects.toThrow(/reserved tag/i);
+    expect(writes).toEqual([]);
+    expect(readPackLedger(packId)).toBeUndefined();
+  });
+
+  it("version-writes and reads back exactly 100 normalized tags, then does no work on repeat", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    const version = "3.0.0-RC.1";
+    const tags = [...topicTags(96), " Topic:Fixture-0 ", " PACK:RECORD:ONE ", " PACK:VERSION:3.0.0-RC.1 "];
+    writePack(version, { ...record, content: "Changed fixture body.", tags, revision: 2 });
+    writes.length = 0;
+
+    await reconcileInstalledPack(client, packDir);
+
+    expect(writes).toHaveLength(1);
+    expect(rows.get(updatedId)?.tags.toSorted()).toEqual(
+      [...topicTags(96), userTopic, `pack:id:${packId}`, "pack:record:one", "pack:version:3.0.0-rc.1"].toSorted(),
+    );
+    expect(readPackLedger(packId)).toMatchObject({ version, records: { one: { memoryId: updatedId } } });
+    writes.length = 0;
+    expect((await reconcileInstalledPack(client, packDir)).actions).toEqual([
+      { key: "one", memoryId: updatedId, action: "noop" },
+    ]);
+    expect(writes).toEqual([]);
   });
 
   it("refuses a listed row with both requested and foreign pack ownership before writing", async () => {

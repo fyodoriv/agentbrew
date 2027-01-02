@@ -783,9 +783,9 @@ function parseMemorySearchResults(text: string, query: string): MemoryMcpMemoryR
 
   // Older numbered replies start their footer at Hash and can list tags on a separate line.
   const legacy =
-    /(?:^|\r?\n)\d+\. ([\s\S]*?)\r?\n[ \t]*Hash: ([a-f0-9]+)(?=\r?\n|$)(?:\r?\n[ \t]*Created: [^\r\n]*)?(?:\r?\n[ \t]*(?:Tags: ([^\r\n]*)|\[([^\r\n]*)\]))?/gi;
+    /(?:^|\r?\n)\d+\. ([\s\S]*?)\n[ \t]*Hash: ([a-f0-9]+)(?=\r?\n|$)(?:\r?\n[ \t]*Created: [^\r\n]*)?(?:\r?\n[ \t]*(?:Tags: ([^\r\n]*)|\[([^\r\n]*)\]))?/gi;
   return [...records.matchAll(legacy)].map(([, content, id, tags, bracketedTags]) =>
-    searchRow(id, content.trim(), tags ?? bracketedTags),
+    searchRow(id, content, tags ?? bracketedTags),
   );
 }
 
@@ -912,9 +912,9 @@ async function packStoreId(client: MemoryMcpClient, result: unknown, content: st
   if (memoryId) return memoryId;
   if (DUPLICATE_STORE.test(text)) {
     const rows = await client.memorySearch(content.slice(0, 180), "exact");
-    // Adopt only a row with the same content. A row without a pack tag may
+    // Adopt only a row with byte-for-byte matching content. A row without a pack tag may
     // be the user's own memory, so keep its earlier version.
-    const exact = rows.find((row) => row.content.trim() === content.trim());
+    const exact = rows.find((row) => row.content === content);
     if (exact?.id) {
       const packRow = exact.tags.some((tag) => tag.startsWith("pack:id:"));
       return (await client.memoryUpdate(exact.id, content, tags, { versioned: !packRow })) ?? exact.id;

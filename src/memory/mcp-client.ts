@@ -784,9 +784,7 @@ function parseExactHashRow(text: string, id: string): MemoryMcpMemoryRow | null 
   return { id, content, tags: footer[2]?.split(", ") ?? [] };
 }
 
-function boundedSearchFooter(body: string, hasOrigin: boolean, allowOptional: boolean) {
-  // A pinned tag field can span lines, but cannot establish which hash to
-  // use if two candidate footers reach the same separator.
+function legacyBoundedFooters(body: string, hasOrigin: boolean, allowOptional: boolean) {
   const footer = hasOrigin
     ? /(?=(\nHash: ([a-f0-9]+)\r?(?:\nRelevance Score: [^\r\n]*\r?)?(?:\n(?:Tags: ((?:(?!\n---(?:\r?\n|$))[\s\S])*)|[ \t]*\[([^\r\n]*)\])\r?)?\n---\r?(?=\n|$)))/gi
     : /(\nHash: ([a-f0-9]+)\r?(?:\nRelevance Score: [^\r\n]*\r?)?(?:\n(?:Tags: ([^\r\n]*)|[ \t]*\[([^\r\n]*)\])\r?)?(?:\n---\r?)?(?=\n|$))/gi;
@@ -800,22 +798,29 @@ function boundedSearchFooter(body: string, hasOrigin: boolean, allowOptional: bo
   // A diagnostics-shaped passage inside the body can precede the real
   // terminal footer. Use optional sections only after checking for that footer.
   const terminal = endings.filter((match) => /^(?:\r?\n)*$/.test(after(match)));
-  if (terminal.length || !allowOptional) return terminal.length === 1 ? terminal[0] : undefined;
+  if (terminal.length || !allowOptional) return terminal;
   const withOptional = endings.filter((match) => BOUNDED_OPTIONAL_SECTION.test(after(match)));
   // The current formatter appends diagnostics after the final record separator.
   // Earlier copies of the same section can be part of the recalled text.
   if (hasOrigin) {
     const lastEnd = withOptional.reduce((end, match) => Math.max(end, match.end), 0);
-    const last = withOptional.filter((match) => match.end === lastEnd);
-    return last.length === 1 ? last[0] : undefined;
+    return withOptional.filter((match) => match.end === lastEnd);
   }
-  return withOptional.length === 1 ? withOptional[0] : undefined;
+  return withOptional;
 }
 
-function boundedSearchRow(body: string, hasOrigin: boolean, allowOptional: boolean) {
-  const end = boundedSearchFooter(body, hasOrigin, allowOptional);
-  if (!end) return undefined;
-  return searchRow(end.id, body.slice(0, end.start), end.tags);
+function resolveLegacyBoundedRows(blocks: MemoryMcpMemoryRow[][], hasOrigin: boolean) {
+  if (blocks.every((block) => block.length === 1)) return blocks.map(([row]) => row);
+  if (!hasOrigin) return [];
+
+  // Only compare hash widths across independently framed rows. A legacy
+  // footer cannot distinguish two candidates that share the same width.
+  const widths = [...new Set(blocks[0].map(({ id }) => id.length))].filter((width) =>
+    blocks.every((block) => block.some(({ id }) => id.length === width)),
+  );
+  if (widths.length !== 1) return [];
+  const proven = blocks.map((block) => block.filter(({ id }) => id.length === widths[0]));
+  return proven.every((block) => block.length === 1) ? proven.map(([row]) => row) : [];
 }
 
 function pinnedBoundedCandidates(body: string, allowOptional: boolean, limit: number) {
@@ -854,18 +859,16 @@ async function resolveBoundedCandidates(candidates: MemoryMcpMemoryRow[], readEx
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-function parseBoundedSearchBlock(
-  block: string,
-  hasOrigin: boolean,
-  last: boolean,
-  limit: number,
-  readExact: RecallExactRead,
-) {
+function parseBoundedSearchBlock(block: string, hasOrigin: boolean, last: boolean, limit: number) {
   const prefix = /^(?:Timestamp: [^\r\n]*\r?\n)?Content: /.exec(block);
   if (!prefix) return undefined;
   const body = block.slice(prefix[0].length);
-  const candidates = hasOrigin ? pinnedBoundedCandidates(body, last, limit) : undefined;
-  return candidates ? resolveBoundedCandidates(candidates, readExact) : boundedSearchRow(body, hasOrigin, last);
+  const full = hasOrigin ? pinnedBoundedCandidates(body, last, limit) : undefined;
+  if (full) return { fullIds: true, rows: full };
+  const rows = legacyBoundedFooters(body, hasOrigin, last).map(({ id, start, tags }) =>
+    searchRow(id, body.slice(0, start), tags),
+  );
+  return { fullIds: false, rows };
 }
 
 async function parseBoundedSearchRecords(
@@ -883,16 +886,23 @@ async function parseBoundedSearchRecords(
   const headers = [...records.matchAll(heading)];
   const count = expectedCount ?? headers.length;
   if (headers[0]?.index !== 0 || headers.length !== count || count > limit) return [];
-  const rows: MemoryMcpMemoryRow[] = [];
+  const blocks = [];
   for (const [index, header] of headers.entries()) {
     if (Number(header[1]) !== index + 1) return [];
     const next = headers[index + 1];
     const block = records.slice(header.index + header[0].length, next ? next.index - 1 : records.length);
-    const row = await parseBoundedSearchBlock(block, hasOrigin, !next, limit, readExact);
-    if (!row) return [];
-    rows.push(row);
+    const parsed = parseBoundedSearchBlock(block, hasOrigin, !next, limit);
+    if (!parsed?.rows.length) return [];
+    blocks.push(parsed);
   }
-  return rows;
+  if (blocks.every(({ fullIds }) => !fullIds))
+    return resolveLegacyBoundedRows(
+      blocks.map(({ rows }) => rows),
+      hasOrigin,
+    );
+  if (blocks.some(({ fullIds }) => !fullIds)) return [];
+  const rows = await Promise.all(blocks.map((block) => resolveBoundedCandidates(block.rows, readExact)));
+  return rows.every((row) => row !== undefined) ? rows : [];
 }
 
 function pinnedNumberedTags(metadata: string): string[] | undefined {

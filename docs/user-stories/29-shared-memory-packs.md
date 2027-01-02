@@ -61,7 +61,10 @@ the client reads exact full hashes up to the existing recall result limit.
 The exact response must confirm the displayed body and tags for one
 interpretation. Recall returns no rows if the count conflicts, the evidence
 is incomplete, or two independently verified records explain the same text.
-Ordinary unambiguous recall uses a single request.
+Ordinary unambiguous recall uses a single request. For older bounded replies
+with short hashes, a shared hash width across records with distinct `Origin`
+headers can rule out a footer-shaped example. If more than one candidate
+remains, recall returns no rows without looking up short hashes.
 
 The pinned service allows at most 100 candidates per history search. For
 example, 101 versions of one pack record can exceed this limit when the

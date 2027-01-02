@@ -16,7 +16,7 @@
 #       Prints when metrics were last sent and exits 1 when that is N days ago or
 #       more (default 7), or never. Agents use it to suggest a new run.
 #   metrics.sh prepare-runner-minutes REQUESTS
-#       Manually prepare up to REQUESTS (1 to 200) job and timing API reads.
+#       Manually prepare up to REQUESTS (1 to 200) job-page API reads.
 #       This updates only the runner store and sends no metrics.
 #   metrics.sh can-send
 #       Exits 1 and prints why when a send is refused here (see "Sending needs").
@@ -67,7 +67,15 @@ valid_day() { is_day "$1"; }
 days_ago() { fmt_epoch "$((NOW_EPOCH - $1 * 86400))" +%Y-%m-%d; }
 count_lines() { awk 'NF' | wc -l | tr -d ' '; }
 # GNU timeout is not on a stock Mac; without it the command runs unbounded.
-to() { if command -v timeout >/dev/null 2>&1; then timeout "$GH_TIMEOUT" "$@"; else "$@"; fi; }
+to() {
+  if command -v timeout >/dev/null 2>&1; then
+    # Keep runner requests in the group that the command stops on cancellation.
+    if [ "${runner_group:-0}" = 1 ]; then timeout --foreground "$GH_TIMEOUT" "$@"
+    else timeout "$GH_TIMEOUT" "$@"; fi
+  else
+    "$@"
+  fi
+}
 gh_store_write() { # file key; the output on stdin. A failed write only costs the next run its speed.
   local tmp
   (umask 077; mkdir -p "$GH_STORE") 2>/dev/null && tmp="$(mktemp "$GH_STORE/.new.XXXXXX" 2>/dev/null)" || return 0
@@ -772,24 +780,7 @@ runner_range() {
       select(length == 1) | .[0] | select(.workflow_runs | type == "array")
       | .total_count | select(type == "number" and . >= 0 and . <= 2147483647 and . == floor)
     ' <<<"$response")" || return 1
-    if [ "$page" -eq 1 ]; then
-      total="$count"
-      # A list can stop at 1,000 rows. An inclusive UTC range cannot
-      # distinguish runs created in the same second.
-      if [ "$total" -ge 1000 ]; then
-        [ "$from" -lt "$through" ] || return 1
-        mid=$(((from + through) / 2))
-        before="$listed"
-        runner_range "$repo" "$from" "$mid" && runner_range "$repo" "$((mid + 1))" "$through" || return 1
-        got=$((listed - before))
-        # A reported count at either observed ceiling is a lower bound.
-        case "$total" in
-          1000|2500) [ "$got" -ge "$total" ] ;;
-          *) [ "$got" -eq "$total" ] ;;
-        esac
-        return
-      fi
-    fi
+    [ "$page" -ne 1 ] || total="$count"
     [ "$count" -eq "$total" ] || return 1
     expected=$((total - seen))
     [ "$expected" -le 100 ] || expected=100
@@ -803,7 +794,25 @@ runner_range() {
         and (if .status == "completed" then (.run_attempt | positive) else true end)))
       | map([$repo, .id, (if .status == "completed" then .run_attempt else 0 end)] | @tsv) | join("\n")
     ' <<<"$response")" || return 1
-    [ -z "$rows" ] || printf '%s\n' "$rows"
+    # An inclusive UTC range cannot distinguish runs created in the same second.
+    if [ "$total" -ge 1000 ]; then
+      [ "$from" -lt "$through" ] || return 1
+      mid=$(((from + through) / 2))
+      before="$listed"
+      runner_range "$repo" "$from" "$mid" && runner_range "$repo" "$((mid + 1))" "$through" || return 1
+      got=$((listed - before))
+      case "$total" in
+        1000|2500) [ "$got" -ge "$total" ] || return 1 ;;
+        *) [ "$got" -eq "$total" ] || return 1 ;;
+      esac
+      awk -F'\t' -v before="$before" '
+        NR == FNR { if (wanted[$2]++) duplicate = 1; next }
+        FNR > before { delete wanted[$2] }
+        END { if (duplicate) exit 1; for (id in wanted) exit 1 }
+      ' <(printf '%s\n' "$rows") "$scratch/list"
+      return
+    fi
+    [ -z "$rows" ] || printf '%s\n' "$rows" >>"$scratch/list" || return 1
     seen=$((seen + expected))
     listed=$((listed + expected))
     [ "$seen" -lt "$total" ] || return 0
@@ -821,8 +830,7 @@ runner_runs() {
     done
   done
 }
-# One job or timing request. Both count against the scan's remaining core budget
-# and (in preparation mode) the owner's request limit. Stop at the first refusal.
+# Every attempt page spends one request from both limits.
 runner_job_call() {
   if [ "$budget" -le 0 ] || [ "$job_calls" -le 0 ]; then
     job_limit_hit=1
@@ -830,52 +838,51 @@ runner_job_call() {
   fi
   budget=$((budget - 1))
   job_calls=$((job_calls - 1))
-  job_reply="$(to gh api "$@" 2>"$scratch/error")"
+  job_reply="$(to gh api "$@" 2>/dev/null)"
 }
-runner_read() { # repo, run ID, attempt. Add a row only after the whole read.
-  local repo="$1" id="$2" attempt="$3" page=1 seen=0 total=-1 count expected ms
-  local endpoint="repos/$1/actions/runs/$2" job_reply rows
-  : >"$scratch/jobs" || return 1
+runner_attempt_jobs() {
+  local endpoint="$1" id="$2" attempt="$3" page=1 seen=0 total=-1 count expected job_reply rows
   while :; do
-    if ! runner_job_call "$endpoint/jobs?filter=all&per_page=100&page=$page" --jq \
-      '{total_count, jobs: (.jobs | if type == "array" then map({id, started_at, completed_at}) else . end)}'; then
-      # Preserve the timing fallback when the whole endpoint refuses the read.
-      # A failed later page leaves known partial job data, so refuse the run.
-      [ "$job_limit_hit" -eq 0 ] && [ "$page" -eq 1 ] && grep -q 'HTTP 5[0-9][0-9]' "$scratch/error" || return 1
-      runner_job_call "$endpoint/timing" --jq '.run_duration_ms' || return 1
-      ms="$job_reply"
-      [[ "$ms" =~ ^[0-9]+$ ]] || return 1
-      awk -v r="$repo" -v id="$id" -v a="$attempt" -v ms="$ms" \
-        'BEGIN { printf "%s\t%s\t%s\t%.2f\n", r, id, a, ms / 60000 }'
-      return
-    fi
+    runner_job_call "$endpoint/attempts/$attempt/jobs?per_page=100&page=$page" --jq \
+      '{total_count, jobs: (.jobs | if type == "array" then
+        map({id, run_id, run_attempt, status, conclusion, started_at, completed_at}) else . end)}' || return 1
     count="$(jq -se 'select(length == 1) | .[0] | .total_count
-      | select(type == "number" and . >= 0 and . <= 2147483647 and . == floor)' <<<"$job_reply")" || return 1
+      | select(type == "number" and . > 0 and . <= 2147483647 and . == floor)' <<<"$job_reply")" || return 1
     [ "$total" -ne -1 ] || total="$count"
     [ "$count" -eq "$total" ] || return 1
     expected=$((total - seen))
     [ "$expected" -le 100 ] || expected=100
-    rows="$(jq -er --argjson expected "$expected" '
+    rows="$(jq -er --argjson expected "$expected" --argjson run "$id" --argjson attempt "$attempt" '
+      def timestamp: . as $time | fromdateiso8601 | select(todateiso8601 == $time);
       .jobs | select(type == "array" and length == $expected and all(.[];
         (.id | type == "number" and . > 0 and . <= 9007199254740991 and . == floor)
-        and has("started_at") and has("completed_at")))
-      | map([.id, (if .started_at == null or .completed_at == null then 0
-        else (.completed_at | fromdate) - (.started_at | fromdate) end)] | @tsv)
-      | join("\n")
+        and .run_id == $run and (.run_attempt == null or .run_attempt == $attempt)
+        and .status == "completed" and (.conclusion | type == "string" and length > 0)))
+      | map([.id, (if .conclusion == "skipped" then 0
+        else (.completed_at | timestamp) - (.started_at | timestamp) end)] | select(length == 2 and .[1] >= 0))
+      | select(length == $expected) | map(@tsv) | join("\n")
     ' <<<"$job_reply")" || return 1
-    [ -z "$rows" ] || printf '%s\n' "$rows" >>"$scratch/jobs" || return 1
+    printf '%s\n' "$rows" >>"$scratch/jobs" || return 1
     seen=$((seen + expected))
-    [ "$seen" -lt "$total" ] && { page=$((page + 1)); continue; }
-    break
+    [ "$seen" -lt "$total" ] || return 0
+    page=$((page + 1))
+  done
+}
+runner_read() { # repo, run ID, last attempt. Add a row after every attempt verifies.
+  local repo="$1" id="$2" attempt="$3" n
+  : >"$scratch/jobs" || return 1
+  for ((n = 1; n <= attempt; n++)); do
+    runner_attempt_jobs "repos/$repo/actions/runs/$id" "$id" "$n" || return 1
   done
   awk -F'\t' -v r="$repo" -v id="$id" -v a="$attempt" '
     seen[$1]++ { duplicate = 1 }
-    $2 > 0 { s += $2 }
-    END { if (duplicate) exit 1; printf "%s\t%s\t%s\t%.2f\n", r, id, a, s / 60 }' "$scratch/jobs"
+    { s += $2 }
+    END { if (duplicate) exit 1; printf "%s\t%s\t%s\t%.2f\tjobs-v1\n", r, id, a, s / 60 }' "$scratch/jobs"
 }
 
-runner_collect() ( # 0 for the ordinary gauge, positive request limit for preparation
+runner_collect() { # Runs in the command worker or the gauge's command substitution.
   local prepare="$1" budget left job_calls scratch job_limit_hit=0
+  local runner_group=1 stopped=0 store="$RUNNER_STORE"
   local count merges repo id attempt need remaining failed=0
   umask 077
   [[ "$RUNNER_RESERVE" =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
@@ -883,12 +890,17 @@ runner_collect() ( # 0 for the ordinary gauge, positive request limit for prepar
   # simultaneous reader fails before it spends quota or changes the store.
   mkdir -p "$(dirname "$RUNNER_STORE")" || return 1
   scratch="$RUNNER_STORE.lock"
-  mkdir "$scratch" || return 1
-  trap 'rm -f "$scratch/"{list,runs,todo,jobs,error,kept}; rmdir "$scratch"' EXIT
+  trap 'stopped=1' HUP INT TERM
+  if ! (trap '' HUP INT TERM; mkdir "$scratch"); then
+    trap - HUP INT TERM
+    return 1
+  fi
+  trap 'rm -f "$RUNNER_STORE.lock/"{list,runs,todo,jobs,kept}; rmdir "$RUNNER_STORE.lock"' EXIT
   trap 'exit 1' HUP INT TERM
+  [ "$stopped" = 0 ] || return 1
   left="$(runner_core_left)" || return 1
   budget=$((left - RUNNER_RESERVE))
-  runner_runs >"$scratch/list" || return 1
+  : >"$scratch/list" && runner_runs || return 1
   awk -F'\t' 'seen[$1 FS $2]++ { duplicate = 1 } $3 != 0 { print }
     END { exit duplicate }' "$scratch/list" >"$scratch/runs" || return 1
   [ -s "$scratch/runs" ] || return 1
@@ -896,13 +908,13 @@ runner_collect() ( # 0 for the ordinary gauge, positive request limit for prepar
     merges="$(g_prs_merged_7d)" || return 1
     [ "${merges:-0}" -gt 0 ] || return 1
   fi
-  [ -e "$RUNNER_STORE" ] || touch "$RUNNER_STORE" || return 1
-  # Keep only usable rows for the listed attempts. A legacy row is read again.
+  [ -e "$store" ] || store=/dev/null
+  # Only rows from verified attempt jobs can answer for a listed attempt.
   awk -F'\t' '
     NR == FNR { want[$0] = 1; next }
     { key = $1 FS $2 FS $3 }
-    NF == 4 && $4 ~ /^[0-9]+[.][0-9][0-9]$/ && key in want { print; delete want[key] }
-  ' "$scratch/runs" "$RUNNER_STORE" >"$scratch/kept" || return 1
+    NF == 5 && $5 == "jobs-v1" && $4 ~ /^[0-9]+[.][0-9][0-9]$/ && key in want { print; delete want[key] }
+  ' "$scratch/runs" "$store" >"$scratch/kept" || return 1
   awk -F'\t' -v store="$scratch/kept" 'FILENAME == store { cached[$1 FS $2 FS $3] = 1; next }
     !($0 in cached)' "$scratch/kept" "$scratch/runs" >"$scratch/todo" || return 1
   need="$(count_lines <"$scratch/todo")"
@@ -911,12 +923,12 @@ runner_collect() ( # 0 for the ordinary gauge, positive request limit for prepar
     left="$(runner_core_left)" || return 1
     [ "$budget" -le "$((left - RUNNER_RESERVE))" ] || budget=$((left - RUNNER_RESERVE))
     [ "$budget" -gt 0 ] || return 1
-    # The ordinary gauge still refuses before reading any jobs if even one
-    # request per missing run would cross the reserve.
-    [ "$prepare" -gt 0 ] || [ "$budget" -ge "$need" ] || return 1
+    # Start only if the budget covers at least one page per attempt.
+    [ "$prepare" -gt 0 ] || awk -v budget="$budget" '$3 > budget - used { exit 1 } { used += $3 }' "$scratch/todo" || return 1
     job_calls="$budget"
     [ "$prepare" -eq 0 ] || job_calls="$prepare"
     while IFS=$'\t' read -r repo id attempt; do
+      [ "$attempt" -le "$budget" ] && [ "$attempt" -le "$job_calls" ] || break
       if ! runner_read "$repo" "$id" "$attempt" >>"$scratch/kept"; then
         [ "$job_limit_hit" = 1 ] || failed=1
         break
@@ -924,19 +936,22 @@ runner_collect() ( # 0 for the ordinary gauge, positive request limit for prepar
       remaining=$((remaining - 1))
     done <"$scratch/todo"
   fi
-  mv -f "$scratch/kept" "$RUNNER_STORE" || return 1
+  # A failed pass can keep verified progress. Never replace the store with an empty result.
+  if [ "$remaining" -eq 0 ] || [ -s "$scratch/kept" ]; then
+    mv -f "$scratch/kept" "$RUNNER_STORE" || return 1
+  fi
   if [ "$prepare" -gt 0 ]; then
     count=$((need - remaining))
     printf 'Runner minutes: prepared %s run(s), %s still missing.\n' "$count" "$remaining"
     if [ "$failed" = 1 ]; then
-      echo 'Runner minutes: a job or timing read failed.' >&2
+      echo 'Runner minutes: a job read failed.' >&2
       return 1
     fi
   else
     [ "$remaining" -eq 0 ] || return 1
     dec1 "$(awk -F'\t' -v m="$merges" '{ s += $4 } END { print s / m }' "$RUNNER_STORE")"
   fi
-)
+}
 g_ci_runner_min_per_merge_7d() { runner_collect 0; }
 cmd_prepare_runner_minutes() {
   if [ "$#" -ne 1 ] || ! [[ "$1" =~ ^[1-9][0-9]{0,2}$ ]] || [ "$1" -gt 200 ]; then
@@ -1059,6 +1074,7 @@ main() {
   local raw
   raw="$(tmpf)" || return 1
   RUN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/revamp-prs.XXXXXX" 2>/dev/null)" || RUN_TMP=""
+  trap 'rm -f "$raw"; [ -z "$RUN_TMP" ] || rm -rf "$RUN_TMP"; exit 1' HUP INT TERM
   # Only a dry run reuses a kept GitHub read. A send reads GitHub again, so the
   # numbers in PostHog are as new as their timestamp.
   GH_REUSE="$dry"
@@ -1103,6 +1119,7 @@ main() {
   rm -f "$raw"
   local reused=0
   [ -z "$RUN_TMP" ] || { [ ! -e "$RUN_TMP/reused" ] || reused="$(wc -l <"$RUN_TMP/reused" | tr -d ' ')"; rm -rf "$RUN_TMP"; }
+  trap 'exit 1' HUP INT TERM
   [ "$reused" = 0 ] || echo "metrics.sh: $reused GitHub reads reuse an answer under $GH_TTL s old; REVAMP_GH_CACHE_TTL=0 reads GitHub again"
   # Kept reads are named by their command line, which holds dates: drop day-old files.
   [ "$GH_TTL" = 0 ] || find "$GH_STORE" -type f -mmin +1440 -delete 2>/dev/null
@@ -1125,4 +1142,31 @@ main() {
   echo "metrics.sh: sent $after events (HTTP 200); run_id $run_id"
 }
 
-[ "${REVAMP_METRICS_LIB:-0}" = 1 ] || main "$@"
+stop_metrics() {
+  local signal="$1" code="$2" child
+  trap '' HUP INT TERM
+  # TERM can arrive before the worker starts or before its PID is assigned.
+  set +u
+  child="${worker:-$!}"
+  if [ -n "$child" ]; then
+    kill -s "$signal" -- "-$child" 2>/dev/null || kill -s "$signal" "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+  fi
+  exit "$code"
+}
+run_metrics_command() {
+  local worker="" code=0
+  trap 'stop_metrics HUP 129' HUP
+  trap 'stop_metrics INT 130' INT
+  trap 'stop_metrics TERM 143' TERM
+  # Give the worker one process group so cancellation also reaches its in-flight reads.
+  set -m
+  (set +m; trap 'exit 1' HUP INT TERM; main "$@") <&0 &
+  worker=$!
+  set +m
+  wait "$worker" || code=$?
+  trap - HUP INT TERM
+  return "$code"
+}
+
+[ "${REVAMP_METRICS_LIB:-0}" = 1 ] || run_metrics_command "$@"

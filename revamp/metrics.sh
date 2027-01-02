@@ -386,19 +386,37 @@ merged_pr_timestamps() {
   jq -cse 'add | select(type == "array" and length == (unique_by(.repo, .number) | length))' <<<"$pages"
 }
 
-# Story S05's own rule (revamp/pr-review.mjs) over the non-bot PRs merged since the
-# locked judge_gate_active time: the share with no problem in one part of the rule.
-s05_pct() { # task|review
-  local active prs repo rows all='[]' v
-  active="$(rollout_date judge_gate_active 2>/dev/null)" || return 1
-  prs="$(merged_prs_json 14)" || return 1
+# Both percentages come from one complete S05 judgment per repo and metrics run.
+s05_percentages() {
+  local active window since until repo rows all='[]'
+  active="$(rollout_date judge_gate_active)" || return 1
+  window="$(s05_window "$active")" || return 1
+  IFS=$'\t' read -r since until <<<"$window"
   for repo in "${GH_REPOS[@]}"; do
-    rows="$(jq -c --arg repo "$repo" --arg since "$active" '[.[] | select(.repo == $repo and (.mergedAt // "") >= $since)]' <<<"$prs" | judge_prs "$repo")" || return 1
+    rows="$(s05_judge_merged "$repo" "$since" "$until")" || return 1
     all="$(json_concat "$all" "$rows")" || return 1
   done
-  v="$(jq -e --arg part "$1" '[.[] | select(.bot or .notCounted | not)] | if length == 0 then error("none")
-    else (map(select(.[$part] == null)) | length) * 100 / length end' <<<"$all")" || return 1
-  dec1 "$v"
+  jq -er '[.[] | select(.bot or .notCounted | not)] as $prs
+    | ($prs | length) as $n | select($n > 0)
+    | [(["task", "review"][] as $part
+        | ($prs | map(select(.[$part] == null)) | length) * 100 / $n)] | @tsv' <<<"$all"
+}
+
+s05_pct() { # task|review
+  local cache="${RUN_TMP:+$RUN_TMP/s05-pct.tsv}" values task review
+  # Gauge functions run in subshells. An empty file records a failed read so the
+  # second gauge cannot retry the GitHub work or report a different verdict.
+  [ -n "$cache" ] || return 1
+  if [ ! -e "$cache" ]; then
+    : >"$cache" || return 1
+    values="$(s05_percentages)" || return 1
+    printf '%s\n' "$values" >"$cache" || return 1
+  fi
+  IFS=$'\t' read -r task review <"$cache" || return 1
+  case "$1" in
+    task) dec1 "$task" ;;
+    review) dec1 "$review" ;;
+  esac
 }
 g_prs_14d_closing_issue_pct() { s05_pct task; }
 g_prs_14d_reviewed_pct() { s05_pct review; }

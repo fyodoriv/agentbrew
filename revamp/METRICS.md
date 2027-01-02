@@ -192,6 +192,12 @@ It replaced `reverted_merges_14d_pct` (#2699). That gauge counted only reverts. 
 
 Use `revamp/bin/upkeep-report --json` to compare complete ISO weeks with `.baseline.agent_hours_per_merge`. The baseline divides total tool hours by total merges across the 8 baseline weeks. Compare each weekly ratio with that baseline to check the 2-week pivot. A week with no ratio cannot establish the pivot.
 
+### Daily merge counts
+
+The two count gauges use the configured revamp repos. Their windows start at
+midnight UTC on the dates 7 and 14 days before the run. A complete reading
+requires a result from every repo.
+
 ### Repo health history
 
 Weekly reads of the same gauges from GitHub history (key GH), each window ending at 14:20 UTC. They give the four weeks before the baseline and the latest week.

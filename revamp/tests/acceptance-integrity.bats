@@ -6119,7 +6119,8 @@ case "$1 $2" in
         | [ .[] | select((.repo // "fixture/one") == $repo)
             | (.created_at // ((.day // "2026-12-07") + "T12:00:00Z")) as $time
             | select($time >= $start and $time <= $end)
-            | {id: .databaseId, status, conclusion, run_attempt: .attempt, created_at: $time} ]
+            | {id: .databaseId, status, conclusion, event, name, path, head_sha, check_suite_id,
+               run_attempt: .attempt, created_at: $time} ]
         | if $fault == "gap" and $repo == "fixture/one" and length == 900 then .[1:] elif $fault == "missing-parent-id" and $repo == "fixture/one" and length < 2500 then map(select(.id != 1))
           else . end as $all
         | {total_count: ($all | length), workflow_runs: ($all[:1000][($page - 1) * $size : $page * $size])}
@@ -6195,19 +6196,155 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   export REVAMP_GAUGES='ci_runner_min_per_merge_7d|health|minutes|down|5|6'
 }
 
-runner_cancelled() { # Add a cancellation before the positive control.
-  local id="$1" suite=$(($1 + 100)) head=0123456789abcdef0123456789abcdef01234567
-  jq --argjson id "$id" '[{databaseId:$id, attempt:1, status:"completed", conclusion:"cancelled"}] + .' "$T/gh-runs.json" >"$T/next"
-  mv "$T/next" "$T/gh-runs.json"
+runner_empty_run() { # Add an empty run before the positive control.
+  local id="$1" conclusion="${2:-cancelled}" suite=$(($1 + 100))
+  local head=0123456789abcdef0123456789abcdef01234567 path=.github/workflows/fixture.yml
   echo '{"total_count":0,"jobs":[]}' >"$T/jobs-$id.json"
   cp "$T/jobs-$id.json" "$T/all-jobs-$id.json"
-  jq -n --argjson id "$id" --argjson suite "$suite" --arg head "$head" '
-    {id:$id, run_attempt:1, status:"completed", conclusion:"cancelled", check_suite_id:$suite, head_sha:$head}
+  jq -n --argjson id "$id" --argjson suite "$suite" --arg head "$head" \
+    --arg conclusion "$conclusion" --arg path "$path" '
+    {id:$id, run_attempt:1, status:"completed", conclusion:$conclusion, check_suite_id:$suite,
+     head_sha:$head, event:"push", name:$path, path:$path}
   ' >"$T/run-$id.json"
-  jq -n --argjson id "$suite" --arg head "$head" '
-    {id:$id, head_sha:$head, app:{slug:"github-actions"}, status:"completed", conclusion:"cancelled", latest_check_runs_count:0}
+  jq --slurpfile run "$T/run-$id.json" '
+    [$run[0] | .databaseId = .id | .attempt = .run_attempt] + .
+  ' "$T/gh-runs.json" >"$T/next"
+  mv "$T/next" "$T/gh-runs.json"
+  jq -n --argjson id "$suite" --arg head "$head" --arg conclusion "$conclusion" '
+    {id:$id, head_sha:$head, app:{slug:"github-actions"}, status:"completed", conclusion:$conclusion, latest_check_runs_count:0}
   ' >"$T/suite-$suite.json"
   echo '{"total_count":0,"check_runs":[]}' >"$T/checks-$suite.json"
+}
+
+runner_cancelled() { runner_empty_run "$1"; }
+
+@test "CI runner minutes: two proven startup failures preserve the exact next job total" {
+  runner_fixture
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  jq '[.[1], (.[0] | .attempt = 1 | .conclusion = "failure")] +
+    [range(1000;2673) | {databaseId:., attempt:1, status:"completed",
+      day:(if . < 1850 then "2026-12-05" else "2026-12-06" end)}]
+  ' "$T/gh-runs.json" >"$T/next"
+  mv "$T/next" "$T/gh-runs.json"
+  jq -r '.[] | select(.databaseId >= 1000) | ["fixture/one", .databaseId, 1, 1, "jobs-v2"] | @tsv' \
+    "$T/gh-runs.json" >"$REVAMP_RUNNER_STORE"
+  cp "$REVAMP_RUNNER_STORE" "$T/verified"
+  runner_empty_run 10 failure
+  runner_empty_run 9 failure
+  jq -n '{total_count:4, jobs:[17,23,31,46] | map({
+    started_at: "2026-12-07T12:00:00Z", completed_at: ("2026-12-07T12:00:" + tostring + "Z"),
+    conclusion:"failure"})}' >"$T/jobs-11.json"
+
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 12
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prepared 4 run(s), 0 still missing"* ]]
+  [ "$(tail -4 "$REVAMP_RUNNER_STORE" | cut -f2,4,5)" = $'9\t0\tfailed-v1\n10\t0\tfailed-v1\n12\t0\tjobs-v2\n11\t117\tjobs-v2' ]
+  head -n 1673 "$REVAMP_RUNNER_STORE" >"$T/kept"
+  cmp "$T/verified" "$T/kept"
+  [ "$(cat "$T/job-reads")" = $'9/1/1\nrun-9\nsuite-109\nchecks-109\nall-jobs-9\n10/1/1\nrun-10\nsuite-110\nchecks-110\nall-jobs-10\n12/1/1\n11/1/1' ]
+  cp "$T/job-reads" "$T/cold-reads"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 12
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 0 run(s), 0 still missing"* ]]
+  cmp "$T/cold-reads" "$T/job-reads"
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+}
+
+@test "CI runner minutes: damaged startup failure evidence preserves verified rows" {
+  runner_fixture
+  runner_empty_run 10 failure
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  printf 'fixture/one\t11\t2\t1080\tjobs-v2\nfixture/one\t12\t1\t0\tjobs-v2\n' >"$T/verified"
+  cp "$T/verified" "$REVAMP_RUNNER_STORE"
+  cp "$T/jobs-10.json" "$T/attempt-10-1-1.json"
+  local fixture change check
+  while IFS='|' read -r fixture change check; do
+    cp "$T/$fixture.json" "$T/undamaged"
+    jq "$change" "$T/undamaged" >"$T/$fixture.json"
+    : >"$T/job-reads"
+    run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"prepared 0 run(s), 1 still missing"*"a job read failed"* ]]
+    [ "$(tail -1 "$T/job-reads")" = "$check" ]
+    cmp "$T/verified" "$REVAMP_RUNNER_STORE"
+    [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+    mv "$T/undamaged" "$T/$fixture.json"
+  done <<'CASES'
+attempt-10-1-1|del(.jobs)|10/1/1
+attempt-10-1-1|.total_count = 1|10/1/1
+run-10|.id = 11|run-10
+run-10|.run_attempt = 2|run-10
+run-10|.status = "in_progress"|run-10
+run-10|.conclusion = "cancelled"|run-10
+run-10|.event = "pull_request"|run-10
+run-10|.name = "Ordinary workflow name"|run-10
+run-10|.name = (.path = ".github/workflows/other.yml")|run-10
+run-10|.head_sha = ("a" * 40)|run-10
+run-10|.check_suite_id = 111|run-10
+suite-110|.id = 111|suite-110
+suite-110|.app.slug = "other-app"|suite-110
+suite-110|.head_sha = ("a" * 40)|suite-110
+suite-110|.status = "in_progress"|suite-110
+suite-110|.conclusion = "success"|suite-110
+suite-110|.latest_check_runs_count = 1|suite-110
+checks-110|del(.total_count)|checks-110
+checks-110|.check_runs = [{id:1}]|checks-110
+all-jobs-10|.jobs = null|all-jobs-10
+all-jobs-10|.total_count = 1|all-jobs-10
+CASES
+  touch "$T/all-jobs-10.5xx"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  [ "$status" -eq 1 ]; [[ "$output" == *"a job read failed"* ]]
+  [ "$(tail -1 "$T/job-reads")" = all-jobs-10 ]
+  cmp "$T/verified" "$REVAMP_RUNNER_STORE"
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+}
+
+@test "CI runner minutes: a cached startup failure still needs a qualifying fresh listing" {
+  runner_fixture
+  runner_empty_run 10 failure
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 8
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 3 run(s), 0 still missing"* ]]
+  cp "$REVAMP_RUNNER_STORE" "$T/verified"
+  cp "$T/gh-runs.json" "$T/fresh"
+  local change
+  while IFS= read -r change; do
+    jq ".[0] |= ($change)" "$T/fresh" >"$T/gh-runs.json"
+    cp "$T/verified" "$REVAMP_RUNNER_STORE"
+    : >"$T/job-reads"
+    run_metrics --dry-run
+    gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+    [ "$(cat "$T/job-reads")" = 10/1/1 ]
+    [ "$(cut -f2 "$REVAMP_RUNNER_STORE")" = $'11\n12' ]
+    [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  done <<'CASES'
+.attempt = 2
+.conclusion = "skipped"
+.event = "pull_request"
+.name = "Ordinary workflow name"
+.name = (.path = "fixture.yml")
+del(.head_sha)
+.head_sha = ("a" * 39 + "\n")
+del(.check_suite_id)
+CASES
+  [ ! -e "$T/curl.body" ]
+}
+
+@test "CI runner minutes: startup failures obey both evidence request limits" {
+  runner_fixture
+  runner_empty_run 10 failure
+  runner_empty_run 9 failure
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  GH_LEFT=1012 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 0 run(s), 4 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = 9/1/1 ]
+  [ ! -e "$REVAMP_RUNNER_STORE" ]
+  : >"$T/job-reads"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 9
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 1 run(s), 3 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = $'9/1/1\nrun-9\nsuite-109\nchecks-109\nall-jobs-9\n10/1/1' ]
+  [ "$(cat "$REVAMP_RUNNER_STORE")" = $'fixture/one\t9\t1\t0\tfailed-v1' ]
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
 }
 
 @test "CI runner minutes: a proven empty cancellation adds zero before the next verified run" {

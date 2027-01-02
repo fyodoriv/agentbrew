@@ -1,1 +1,7 @@
 row	outcome	result	date	evidence
+X23	codex-install	pass	2027-01-02	https://github.com/fyodoriv/agentbrew/blob/main/revamp/STORIES.md#january-2027-x23-trial-evidence
+X23	codex-update	pass	2027-01-02	https://github.com/fyodoriv/agentbrew/blob/main/revamp/STORIES.md#january-2027-x23-trial-evidence
+X23	codex-remove	pass	2027-01-02	https://github.com/fyodoriv/agentbrew/blob/main/revamp/STORIES.md#january-2027-x23-trial-evidence
+X23	claude-install	fail	2027-01-02	https://github.com/fyodoriv/agentbrew/blob/main/revamp/STORIES.md#january-2027-x23-trial-evidence
+X23	claude-update	fail	2027-01-02	https://github.com/fyodoriv/agentbrew/blob/main/revamp/STORIES.md#january-2027-x23-trial-evidence
+X23	claude-remove	fail	2027-01-02	https://github.com/fyodoriv/agentbrew/blob/main/revamp/STORIES.md#january-2027-x23-trial-evidence

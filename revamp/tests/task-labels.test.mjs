@@ -88,10 +88,9 @@ test("self-found work gets no owner-ask even with owner metadata or a triaged la
 test("checked triage edits the linked issue and does not label its PR", (t) => {
   for (const pr of [
     {},
-    { body: "```md\nRefs #8\n```\n\n- Part of #7" },
-    { body: "> Example\n\nRefs #7" },
-    { body: "<!-- hidden\nRefs #8\n-->\n\nPart of #7" },
-    { body: "", closingIssuesReferences: [{ url: issueUrl }] },
+    { body: "## Summary\n\nChecked task.\n\n## Details\n\n- `triaged` goes on the issue.\n\nPart of #7\n\n```sh\nExample\n```" },
+    { body: "Refs #7\n\n<pre>An example</pre>" },
+    { body: "```md\nRefs #8\n```\n\nPart of #7", closingIssuesReferences: [{ url: issueUrl }] },
   ]) {
     const result = run(t, [...triageArgs, "--apply"], { pr });
     assert.equal(result.status, 0, result.stderr);
@@ -164,6 +163,10 @@ test("triage ignores references in examples, quotes and comments", (t) => {
     "> Part of #7",
     "> Example\nPart of #7",
     "Text <!-- hidden\nPart of #7\n-->",
+    "```md\nRefs #8\n```\n\nPart of #7",
+    "- Part of #7",
+    "Example text\nPart of #7",
+    "Part of #7\n---",
   ]) {
     const result = run(t, [...triageArgs, "--apply"], { pr: { body } });
     assert.notEqual(result.status, 0, body);
@@ -177,3 +180,14 @@ test("a failed label write exits nonzero and never prints success", (t) => {
   assert.deepEqual(result.edits, [prEdit]);
   assert.equal(result.stdout, "");
 });
+
+for (const [example, body] of [
+  ["HTML code", "<pre><code>\n\nRefs #7\n\n</code></pre>"],
+  ["a comment after a quote", "> Example\n<!-- hidden\n\nRefs #7\n\n-->"],
+]) {
+  test(`triage does not treat ${example} as a task link`, (t) => {
+    const result = run(t, [...triageArgs, "--apply"], { pr: { body } });
+    assert.deepEqual(result.edits, []);
+    assert.notEqual(result.status, 0);
+  });
+}

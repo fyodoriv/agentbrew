@@ -145,8 +145,11 @@ node revamp/task-labels.mjs owner-ask OWNER/REPO PR --head SHA --explicit-sessio
 ```
 
 The command checks the open PR and, for triage, checks the same-repo link and
-the open issue. Use a GitHub closing link or a `Part of #N` or `Refs #N` line
-in the PR description prose. The options record what the agent checked.
+the open issue. Use a GitHub closing link when the description uses complex
+Markdown before the task link. For the text fallback, put `Part of #N` or
+`Refs #N` on a standalone line with blank lines around it, before any quotes,
+HTML, or code blocks. Plain text, headings, dash bullets, and simple inline
+code can precede it. The options record what the agent checked.
 GitHub cannot verify the request or the issue review from those options or
 from a label applied with a shared token.
 

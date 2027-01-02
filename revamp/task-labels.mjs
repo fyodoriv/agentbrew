@@ -5,6 +5,8 @@ import { parseArgs } from "node:util";
 const repos = new Set(["fyodoriv/agentbrew", "fyodoriv/dotfiles", "fyodoriv/careerbrew", "tasksmd/tasks.md"]);
 const policyDate = Date.parse("2027-01-01T00:00:00Z");
 const number = /^[1-9]\d*$/;
+// The body fallback reads a simple preamble, without interpreting Markdown containers.
+const preambleLine = /^(?:#{1,6} |- )?(?=[\p{L}\p{N}`])(?:[\p{L}\p{M}\p{N} #.,:;!?/'"()_*-]|`[\p{L}\p{M}\p{N} ._/-]+`)+$/u;
 const usage = `Usage:
   node revamp/task-labels.mjs triaged OWNER/REPO PR --head SHA --checked-issue ISSUE [--apply]
   node revamp/task-labels.mjs owner-ask OWNER/REPO PR --head SHA --explicit-session-request [--apply]`;
@@ -19,30 +21,12 @@ function gh(args, failure) {
 
 function hasIssueLink(pr, issue, url) {
   if (pr.closingIssuesReferences?.some((ref) => ref.url?.toLowerCase() === url)) return true;
-  let fence;
-  let comment = false;
-  let quote = false;
-  for (const line of (pr.body ?? "").split(/\r?\n/)) {
-    if (fence) {
-      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
-      if (closing?.startsWith(fence)) fence = undefined;
-      continue;
-    }
-    if (comment) {
-      comment = !line.includes("-->");
-      continue;
-    }
-    if (line.trim() === "") quote = false;
-    if (/^ {0,3}>/.test(line)) quote = true;
-    if (quote) continue;
-    fence = /^ {0,3}(?:(?:[-*+]|\d+[.)]) +)?(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) continue;
-    const prose = line.replace(/<!--.*?-->/g, "");
-    const commentStart = prose.indexOf("<!--");
-    comment = commentStart !== -1;
-    const text = comment ? prose.slice(0, commentStart) : prose;
-    const linked = /^ {0,3}(?:[-*] +)?(?:Part of|Refs) +#([1-9]\d*)\b/i.exec(text)?.[1];
-    if (linked === issue) return true;
+  const lines = (pr.body ?? "").split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
+    if (line.trim() === "") continue;
+    if (!preambleLine.test(line)) return false;
+    const task = /^(?:Part of|Refs) #([1-9]\d*)$/i.exec(line)?.[1];
+    if (task === issue && !lines[index - 1]?.trim() && !lines[index + 1]?.trim()) return true;
   }
   return false;
 }
@@ -93,7 +77,9 @@ function label(args) {
 
   if (triage) {
     const url = `https://${githubRepo}/issues/${issueNumber}`;
-    if (!hasIssueLink(pr, issueNumber, url)) throw new Error("PR does not link the checked issue in its own repo.");
+    if (!hasIssueLink(pr, issueNumber, url)) {
+      throw new Error("Use a GitHub closing link or a standalone task line in the plain opening of the PR description.");
+    }
     const issue = JSON.parse(
       gh(["api", "--hostname", "github.com", `repos/${repo}/issues/${issueNumber}`], "Could not read the checked issue."),
     );

@@ -115,7 +115,7 @@ node revamp/pr-review.mjs ready OWNER/REPO NUMBER
 
 `MODEL_ID` is the [model that reviewed](../docs/worker-models.md#review-records). For a change built on a merge train, use the commit immediately before the reviewed change as its base.
 
-S05 searches from the later of the locked activation time and the start of its 14-day UTC window. It reads merge metadata in small pages and checks up to six PRs at a time. The cache at `~/.cache/agentbrew/s05-review/` holds only the full file list for a merged head, keyed by repository, PR number, head, and rule hash. It reads reviews, comments, checks, task references, and authors fresh each run.
+S05 starts at the later of the locked activation time and midnight UTC on the day 14 days before the story date. It includes a PR merged exactly at that start time. It reads merge metadata in small pages and checks up to six PRs at a time. The cache at `~/.cache/agentbrew/s05-review/` holds only the full file list for a merged head, keyed by repository, PR number, head, and rule hash. It reads reviews, comments, checks, task references, and authors fresh each run.
 
 `ready` prints the SHA for `gh pr merge --match-head-commit`, or the missing part.
 The opt-in [`pr-merge-review-record` hook](../docs/hook-protocol.md#review-record-merge-guard) runs `ready` before an agent merges.

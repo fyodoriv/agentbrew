@@ -55,6 +55,14 @@ describe("hosted workflows", () => {
     expect(workflows.map((w) => w.name)).toContain("ci.yml");
   });
 
+  it("runs M13 parity when the reference adapter or its home resolver changes", () => {
+    const text = workflows.find((workflow) => workflow.name === "m13-mcp-writer.yml")?.text ?? "";
+    const workflow = load(text) as { on: { pull_request: { paths: string[] } } };
+    expect(workflow.on.pull_request.paths).toEqual(
+      expect.arrayContaining(["src/revamp/mcp-writer-reference.ts", "src/sync/mcp-sync.ts", "src/utils.ts"]),
+    );
+  });
+
   it.each(workflows)("$name pins every action to a full commit SHA", ({ text }) => {
     const uses = codeLines(text).filter((line) => /^\s*(-\s*)?uses:/.test(line));
     for (const line of uses) {
@@ -104,6 +112,7 @@ describe("hosted workflows", () => {
     const allowed: Record<string, string[]> = {
       "ci-flake-report.yml": ["workflow_dispatch"],
       "ci.yml": ["pull_request", "push", "schedule", "workflow_dispatch"],
+      "m13-mcp-writer.yml": ["pull_request"],
       "macos-nightly.yml": ["schedule", "workflow_dispatch"],
       "macos-rerun.yml": ["workflow_run"],
       "memory-pin-upgrade.yml": ["pull_request"],

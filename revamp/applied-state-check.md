@@ -82,6 +82,49 @@ compare, no seed check, a comment scan that ignores strings, no link target,
 no file mode, end-of-line comments dropped, and identical unparsable files
 treated as equal.
 
+## M13 native HTTPS writer prediction
+
+- **Hypothesis**: Running both writers on the same synthetic overlay exposes missing servers and lost hand edits before a live switch.
+- **Measurement**: Run `python3 -I revamp/mcp-writer-parity.py`, which runs `applied_state_check.py --seed-spec SPEC.tsv HOME_A HOME_B` and checks the written server values.
+- **Success**: Zero differences, zero lost seed items, exact server values for Claude, Codex, and both OpenCode formats, and zero writes outside the scratch homes.
+- **Pivot**: Keep TypeScript for any client with one or more mismatches or an unexplained file mode change.
+- **Anchor**: [#3323](https://github.com/fyodoriv/agentbrew/issues/3323), [#1636](https://github.com/fyodoriv/agentbrew/issues/1636), and [#1649](https://github.com/fyodoriv/agentbrew/issues/1649).
+
+### Run the paired writers
+
+From the repository root with Node dependencies and Rust installed, run:
+
+```bash
+heavy-run cargo build --locked --manifest-path rust/mcp-writer-fixture/Cargo.toml
+heavy-run python3 -I revamp/mcp-writer-parity.py
+```
+
+The harness merges a synthetic Agentfile overlay and calls the real
+`syncWithAdapter` for Claude JSON, Codex TOML, OpenCode JSON, and OpenCode
+JSONC. The Rust fixture writer inserts the same HTTPS server and literal
+headers into an existing file. Each writer runs in its own scratch home.
+Linux uses Landlock ABI 3 or newer to restrict file-content writes and
+directory entry changes. Metadata calls such as `chmod` and `chown` fall
+outside those Landlock rules. macOS uses `sandbox-exec`.
+Controls test that both writer sandboxes refuse content writes to the peer
+home and the outside canary. Around each writer and sandbox probe, the
+harness compares the peer home's contents and metadata, including its root
+mode, and checks the outside canary. A sibling root mode change must fail.
+
+The applied-state gate compares the homes. Independent assertions check
+each config against the seed plus the exact server, check modes and links,
+and catch both writers agreeing on the wrong value. Mode change controls
+cover the home root and the outside canary. Rust must refuse a name
+collision, malformed input, and a symlink at the config or parent path.
+The seed includes TypeScript's stable lock sibling to model a prior sync.
+
+Use `--reference-only` to check the TypeScript side without building Rust.
+This slice covers new HTTPS entries with literal headers. Production sync,
+locking, ownership, conflict handling, and its Codex header receipts stay
+in TypeScript. The harness passes the JSONC path directly to the OpenCode
+adapter. Production config discovery defaults to `opencode.json`.
+The fixture does not invoke any client or contact the server.
+
 ## Limits
 
 - JSONC with trailing commas does not parse, so it shows as a difference,

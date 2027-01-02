@@ -285,6 +285,14 @@ Threshold precision prediction for [#3341](https://github.com/fyodoriv/agentbrew
 - **Pivot:** Block delivery if one threshold decision differs from the exact sum or one rounded legacy row is reused.
 - **Anchor:** The 44,341-second reproduction in the [independent review](https://github.com/fyodoriv/agentbrew/pull/3343#issuecomment-8302002744).
 
+Cancellation prediction for [#3345](https://github.com/fyodoriv/agentbrew/issues/3345):
+
+- **Hypothesis:** A completed single-attempt cancellation with matching empty job lists and a matching empty GitHub Actions check suite proves zero job seconds. Bounded preparation can verify more runs in the window once it can pass those cancellations.
+- **Measurement:** Run `bats -f 'CI runner minutes' revamp/tests/acceptance-integrity.bats` with synthetic records. Count evidence requests, replay the warm store, then change the attempt and interrupt an evidence read.
+- **Success:** The cancellation contributes exactly 0 seconds, the 1,080-second control keeps its exact total, and unchanged attempts spend 0 more evidence requests. At least 8 damaged cases produce 0 false zeroes, 0 partial totals and 0 calls past either request limit. An interrupted proof leaves 0 changed cache rows and 0 locks.
+- **Pivot:** A single false zero, partial total, request past a limit or changed control sum blocks delivery. Leave unresolved runs unreadable.
+- **Anchor:** The empty attempt, all-attempt jobs and check suite in [#3345](https://github.com/fyodoriv/agentbrew/issues/3345), and the completeness and stop controls from [#3343](https://github.com/fyodoriv/agentbrew/pull/3343).
+
 `ci_runner_min_per_merge_7d` is the run time of every job (its `completed_at` minus `started_at`, every attempt) of every completed workflow run created in 7 days, divided by the PRs merged in 7 days. Parallel jobs each count. It replaced `ci_minutes_per_merge_7d` on 2026-12-13 (#1690): that gauge summed each run's wall time, which hides parallel jobs and counts queue waits. Its old PostHog values (415 and 424) are kept under the old name.
 
 The gauge lists the same eight UTC calendar dates for each repository. It verifies each page against the REST count. At 1,000 runs or more it splits the inclusive range into two ranges with no shared second, then checks the combined count and confirms that the children contain every ID from the parent page. The verified count may exceed the parent count only at the observed ceilings of 1,000 and 2,500. A capped second, a missing page, a changed count or a repeated run ID within a repo makes the gauge unreadable. Each scan may issue up to 512 run-list requests and stops at the configured API reserve.

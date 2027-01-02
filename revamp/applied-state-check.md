@@ -103,12 +103,16 @@ The harness merges a synthetic Agentfile overlay and calls the real
 `syncWithAdapter` for Claude JSON, Codex TOML, OpenCode JSON, and OpenCode
 JSONC. The Rust fixture writer inserts the same HTTPS server and literal
 headers into an existing file. Each writer runs in its own scratch home.
-Linux uses Landlock ABI 3 or newer, and macOS uses `sandbox-exec`.
-A control must prove that the sandbox refuses an outside write.
+Linux uses Landlock ABI 3 or newer to restrict file-content writes and
+directory entry changes. Metadata calls such as `chmod` and `chown` fall
+outside those Landlock rules. macOS uses `sandbox-exec`.
+A control proves the sandbox refuses an outside content write. Separate
+checks compare the outside canary's contents and metadata after each writer.
 
 The applied-state gate compares the homes. Independent assertions check
 each config against the seed plus the exact server, check modes and links,
-and catch both writers agreeing on the wrong value. Rust must refuse a name
+and catch both writers agreeing on the wrong value. Mode change controls
+cover the home root and the outside canary. Rust must refuse a name
 collision, malformed input, and a symlink at the config or parent path.
 The seed includes TypeScript's stable lock sibling to model a prior sync.
 

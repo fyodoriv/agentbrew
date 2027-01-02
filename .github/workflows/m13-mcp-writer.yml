@@ -18,6 +18,7 @@ on:
       - src/plugins/file-descriptor-lock.ts
       - src/revamp/mcp-writer-reference.ts
       - src/sync/mcp-sync.ts
+      - src/utils.ts
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}

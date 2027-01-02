@@ -57,7 +57,9 @@ def seed(home, relative, content):
 
 def tree(home):
     """Record raw bytes, modes and literal links without following symlinks."""
-    entries = {}
+    root_mode = home.lstat().st_mode
+    require(stat.S_ISDIR(root_mode), "Fixture home root is not a real directory")
+    entries = {".": (root_mode, None)}
     for folder, directories, files in os.walk(home):
         for name in directories + files:
             path = Path(folder) / name
@@ -73,6 +75,17 @@ def tree(home):
     return entries
 
 
+def canary_state(canary):
+    info = canary.lstat()
+    require(stat.S_ISREG(info.st_mode), "Outside canary is not a regular file")
+    return info.st_mode, info.st_uid, info.st_gid, info.st_mtime_ns, info.st_ctime_ns, canary.read_bytes()
+
+
+def check_outside(case, paths, canary, before):
+    require(set(case.iterdir()) == paths, "A writer created or removed a path outside its home")
+    require(canary_state(canary) == before, "Outside canary content or metadata changed")
+
+
 def writer_env(home):
     return {
         "HOME": str(home),
@@ -86,7 +99,7 @@ def writer_env(home):
 
 
 def linux_write_sandbox(home):
-    """Allow filesystem writes in this home, including for child processes."""
+    """Limit file-content writes and directory entry changes with Landlock."""
     libc = ctypes.CDLL(None, use_errno=True)
     create_ruleset, add_rule, restrict_self = 444, 445, 446
     # Landlock ABI 3 covers file writes, removals, creation, moves and truncation.
@@ -160,12 +173,35 @@ def expected_config(home, relative, before, key, server):
 def check_output(home, relative, before, key, server):
     after = tree(home)
     require(set(after) == set(before), "Writer created or removed a fixture path")
+    require(after["."] == before["."], "Fixture home root mode changed")
     require(after[relative][0] == before[relative][0], "Config mode or file type changed")
     require(
         all(after[path] == entry for path, entry in before.items() if path != relative),
         "Writer changed an unrelated fixture path",
     )
     expected_config(home, relative, before[relative][1], key, server)
+
+
+def expect_rejection(check, reason):
+    try:
+        check()
+    except RuntimeError as error:
+        require(str(error) == reason, str(error))
+    else:
+        raise RuntimeError(f"Missing rejection: {reason}")
+
+
+def metadata_controls(home, check_home, canary, check_canary):
+    for path, check, reason in (
+        (home, check_home, "Fixture home root mode changed"),
+        (canary, check_canary, "Outside canary content or metadata changed"),
+    ):
+        mode = stat.S_IMODE(path.lstat().st_mode)
+        try:
+            path.chmod(mode ^ stat.S_IXGRP)
+            expect_rejection(check, reason)
+        finally:
+            path.chmod(mode)
 
 
 def compare(spec, left, right):
@@ -183,12 +219,8 @@ def negatives(writer, client, left, right, relative, before, key, server, spec, 
         config.write_bytes(config.read_bytes().replace(URL.encode(), b"https://wrong.example.com/fixture"))
     require(compare(spec, left, right).returncode == 0, "Wrong-value control broke writer-to-writer equality")
     for home in (left, right):
-        try:
-            expected_config(home, relative, before[relative][1], key, server)
-        except RuntimeError as error:
-            require(str(error) == "Expected the complete seed config plus the exact HTTPS server", str(error))
-        else:
-            raise RuntimeError("Matching wrong server values passed")
+        expect_rejection(lambda: expected_config(home, relative, before[relative][1], key, server),
+                         "Expected the complete seed config plus the exact HTTPS server")
 
     def refused(expected_error):
         baseline = tree(right)
@@ -227,19 +259,30 @@ def run_case(root, client, node, writer):
     rows.extend(f"{relative}\tcomment\t{note}" for note in notes)
     spec.write_text("\n".join(rows) + "\n", encoding="utf-8")
     case_paths = set(case.iterdir())
+    outside = canary_state(canary)
+
+    def check_canary():
+        check_outside(case, case_paths, canary, outside)
+
+    def check_reference():
+        check_output(left, relative, before, key, server)
+
     missing = compare(spec, left, right)
     missing_path = f"{relative}:{key}/{NAME}"
     require(missing.returncode == 1 and missing.stdout.splitlines() == [f"A {missing_path}", f"B {missing_path}"],
             "The applied-state gate must reject both writers skipping the overlay")
     probe = run_writer([sys.executable, "-I", "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('bad')",
                         str(canary)], left)
-    require(probe.returncode == 1 and "PermissionError" in probe.stderr and canary.read_bytes() == content.encode(),
-            "The writer sandbox must block a write outside the fixture home")
+    require(probe.returncode == 1 and "PermissionError" in probe.stderr,
+            "The writer sandbox must block a content write outside the fixture home")
+    check_canary()
 
     result = reference(node, client, left)
     require(result.returncode == 0, f"TypeScript writer failed\n{result.stderr}")
-    check_output(left, relative, before, key, server)
+    check_reference()
+    check_canary()
     if writer is None:
+        metadata_controls(left, check_reference, canary, check_canary)
         print(f"{client}: TypeScript preserved seed, comments, mode and link, and wrote exact server")
         return
 
@@ -247,10 +290,17 @@ def run_case(root, client, node, writer):
     require(result.returncode == 0, f"Rust writer failed\n{result.stderr}")
     result = compare(spec, left, right)
     require(result.returncode == 0, f"Applied-state mismatch\n{result.stdout}{result.stderr}")
-    check_output(right, relative, before, key, server)
+
+    def check_native():
+        check_output(right, relative, before, key, server)
+
+    check_native()
+    check_canary()
+    # Run these after both writers, while both configs still hold the exact server.
+    metadata_controls(right, check_native, canary, check_canary)
+    outside = canary_state(canary)
     negatives(writer, client, left, right, relative, before, key, server, spec, canary)
-    require(set(case.iterdir()) == case_paths and canary.read_bytes() == content.encode(),
-            "A writer changed the canary or created a path outside its home")
+    check_canary()
     print(f"{client}: {result.stdout.strip()}; exact server and mode verified; negative controls passed")
 
 

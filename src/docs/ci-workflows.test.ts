@@ -55,6 +55,14 @@ describe("hosted workflows", () => {
     expect(workflows.map((w) => w.name)).toContain("ci.yml");
   });
 
+  it("runs M13 parity when the reference adapter or its home resolver changes", () => {
+    const text = workflows.find((workflow) => workflow.name === "m13-mcp-writer.yml")?.text ?? "";
+    const workflow = load(text) as { on: { pull_request: { paths: string[] } } };
+    expect(workflow.on.pull_request.paths).toEqual(
+      expect.arrayContaining(["src/revamp/mcp-writer-reference.ts", "src/sync/mcp-sync.ts", "src/utils.ts"]),
+    );
+  });
+
   it.each(workflows)("$name pins every action to a full commit SHA", ({ text }) => {
     const uses = codeLines(text).filter((line) => /^\s*(-\s*)?uses:/.test(line));
     for (const line of uses) {

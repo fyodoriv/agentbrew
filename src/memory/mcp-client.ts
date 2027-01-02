@@ -721,27 +721,59 @@ function searchRow(id: string, content: string, tagList?: string): MemoryMcpMemo
   return { id, content, tags };
 }
 
+function parseBoundedSearchRecords(records: string): MemoryMcpMemoryRow[] {
+  // The pinned formatter quotes origin-like body lines. Its unquoted Origin
+  // field identifies a real header, even when a note contains a heading.
+  const hasOrigin = /^=== Memory 1 ===\r?\nOrigin: /.test(records);
+  const heading = hasOrigin
+    ? /^=== Memory (\d+) ===\r?\nOrigin: [^\r\n]*\r?\n/gm
+    : /^=== Memory (\d+) ===\r?\n(?=(?:Timestamp: [^\r\n]*\r?\n)?Content: )/gm;
+  const headers = [...records.matchAll(heading)];
+  const rows: MemoryMcpMemoryRow[] = [];
+  for (const [index, header] of headers.entries()) {
+    if (Number(header[1]) !== index + 1) return [];
+    const next = headers[index + 1];
+    const block = records.slice(header.index + header[0].length, next ? next.index - 1 : records.length);
+    const prefix = /^(?:Timestamp: [^\r\n]*\r?\n)?Content: /.exec(block);
+    if (!prefix) return [];
+    const body = block.slice(prefix[0].length);
+    const footer =
+      /\nHash: ([a-f0-9]+)\r?(?:\nRelevance Score: [^\r\n]*\r?)?(?:\nTags: ([^\r\n]*)\r?)?(\n---\r?)?(?=\n|(?![\s\S]))/gi;
+    const endings = [...body.matchAll(footer)].filter((match) => {
+      if (hasOrigin && !match[3]) return false;
+      const rest = body.slice(match.index + match[0].length);
+      if (/^(?:\r?\n)*$/.test(rest)) return true;
+      return (
+        !next &&
+        /^\r?\n\r?\n(?:Debug Info:|--- Beliefs \(derived knowledge\) ---|\[!\] Optional section omitted)/.test(rest)
+      );
+    });
+    // Refuse competing footer candidates. A hash or tag in the body must
+    // never decide which row a caller updates.
+    if (endings.length !== 1) return [];
+    const [end] = endings;
+    rows.push(searchRow(end[1], body.slice(0, end.index), end[2]));
+  }
+  return rows;
+}
+
 function parseMemorySearchResults(text: string, query: string): MemoryMcpMemoryRow[] {
+  if (/^(?:No memories found|Found 0 memories)\b/.test(text)) return [];
   // Multiline queries can contain record headings. Skip the service's exact echo.
   const echo = ` for query: '${query}'`;
-  const header = /^Found \d+ memories[^\r\n]*?(?= for query: ')/m.exec(text);
-  const echoStart = header ? header.index + header[0].length : -1;
-  const results = echoStart >= 0 && text.startsWith(echo, echoStart) ? text.slice(echoStart + echo.length) : text;
+  const header = /^Found \d+ memories[^\r\n]*?(?= for query: ')/.exec(text);
+  if (header && !text.startsWith(echo, header[0].length)) return [];
+  const results = header ? text.slice(header[0].length + echo.length) : text;
   // The first record identifies the format. A later heading can be part of a body.
   const start = /^(?:=== Memory 1 ===(?=\r?$)|1\. )/m.exec(results);
   if (!start) return [];
   const records = results.slice(start.index);
-  if (start[0].startsWith("===")) {
-    // The bounded formatter places Origin before Content and ends each row with ---.
-    const bounded =
-      /^=== Memory \d+ ===\r?\n(?:Origin: [^\r\n]*\r?\n)?(?:Timestamp: [^\r\n]*\r?\n)?Content: ([\s\S]*?)\r?\nHash: ([a-f0-9]+)(?:\r?\nRelevance Score: [^\r\n]*)?(?:\r?\nTags: ([^\r\n]*))?(?:\r?\n---(?=\r?\n(?:=== Memory \d+ ===|\r?\n)|\r?\n?(?![\s\S]))|\r?\n?(?![\s\S]))/gim;
-    return [...records.matchAll(bounded)].map(([, content, id, tags]) => searchRow(id, content, tags));
-  }
+  if (start[0].startsWith("===")) return parseBoundedSearchRecords(records);
 
   // In 14.1.0 the numbered formatter adds an unquoted Origin line before Hash.
   // Upstream quotes origin-like body lines, so this footer preserves those lines.
   const numbered =
-    /(?:^|\r?\n\r?\n)\d+\. ([\s\S]*?)\r?\n {3}Origin: [^\r\n]*\r?\n {3}Hash: ([a-f0-9]+)\r?\n {3}Created: ([^\r\n]*)/gi;
+    /(?:^|\r?\n\r?\n)\d+\. ([\s\S]*?)\n {3}Origin: [^\r\n]*\r?\n {3}Hash: ([a-f0-9]+)\r?\n {3}Created: ([^\r\n]*)/gi;
   const rows = [...records.matchAll(numbered)];
   if (rows.length > 0) {
     return rows.map(([, content, id, created]) =>
@@ -751,7 +783,7 @@ function parseMemorySearchResults(text: string, query: string): MemoryMcpMemoryR
 
   // Older numbered replies start their footer at Hash and can list tags on a separate line.
   const legacy =
-    /(?:^|\r?\n)\d+\. ([\s\S]*?)\r?\n[ \t]*Hash: ([a-f0-9]+)(?=\r?\n|$)(?:\r?\n(?:Tags: ([^\r\n]*)|[ \t]*\[([^\r\n]*)\]))?/gi;
+    /(?:^|\r?\n)\d+\. ([\s\S]*?)\r?\n[ \t]*Hash: ([a-f0-9]+)(?=\r?\n|$)(?:\r?\n[ \t]*Created: [^\r\n]*)?(?:\r?\n[ \t]*(?:Tags: ([^\r\n]*)|\[([^\r\n]*)\]))?/gi;
   return [...records.matchAll(legacy)].map(([, content, id, tags, bracketedTags]) =>
     searchRow(id, content.trim(), tags ?? bracketedTags),
   );

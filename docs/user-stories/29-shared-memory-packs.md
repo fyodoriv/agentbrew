@@ -54,7 +54,8 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 
 Search reads the pinned service's numbered and size-limited responses. Recall
 keeps the multiline body as the service displays it, including any quoted
-origin-like lines. Record IDs and tags come from the response metadata. On a
+origin-like lines. Record IDs and tags come from the response metadata. The
+client returns no rows if a bounded reply has conflicting boundaries. On a
 duplicate store, pack install uses the matching text and keeps a version of a
 user-owned record when it adds pack tags.
 

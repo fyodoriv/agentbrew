@@ -18,8 +18,8 @@
 # item, then prints that pass; after SEC with nothing new it prints only the last line. Keep
 # SEC under a tool's time limit (540 for a 10-minute limit); a Monitor can run it in a loop.
 # Issues assigned to someone else, or with a label that starts with "blocked", are left out.
-# Agent-filed issues (body holds "Written by an agent") wait for a "triaged" label from the
-# owner's weekly triage; a "hold" line counts them. A "work-blocker" issue is never held:
+# Agent-filed issues (body holds "Written by an agent") need "triaged" before selection.
+# A "hold" line counts them. A "work-blocker" issue is never held:
 # the owner's request for that label is the triage. A "from-work-machine" issue by the repo's
 # owner is never held, and it is left out when anyone is assigned to it.
 set -uo pipefail
@@ -266,7 +266,7 @@ scan_issues() {
       whose=outside; [ -n "$me" ] && [ "$who" = "$me" ] && whose=owner
       emit "$whose" issue "$slug#$num" "by $who ($whose): $title" "$priority"
     done <<<"${issues#*$'\n'}"
-    [ "$held" -eq 0 ] || echo "hold  $name: $held agent-filed issue(s) wait for the weekly triaged label"
+    [ "$held" -eq 0 ] || echo "hold  $name: $held agent-filed issue(s) need triaged before selection"
   else
     echo "skip  $name: GitHub issues unavailable or reached the $scan_limit-item scan limit"
     incomplete=1

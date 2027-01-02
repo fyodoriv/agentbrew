@@ -9,6 +9,7 @@ const repo = "fyodoriv/agentbrew";
 const head = "a".repeat(40);
 const base = "b".repeat(40);
 const since = "2026-12-22T00:00:00Z";
+const AUDIT_DEADLINE_TEST_TIMEOUT_MS = 10_000;
 let dir: string;
 
 const review = (id: string, over: { head?: string; author?: string; verdict?: string; base?: string } = {}) => ({
@@ -637,28 +638,32 @@ it("fails the audit on a cyclic first-parent train history", () => {
   expect(result.stdout).toBe("");
 });
 
-it("shares a deadline across search and evidence reads without imposing it on ready", () => {
-  pages([head]);
-  writeFileSync(join(dir, "slow-audit"), "");
-  const preload = join(dir, "deadline.mjs");
-  writeFileSync(
-    preload,
-    `const timeout = AbortSignal.timeout;
+it(
+  "shares a deadline across search and evidence reads without imposing it on ready",
+  () => {
+    pages([head]);
+    writeFileSync(join(dir, "slow-audit"), "");
+    const preload = join(dir, "deadline.mjs");
+    writeFileSync(
+      preload,
+      `const timeout = AbortSignal.timeout;
 AbortSignal.timeout = (ms) => {
   if (ms !== 300_000) return timeout(ms);
   if (process.env.TEST_INTERACTIVE) throw new Error("interactive command used the audit deadline");
   return timeout(2_000);
 };`,
-  );
-  const env = { NODE_OPTIONS: `--import=${preload}` };
-  const result = run(["check-merged", repo, since], undefined, script, env);
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain("check-merged exceeded its five-minute limit");
-  expect(result.stdout).toBe("");
-  expect(readFileSync(join(dir, "fields"), "utf8")).toContain("pr view 42");
-  expect(existsSync(join(dir, "views"))).toBe(false);
-  expect(run(["ready", repo, "42"], undefined, script, { ...env, TEST_INTERACTIVE: "1" }).status).toBe(0);
-}, 10_000);
+    );
+    const env = { NODE_OPTIONS: `--import=${preload}` };
+    const result = run(["check-merged", repo, since], undefined, script, env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("check-merged exceeded its five-minute limit");
+    expect(result.stdout).toBe("");
+    expect(readFileSync(join(dir, "fields"), "utf8")).toContain("pr view 42");
+    expect(existsSync(join(dir, "views"))).toBe(false);
+    expect(run(["ready", repo, "42"], undefined, script, { ...env, TEST_INTERACTIVE: "1" }).status).toBe(0);
+  },
+  AUDIT_DEADLINE_TEST_TIMEOUT_MS,
+);
 
 function repairedMember(over = {}, train = {}, path = "hooks/checks/x.sh", minute = 2) {
   const merge = "d".repeat(40);

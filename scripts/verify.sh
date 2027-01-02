@@ -301,6 +301,7 @@ eval-agent-artifacts npm run --silent eval:agent-artifacts
 skills-coverage npm run --silent skills:coverage
 chat-rule-controls bash scripts/run-chat-rule-controls.sh
 chat-rule-schema-controls bash scripts/run-chat-rule-schema-controls.sh
+revamp-task-labels node --test revamp/tests/task-labels.test.mjs
 PLAN
   local shard
   for shard in $(test_shards); do

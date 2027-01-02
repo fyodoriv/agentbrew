@@ -45,6 +45,14 @@ GitHub has a per-minute (secondary) limit as well as the hourly budget. Other ag
 The merged-PR list leaves out `commits`. With it, `gh pr list` asks GitHub for 100 authors of each of 100 commits of each of 100 PRs a page. That is 1,000,000 nodes, over GitHub's 500,000-node limit, so every read failed (#1779).
 The S05 gauges read PR evidence from that list. The story uses small pages and reads each PR separately. Both use [the S05 review rule](STORIES.md#the-s05-review-rule) and look up closed PRs explicitly taken as one commit by a merged train. Both percentages exclude closures marked “not counted”. A full list of changed files that GitHub cut short is unreadable.
 
+### Agent-applied labels prediction (#1633)
+
+- **Hypothesis:** A checked agent command can apply `triaged` after issue review and `owner-ask` for a request for the work itself in the current session. This needs zero minutes of ongoing owner label maintenance and preserves the existing review and task rules.
+- **Measurement:** Run `node --test revamp/tests/task-labels.test.mjs` with a fake `gh` and `npm run verify` on hosted Linux. Compare each expected label write with the recorded call. Audit live attribution and owner maintenance only where evidence exists.
+- **Success:** 0 wrong label writes across explicit, self-found, historical, and off-scope cases. 0 regressions in the existing checks. 0 minutes of ongoing owner label maintenance after label creation.
+- **Pivot:** 1 wrong label write, 1 regression in an existing check, or 1 minute of ongoing owner maintenance. Stop rollout and inspect the first failing case.
+- **Anchor:** [#1633](https://github.com/fyodoriv/agentbrew/issues/1633) and the owner decision on 2027-01-01 that agents apply the labels.
+
 ## What is sent
 
 Two events, both content-free:
@@ -344,7 +352,7 @@ These rule checks go in the daily report, not to PostHog.
 
 | Rule | Theory | Check | Success | Pivot |
 |---|---|---|---|---|
-| N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. It reads one UTC day per request, and over REST the file list of each PR with more than 100 files (#2665). Exit 1 when it finds one; exit 2 when GitHub cannot be read (never 0), with the failed day or PR and the GitHub error | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
+| N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. It reads one UTC day per request. If the request fails with HTTP 502, HTTP 504, or `unexpected end of JSON input`, it gets the complete daily PR numbers from REST search and reads details for up to ten PRs at a time. It splits a batch once if the same kind of error recurs. Each batch must return exactly its requested PR numbers (#3324). It reads up to three long file lists at a time over REST and checks the exact count of distinct, valid paths. If a read fails, it waits for the other reads in the group before it exits (#2665, #3324). Exit 1 means it found a split fix. Exit 2 means a read failed or the results were incomplete or duplicated. The error names the affected day, batch, or PR. | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
 | #2531 | a daily forecast warns before the free Actions minutes run out, so no mail from GitHub is the first signal | `node revamp/actions-minutes.mjs` ([Actions minutes](#actions-minutes)). Exit 1 on a warning; exit 2 when GitHub cannot be read (never 0) | first warning on the December data within 24 h of the workflow change; a daily run under 60 s and 300 API calls | over 1,000 API calls or 180 s for a daily run: read only the billing summary and drop the per-job view |
 
 ### Actions minutes

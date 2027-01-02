@@ -246,6 +246,14 @@ PostHog windows start at a UTC midnight (`merged:>=date`), so their counts diffe
 
 ### CI runner minutes
 
+Prediction for [#3341](https://github.com/fyodoriv/agentbrew/issues/3341):
+
+- **Hypothesis:** Verify smaller UTC ranges when a run list reaches GitHub's cap. Reuse completed job reads across explicitly bounded passes so a busy week can produce an exact total.
+- **Measurement:** Run `bats -f 'CI runner minutes' revamp/tests/acceptance-integrity.bats` on synthetic data. Use a known sum for a 2,500-run day and count job API calls across passes. The owner will verify live counts separately.
+- **Success:** Account for all 2,500 unique runs, report zero partial totals, make zero extra job reads for unchanged attempts, and cross the API reserve zero times.
+- **Pivot:** Any missed run, wrong total or reserve breach blocks a readable result. Split enumeration and preparation into separate changes if needed.
+- **Anchor:** The 1,000-run cap and attempt cache described below, and the January 2 dry run in [#3341](https://github.com/fyodoriv/agentbrew/issues/3341).
+
 `ci_runner_min_per_merge_7d` is the run time of every job (its `completed_at` minus `started_at`, every attempt) of every completed workflow run created in 7 days, divided by the PRs merged in 7 days. Parallel jobs each count. It replaced `ci_minutes_per_merge_7d` on 2026-12-13 (#1690): that gauge summed each run's wall time, which hides parallel jobs and counts queue waits. Its old PostHog values (415 and 424) are kept under the old name.
 
 GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 to 2,700 a week across the four repos in December 2026. GitHub lists at most 1,000 runs per query, and agentbrew and careerbrew each start more than that some weeks, so the gauge lists runs one UTC day at a time; a day page that may be cut off makes it unreadable.

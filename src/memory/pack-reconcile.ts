@@ -87,8 +87,8 @@ function reconcileTags(
         ? sourceTags
         : undefined;
   if (!previousSource) return sourceTags;
-  const retained = filterSupersededTags(remote.tags).filter(
-    (tag) => !tag.startsWith("pack:") && !previousSource.includes(tag),
+  const retained = filterSupersededTags(remote.tags.map(normalizePackSourceTag)).filter(
+    (tag) => tag && !tag.startsWith("pack:") && !previousSource.includes(tag),
   );
   return [...new Set([...sourceTags, ...retained])];
 }

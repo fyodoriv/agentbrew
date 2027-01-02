@@ -65,9 +65,26 @@ export function packTagsForRecord(packId: string, version: string, key: string):
   return [`pack:id:${packId}`, normalizePackSourceTag(`pack:version:${version}`), `pack:record:${key}`];
 }
 
-/** Match the pinned memory service's spelling of an individual source tag. */
+function isServiceTagWhitespace(character: string): boolean {
+  const code = character.charCodeAt(0);
+  // Python str.strip includes U+001C to U+001F and keeps U+FEFF.
+  return (code >= 0x1c && code <= 0x1f) || /\p{White_Space}/u.test(character);
+}
+
+function trimServiceTag(tag: string): string {
+  let start = 0;
+  let end = tag.length;
+  while (start < end && isServiceTagWhitespace(tag[start])) start++;
+  while (end > start && isServiceTagWhitespace(tag[end - 1])) end--;
+  return tag.slice(start, end);
+}
+
+/** Keep an individual tag stable when the pinned service normalizes it again. */
 export function normalizePackSourceTag(tag: string): string {
-  return Array.from(tag.trim().replaceAll(",", "-")).slice(0, 100).join("").toLowerCase();
+  const cleaned = trimServiceTag(tag).replaceAll(",", "-");
+  const lowered = Array.from(cleaned).slice(0, 100).join("").toLowerCase();
+  // Lowercase can add code points and truncation can expose trailing whitespace.
+  return trimServiceTag(Array.from(lowered).slice(0, 100).join(""));
 }
 
 /** The pinned service silently drops tags beyond this limit. */

@@ -78,6 +78,8 @@ writes. The service accepts at most 100 distinct tags per row, including pack
 tags and retained user topics. AgentBrew checks this limit before writing the
 pack. If a store reports an exact duplicate, AgentBrew checks the combined
 tags before it adopts the row. A rejected row keeps its existing tags.
+AgentBrew uses tag spelling that stays the same when the service trims,
+truncates, and lowercases it again.
 
 Tag-only changes keep the current record ID. A body change creates a new
 version. Sync reads the current row back and checks its ID, body and tags

@@ -18,7 +18,7 @@ vi.mock("./pack-ledger.js", () => ({
 import { MEMORY_DB_BUSY } from "./db-guard.js";
 import { createFetchMemoryMcpClient, type MemoryMcpClient } from "./mcp-client.js";
 import { computeRecordsFingerprint, loadMemoryPackFromDir } from "./pack-contract.js";
-import { readPackLedger } from "./pack-ledger.js";
+import { readPackLedger, writePackLedger } from "./pack-ledger.js";
 import {
   contentFingerprint,
   planPackReconcile,
@@ -822,11 +822,17 @@ describe("reconciling an adopted duplicate", () => {
     }
     const ledger = readPackLedger(packId);
     if (!ledger) throw new Error("Missing fixture ledger");
+    expect(ledger.predecessorIds).toHaveLength(5);
+    const ledgerWithStaleIds = {
+      ...ledger,
+      predecessorIds: [userId, "abcde000000000099", ...(ledger.predecessorIds ?? [])],
+    };
+    writePackLedger(ledgerWithStaleIds);
     writes.length = 0;
 
     expect(await uninstallPack(client, packId)).toEqual({ deleted: 6, dryRun: true });
     expect(writes).toEqual([]);
-    expect(readPackLedger(packId)).toEqual(ledger);
+    expect(readPackLedger(packId)).toEqual(ledgerWithStaleIds);
     expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 6, dryRun: false });
     expect([...rows.keys()]).toEqual([userId]);
     expect(readPackLedger(packId)).toBeUndefined();
@@ -867,14 +873,14 @@ describe("reconciling an adopted duplicate", () => {
     expect(readPackLedger(packId)).toEqual(ledger);
   });
 
-  it("keeps the prior ledger when the reported version does not match the current row", async () => {
+  it("keeps the prior install state and predecessor ID when the update reply cannot be verified", async () => {
     const { client, rows, writes } = exactDuplicateServer([userTopic], "abcde000000000099");
     await reconcileInstalledPack(client, packDir);
     const prior = readPackLedger(packId);
     writePack("2.0.0", { ...record, content: "Updated fixture note.", revision: 2 });
 
     await expect(reconcileInstalledPack(client, packDir)).rejects.toThrow(/verify/i);
-    expect(readPackLedger(packId)).toEqual(prior);
+    expect(readPackLedger(packId)).toEqual({ ...prior, predecessorIds: [adoptedId] });
 
     writes.length = 0;
     await reconcileInstalledPack(client, packDir);

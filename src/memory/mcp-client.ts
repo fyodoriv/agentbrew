@@ -1241,15 +1241,16 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         arguments: { content_hash: id, max_response_chars: 0 },
       });
       const text = toolResultText(result);
+      if (text === `No memories found for content hash: '${id}'`) return [];
       // v14.1 neutralizes every client-authored Origin line. Accept only a
       // complete single-hash response with one server Origin and a strict footer.
       const header = `Found 1 memories (mode: hash) for content hash: '${id}'\n\n1. `;
       const parts = text.split(/\n {3}Origin: [^\n]+\n/g);
-      const footer = /^ {3}Hash: ([a-f0-9]+)\n {3}Created: [0-9T:.+Z-]+ \[([^\]\r\n[]+)\]$/.exec(parts[1] ?? "");
+      const footer = /^ {3}Hash: ([a-f0-9]+)\n {3}Created: [0-9T:.+Z-]+(?: \[([^\r\n]+)\])?$/.exec(parts[1] ?? "");
       if (!text.startsWith(header) || parts.length !== 2 || footer?.[1] !== id) {
         throw new Error("Could not verify memory ownership by ID. Kept the install ledger.");
       }
-      return footer[2].split(", ");
+      return footer[2]?.split(", ") ?? [];
     },
     async memoryDelete(id) {
       const result = await post("tools/call", {

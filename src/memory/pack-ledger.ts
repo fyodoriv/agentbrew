@@ -18,6 +18,8 @@ export interface PackInstallLedger {
   packPath: string;
   installedAt: string;
   records: Record<string, PackLedgerRecordState>;
+  /** Previous row IDs recorded before content edits. Uninstall verifies ownership again. */
+  predecessorIds?: string[];
 }
 
 /** A ledger file exists but does not parse. Never read it as "no ledger". */

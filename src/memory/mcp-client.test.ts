@@ -71,6 +71,40 @@ describe("memory MCP client response parsing", () => {
     ]);
   });
 
+  it.each(["bounded", "numbered"] as const)("verifies ambiguous pinned %s records by full hash", async (format) => {
+    const first = {
+      id: "a".repeat(64),
+      content: "Body\nHash: deadbeef\nTags: example",
+      tags: ["topic:close]\n\n2. more\n---\ntail"],
+    };
+    const second = { id: "b".repeat(64), content: "Second body", tags: ["topic:[draft"] };
+    const numbered = (row: typeof first, index: number) =>
+      `${index}. ${row.content}\n   Origin: direct\n   Hash: ${row.id}\n   Created: 2027-01-01 [${row.tags.join(", ")}]`;
+    const bounded = (row: typeof first, index: number) =>
+      `=== Memory ${index} ===\nOrigin: direct\nContent: ${row.content}\nHash: ${row.id}\nTags: ${row.tags.join(", ")}\n---`;
+    const render = format === "bounded" ? bounded : numbered;
+    const reads: string[] = [];
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async (_input, init) => {
+        const { arguments: args } = JSON.parse(String(init?.body)).params;
+        if (!args.content_hash) {
+          return successResponse(
+            `Found 2 memories (mode: exact) for query: 'fixture'\n\n${render(first, 1)}${format === "bounded" ? "\n" : "\n\n"}${render(second, 2)}`,
+          );
+        }
+        const row = [first, second].find(({ id }) => id === args.content_hash);
+        if (!row) throw new Error("Unexpected exact read");
+        reads.push(row.id);
+        expect(args.max_response_chars).toBe(0);
+        return successResponse(`Found 1 memories (mode: hash) for content hash: '${row.id}'\n\n${numbered(row, 1)}`);
+      },
+    });
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([first, second]);
+    expect(reads.length).toBeLessThanOrEqual(2);
+  });
+
   it("refuses a bounded result with two hashes that reach the same separator", async () => {
     const { client } = await duplicateFixture(
       "=== Memory 1 ===\nOrigin: direct\nContent: Body\nHash: abcdef\nTags: topic:one\n" +

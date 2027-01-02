@@ -6198,7 +6198,7 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
 
 runner_empty_run() { # Add an empty run before the positive control.
   local id="$1" conclusion="${2:-cancelled}" suite=$(($1 + 100))
-  local head=0123456789abcdef0123456789abcdef01234567 path=.github/workflows/fixture.yml
+  local head=0123456789abcdef0123456789abcdef01234567 path="${4:-.github/workflows/fixture.yml}"
   echo '{"total_count":0,"jobs":[]}' >"$T/jobs-$id.json"
   cp "$T/jobs-$id.json" "$T/all-jobs-$id.json"
   jq -n --argjson id "$id" --argjson suite "$suite" --arg head "$head" \
@@ -6232,6 +6232,129 @@ runner_cancelled() { runner_empty_run "$1"; }
   [ "$(cat "$T/job-reads")" = $'10/1/1\nrun-10\nsuite-110\nchecks-110\nall-jobs-10' ]
   [ "$(cut -f2,3,4 "$REVAMP_RUNNER_STORE")" = $'10\t1\t0' ]
   [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+}
+
+@test "CI runner minutes: conflicting or incomplete explicit startup failure evidence refuses zero" {
+  runner_fixture
+  runner_empty_run 10 startup_failure 'Fixture CI'
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  printf 'fixture/one\t11\t2\t1080\tjobs-v2\nfixture/one\t12\t1\t0\tjobs-v2\n' >"$T/verified"
+  cp "$T/verified" "$REVAMP_RUNNER_STORE"
+  cp "$T/jobs-10.json" "$T/attempt-10-1-1.json"
+
+  local fixture change last_read
+  while IFS='|' read -r fixture change last_read; do
+    cp "$T/$fixture.json" "$T/original"
+    jq "$change" "$T/original" >"$T/$fixture.json"
+    : >"$T/job-reads"
+    run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"prepared 0 run(s), 1 still missing"*"a job read failed"* ]]
+    [ "$(tail -1 "$T/job-reads")" = "$last_read" ]
+    cmp "$T/verified" "$REVAMP_RUNNER_STORE"
+    [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+    mv "$T/original" "$T/$fixture.json"
+  done <<'CASES'
+attempt-10-1-1|.jobs = null|10/1/1
+run-10|.id = 11|run-10
+run-10|.run_attempt = 2|run-10
+run-10|.status = "in_progress"|run-10
+run-10|.conclusion = "failure"|run-10
+run-10|.event = "pull_request"|run-10
+run-10|.name = "Other CI"|run-10
+run-10|.path = ".github/workflows/other.yml"|run-10
+run-10|.head_sha = ("a" * 40)|run-10
+run-10|.check_suite_id = 111|run-10
+suite-110|.app.slug = "other-app"|suite-110
+suite-110|.head_sha = ("a" * 40)|suite-110
+suite-110|.conclusion = "failure"|suite-110
+suite-110|.latest_check_runs_count = 1|suite-110
+checks-110|del(.check_runs)|checks-110
+checks-110|.check_runs = [{id:1}]|checks-110
+all-jobs-10|.total_count = "0"|all-jobs-10
+all-jobs-10|.jobs = [{id:1}]|all-jobs-10
+CASES
+
+  touch "$T/all-jobs-10.5xx"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  [ "$status" -eq 1 ]; [[ "$output" == *"a job read failed"* ]]
+  cmp "$T/verified" "$REVAMP_RUNNER_STORE"
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  rm "$T/all-jobs-10.5xx"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 1 run(s), 0 still missing"* ]]
+  [ "$(cut -f2,4 "$REVAMP_RUNNER_STORE")" = $'11\t1080\n12\t0\n10\t0' ]
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  [ ! -e "$T/curl.body" ]
+}
+
+@test "CI runner minutes: explicit startup failure proof is bound to the fresh listing" {
+  runner_fixture
+  runner_empty_run 10 startup_failure 'Fixture CI'
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  printf 'fixture/one\t10\t1\t0\tfailed-v2:0123456789abcdef0123456789abcdef01234567:110:.github/workflows/fixture.yml\n' >"$REVAMP_RUNNER_STORE"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 8
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 3 run(s), 0 still missing"* ]]
+  grep -Eq $'^fixture/one\t10\t1\t0\tstartup-failure-v1:' "$REVAMP_RUNNER_STORE"
+  cp "$REVAMP_RUNNER_STORE" "$T/verified"
+  cp "$T/gh-runs.json" "$T/fresh"
+  cp "$T/job-reads" "$T/cold-reads"
+
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 0 run(s), 0 still missing"* ]]
+  cmp "$T/cold-reads" "$T/job-reads"
+  cmp "$T/verified" "$REVAMP_RUNNER_STORE"
+
+  local change reads
+  while IFS='|' read -r change reads; do
+    jq ".[0] |= ($change)" "$T/fresh" >"$T/gh-runs.json"
+    cp "$T/verified" "$REVAMP_RUNNER_STORE"
+    : >"$T/job-reads"
+    run_metrics --dry-run
+    gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+    [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq "$reads" ]
+    [ "$(cut -f2,4 "$REVAMP_RUNNER_STORE")" = $'11\t1080\n12\t0' ]
+    [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  done <<'CASES'
+.attempt = 2|1
+.conclusion = "failure"|1
+. + {conclusion: "failure", name: .path}|2
+.event = "pull_request"|1
+del(.name)|1
+.name = "   "|1
+.name = "Other CI"|2
+.path = ".github/workflows/other.yml"|2
+.head_sha = ("a" * 40)|2
+.check_suite_id = 111|2
+CASES
+}
+
+@test "CI runner minutes: explicit startup failure spends five reads only within both limits" {
+  runner_fixture
+  printf '[]\n' >"$T/gh-runs.json"
+  runner_empty_run 9 startup_failure 'Fixture: Lint\Tests' .github/workflows/lint.yml
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 4
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 0 run(s), 1 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = 9/1/1 ]
+  [ ! -e "$REVAMP_RUNNER_STORE" ]; [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  : >"$T/job-reads"
+
+  GH_LEFT=1012 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 0 run(s), 1 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = 9/1/1 ]
+  [ ! -e "$REVAMP_RUNNER_STORE" ]; [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  : >"$T/job-reads"
+
+  GH_LEFT=1013 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 1 run(s), 0 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = $'9/1/1\nrun-9\nsuite-109\nchecks-109\nall-jobs-9' ]
+  [ "$(cut -f2,3,4 "$REVAMP_RUNNER_STORE")" = $'9\t1\t0' ]
+  : >"$T/job-reads"
+  GH_LEFT=1008 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 1
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 0 run(s), 0 still missing"* ]]
+  [ ! -s "$T/job-reads" ]; [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
 }
 
 @test "CI runner minutes: two proven startup failures preserve the exact next job total" {

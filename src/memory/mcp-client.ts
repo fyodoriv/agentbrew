@@ -775,6 +775,44 @@ function parseBoundedSearchRecords(
   return rows;
 }
 
+function hasCompleteNumberedRows(records: string, rows: RegExpExecArray[], declaredCount: number | undefined): boolean {
+  if (rows.length !== declaredCount) return false;
+  let end = 0;
+  for (const [index, row] of rows.entries()) {
+    if (row.index !== end || Number(row[1]) !== index + 1) return false;
+    end += row[0].length;
+  }
+  return /^(?:\r?\n)*$/.test(records.slice(end));
+}
+
+function parseNumberedSearchRecords(
+  records: string,
+  declaredCount: number | undefined,
+  forDuplicate: boolean,
+): MemoryMcpMemoryRow[] {
+  // In 14.1.0 the numbered formatter adds an unquoted Origin line before Hash.
+  // Upstream quotes origin-like body lines, so this footer preserves those lines.
+  const numbered =
+    /(?:^|\r?\n\r?\n)(\d+)\. ([\s\S]*?)\n {3}Origin: [^\r\n]*\r?\n {3}Hash: ([a-f0-9]+)\r?\n {3}Created: ([^\r\n]*)/gi;
+  const rows = [...records.matchAll(numbered)];
+  if (rows.length > 0) {
+    // Older bodies can quote an Origin footer. A write needs every declared
+    // row, in order, with no stray text between rows or after the last footer.
+    if (forDuplicate && !hasCompleteNumberedRows(records, rows, declaredCount)) return [];
+    return rows.map(([, , content, id, created]) =>
+      searchRow(id, content, created?.match(/ \[([^\r\n]*)\](?: \(via [^\r\n]*\))?$/)?.[1]),
+    );
+  }
+
+  // The older footer is useful for recall, but body text can mimic its fields.
+  if (forDuplicate) return [];
+  const legacy =
+    /(?:^|\r?\n)\d+\. ([\s\S]*?)\n[ \t]*Hash: ([a-f0-9]+)(?=\r?\n|$)(?:\r?\n[ \t]*Created: [^\r\n]*)?(?:\r?\n[ \t]*(?:Tags: ([^\r\n]*)|\[([^\r\n]*)\]))?/gi;
+  return [...records.matchAll(legacy)].map(([, content, id, tags, bracketedTags]) =>
+    searchRow(id, content, tags ?? bracketedTags),
+  );
+}
+
 function parseMemorySearchResults(text: string, query: string, forDuplicate: boolean): MemoryMcpMemoryRow[] {
   if (/^(?:No memories found|Found 0 memories)\b/.test(text)) return [];
   // Multiline queries can contain record headings. Skip the service's exact echo.
@@ -786,8 +824,8 @@ function parseMemorySearchResults(text: string, query: string, forDuplicate: boo
   const start = /^(?:=== Memory 1 ===(?=\r?$)|1\. )/m.exec(results);
   if (!start) return [];
   const records = results.slice(start.index);
+  const declared = /^Found (\d+) memories\b/.exec(text);
   if (start[0].startsWith("===")) {
-    const declared = /^Found (\d+) memories\b/.exec(text);
     const envelope = results.slice(0, start.index);
     const truncated = /^\[!\] RESPONSE TRUNCATED: Showing (\d+) of (\d+) results\.\r?$/m.exec(envelope);
     if (
@@ -799,24 +837,7 @@ function parseMemorySearchResults(text: string, query: string, forDuplicate: boo
     const count = truncated?.[1] ?? declared?.[1];
     return parseBoundedSearchRecords(records, count === undefined ? undefined : Number(count), forDuplicate);
   }
-
-  // In 14.1.0 the numbered formatter adds an unquoted Origin line before Hash.
-  // Upstream quotes origin-like body lines, so this footer preserves those lines.
-  const numbered =
-    /(?:^|\r?\n\r?\n)\d+\. ([\s\S]*?)\n {3}Origin: [^\r\n]*\r?\n {3}Hash: ([a-f0-9]+)\r?\n {3}Created: ([^\r\n]*)/gi;
-  const rows = [...records.matchAll(numbered)];
-  if (rows.length > 0) {
-    return rows.map(([, content, id, created]) =>
-      searchRow(id, content, created?.match(/ \[([^\r\n]*)\](?: \(via [^\r\n]*\))?$/)?.[1]),
-    );
-  }
-
-  // Older numbered replies start their footer at Hash and can list tags on a separate line.
-  const legacy =
-    /(?:^|\r?\n)\d+\. ([\s\S]*?)\n[ \t]*Hash: ([a-f0-9]+)(?=\r?\n|$)(?:\r?\n[ \t]*Created: [^\r\n]*)?(?:\r?\n[ \t]*(?:Tags: ([^\r\n]*)|\[([^\r\n]*)\]))?/gi;
-  return [...records.matchAll(legacy)].map(([, content, id, tags, bracketedTags]) =>
-    searchRow(id, content, tags ?? bracketedTags),
-  );
+  return parseNumberedSearchRecords(records, declared ? Number(declared[1]) : undefined, forDuplicate);
 }
 
 function toolResultText(result: unknown): string {

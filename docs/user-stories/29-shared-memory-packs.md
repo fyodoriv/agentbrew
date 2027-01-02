@@ -57,8 +57,12 @@ keeps the multiline body as the service displays it, including any quoted
 origin-like lines. Record IDs and tags come from the response metadata. The
 client returns no rows when bounded record headings conflict with the declared
 count. Pack install requires an exact text match, including whitespace, and
-skips adoption if the reply cannot establish the record boundaries. Adding
-pack tags to a user-owned record keeps its earlier version.
+skips adoption if the reply cannot establish the record boundaries. Older
+numbered replies can still display recalled text. Duplicate recovery in a
+numbered reply requires an origin footer for every declared row in order.
+If the service quotes a line and the displayed text differs from the original,
+the pack record can remain uninstalled. Adding pack tags to a user-owned
+record keeps its earlier version.
 
 ## Pack layout (v1)
 

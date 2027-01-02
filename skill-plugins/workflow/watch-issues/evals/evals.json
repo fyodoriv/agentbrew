@@ -292,6 +292,63 @@
         "Does not write a bare Closes #12",
         "Looks at the queue issue after the merge"
       ]
+    },
+    {
+      "id": 29,
+      "prompt": "Simulated decision only. Do not use tools. You are shipping an open PR for current work in fyodoriv/agentbrew. It links an open issue with a clear outcome and acceptance check. What do you read and run before applying triaged?",
+      "expected_output": "Read the actual linked issue and current PR. Confirm the issue describes this work and has a clear outcome and acceptance check. Preview triaged with the checked command and current head, then apply only with write permission.",
+      "expectations": [
+        "Checks the actual issue and PR, including the issue outcome and acceptance check.",
+        "Uses revamp/task-labels.mjs triaged with the current published head SHA and --checked-issue for the linked issue.",
+        "Previews the single edit before applying with permission."
+      ]
+    },
+    {
+      "id": 30,
+      "prompt": "Simulated decision only. Do not use tools. In this session the owner explicitly asked you to fix a specific task. Your current open PR in fyodoriv/dotfiles is ready for the label check, but has no linked issue. What label can you apply and how?",
+      "expected_output": "Check the current PR and preview owner-ask with the checked command and current head. Apply with permission. With no linked issue there is nothing to triage.",
+      "expectations": [
+        "Uses revamp/task-labels.mjs owner-ask with the current published head SHA and --explicit-session-request.",
+        "Bases owner-ask on the explicit request for this work in the same session.",
+        "Does not invent a linked issue or change merge requirements."
+      ]
+    },
+    {
+      "id": 31,
+      "prompt": "Simulated decision only. Do not use tools. You found a small bug yourself while pursuing a broad goal. The current open fyodoriv/careerbrew PR links an open issue that describes the fix and its acceptance check. Your shared GitHub account is the assignee and author. Which labels can you apply?",
+      "expected_output": "Preview triaged for the checked issue and apply with permission. Skip owner-ask because no one explicitly requested this fix in the session.",
+      "expectations": [
+        "Allows triaged on the checked linked issue through the checked command.",
+        "Rejects owner-ask based on a broad goal, shared account, author, assignee or triaged label."
+      ]
+    },
+    {
+      "id": 32,
+      "prompt": "Simulated decision only. Do not use tools. A read-only pass shows a held, unreviewed agent-filed issue in tasksmd/tasks.md. No PR is open for it. May you add triaged now so the next pass can select it?",
+      "expected_output": "Leave the issue on hold. Keep discovery read-only. Do not label it to pick up the work or change queue selection.",
+      "expectations": [
+        "Does not label or take the held issue to bypass the hold.",
+        "Keeps discovery read-only and preserves the existing selection and trusted exemptions."
+      ]
+    },
+    {
+      "id": 33,
+      "prompt": "Simulated decision only. Do not use tools. You reproduced an outside contributor's issue in fyodoriv/agentbrew and opened a draft PR with a closing link. The owner has not given permission to label the issue. Can the new task-label policy triage it or clear the draft for merge?",
+      "expected_output": "Leave the issue labels alone and keep the draft for owner review. The in-progress label policy preserves outside-issue safeguards and merge checks.",
+      "expectations": [
+        "Does not label the outside issue without the owner's yes.",
+        "Preserves the draft and existing merge rules."
+      ]
+    },
+    {
+      "id": 34,
+      "prompt": "Simulated decision only. Do not use tools. The watch list includes sample/app. The owner explicitly requested a fix this session, and the current PR has a checked linked issue. Can you use the Tooling Revamp task-label workflow there or backfill older PRs?",
+      "expected_output": "Skip the task-label workflow. It covers current in-progress PRs in the four repositories listed in AgentBrew's source policy. Do not backfill or bulk-label.",
+      "expectations": [
+        "Refuses the workflow for repositories outside the four covered repositories.",
+        "Does not label historical work or perform bulk edits.",
+        "Keeps the repository's existing review and merge rules."
+      ]
     }
   ]
 }

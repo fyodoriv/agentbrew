@@ -790,17 +790,22 @@ runner_range() {
     [ "$expected" -le 100 ] || expected=100
     rows="$(jq -er --arg repo "$repo" --arg start "$start" --arg end "$end" --argjson expected "$expected" '
       def positive: type == "number" and . > 0 and . <= 9007199254740991 and . == floor;
-      def proof_identity($marker):
+      def proof_identity($marker; $name):
         if (.path | type == "string" and test("^\\.github/workflows/[^/[:cntrl:]\\\\]+\\.ya?ml\\z"))
           and (.head_sha | type == "string" and test("^[0-9a-f]{40}\\z")) and (.check_suite_id | positive)
-        then ["\($marker):\(.head_sha):\(.check_suite_id):\(.path)", .path, .head_sha, .check_suite_id]
+        then [.path, .head_sha, .check_suite_id] as $fields
+          | if $name == null then ["\($marker):\(.head_sha):\(.check_suite_id):\(.path)"] + $fields
+            else ["\($marker):\(($fields + [$name]) | @json)"] + $fields + [$name] end
         else ["-"] end;
       def empty_proof:
         if .status != "completed" then ["-"]
         elif .conclusion == "cancelled" then
-          if .run_attempt == 1 then ["cancelled-v1"] else proof_identity("cancelled-retry-v2") end
+          if .run_attempt == 1 then ["cancelled-v1"] else proof_identity("cancelled-retry-v2"; null) end
         elif .run_attempt == 1 and .conclusion == "failure" and .event == "push" and .name == .path
-        then proof_identity("failed-v2")
+        then proof_identity("failed-v2"; null)
+        elif .run_attempt == 1 and .conclusion == "startup_failure" and .event == "push"
+          and (.name | type == "string" and test("[^[:space:]]") and (test("[[:cntrl:]]") | not))
+        then proof_identity("startup-failure-v1"; .name)
         else ["-"] end;
       .workflow_runs | select(length == $expected and all(.[];
         (.id | positive)
@@ -893,6 +898,7 @@ runner_verify_empty_attempt() { # Uses the listing evidence for this runner_read
       # Prove the earlier jobs against complete lists that fit in one page each.
       awk -F'\t' '$2 > 0 { timed = 1 } END { exit !(timed && NR <= 100) }' "$scratch/jobs" || return 1 ;;
     failed-v2) conclusion=failure ;;
+    startup-failure-v1) conclusion=startup_failure ;;
     *) return 1 ;;
   esac
   runner_empty_list jobs || return 1
@@ -903,11 +909,12 @@ runner_verify_empty_attempt() { # Uses the listing evidence for this runner_read
   fi
   runner_job_call "$endpoint" || return 1
   suite="$(jq -ser --argjson id "$id" --argjson attempt "$attempt" --arg conclusion "$conclusion" --arg path "$listed_path" \
-    --arg head "$listed_head" --argjson suite_id "${listed_suite:-null}" '
+    --arg head "$listed_head" --argjson suite_id "${listed_suite:-null}" --arg name "$listed_name" '
     select(length == 1) | .[0]
     | select(.id == $id and .run_attempt == $attempt and .status == "completed" and .conclusion == $conclusion)
     | select($path == "" or (.path == $path and .head_sha == $head and .check_suite_id == $suite_id))
     | select($conclusion != "failure" or (.event == "push" and .name == $path))
+    | select($conclusion != "startup_failure" or (.event == "push" and (.name | type == "string") and ([.name] | @tsv) == $name))
     | select(.check_suite_id | type == "number" and . > 0 and . <= 9007199254740991 and . == floor)
     | select(.head_sha | type == "string" and length == 40 and test("^[0-9a-f]+$"))
     | [.check_suite_id, .head_sha] | @tsv
@@ -970,7 +977,7 @@ runner_attempt_jobs() {
 }
 runner_read() { # Add a row after every attempt verifies.
   local repo="$1" id="$2" latest_attempt="$3" empty_marker="$4" n
-  local listed_path="$5" listed_head="$6" listed_suite="$7" verified_marker=jobs-v2
+  local listed_path="$5" listed_head="$6" listed_suite="$7" listed_name="$8" verified_marker=jobs-v2
   : >"$scratch/jobs" || return 1
   for ((n = 1; n <= latest_attempt; n++)); do
     runner_attempt_jobs "repos/$repo/actions/runs/$id" "$id" "$n" || return 1
@@ -988,7 +995,7 @@ runner_read() { # Add a row after every attempt verifies.
 runner_collect() { # Runs in the command worker or the gauge's command substitution.
   local prepare="$1" budget left job_calls scratch job_limit_hit=0
   local runner_group=1 stopped=0 store="$RUNNER_STORE"
-  local count merges repo id attempt marker path head suite_id need remaining failed=0
+  local count merges repo id attempt marker path head suite_id name need remaining failed=0
   umask 077
   [[ "$RUNNER_RESERVE" =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
   # One process owns the store while listing, fetching and replacing rows. A
@@ -1022,7 +1029,7 @@ runner_collect() { # Runs in the command worker or the gauge's command substitut
     $4 !~ /^(0|[1-9][0-9]*)$/ || $4 > max { next }
     $5 == "jobs-v2" ||
     ($5 ~ /^cancelled-retry-v2:/ && $3 > 1 && $4 > 0 && $5 == want[key]) ||
-    (($5 == "cancelled-v1" || $5 ~ /^failed-v2:/) && $3 == 1 && $4 == "0" && $5 == want[key]) { print; delete want[key] }
+    (($5 == "cancelled-v1" || $5 ~ /^(failed-v2|startup-failure-v1):/) && $3 == 1 && $4 == "0" && $5 == want[key]) { print; delete want[key] }
   ' "$scratch/runs" "$store" >"$scratch/kept" || return 1
   awk -F'\t' -v store="$scratch/kept" 'FILENAME == store { cached[$1 FS $2 FS $3] = 1; next }
     !(($1 FS $2 FS $3) in cached)' "$scratch/kept" "$scratch/runs" >"$scratch/todo" || return 1
@@ -1036,9 +1043,9 @@ runner_collect() { # Runs in the command worker or the gauge's command substitut
     [ "$prepare" -gt 0 ] || awk -v budget="$budget" '$3 > budget - used { exit 1 } { used += $3 }' "$scratch/todo" || return 1
     job_calls="$budget"
     [ "$prepare" -eq 0 ] || job_calls="$prepare"
-    while IFS=$'\t' read -r repo id attempt marker path head suite_id; do
+    while IFS=$'\t' read -r repo id attempt marker path head suite_id name; do
       [ "$attempt" -le "$budget" ] && [ "$attempt" -le "$job_calls" ] || break
-      if ! runner_read "$repo" "$id" "$attempt" "$marker" "$path" "$head" "$suite_id" >>"$scratch/kept"; then
+      if ! runner_read "$repo" "$id" "$attempt" "$marker" "$path" "$head" "$suite_id" "$name" >>"$scratch/kept"; then
         [ "$job_limit_hit" = 1 ] || failed=1
         break
       fi

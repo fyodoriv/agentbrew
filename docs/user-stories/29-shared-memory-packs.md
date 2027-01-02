@@ -54,9 +54,10 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 
 Search reads the pinned service's numbered and size-limited responses. Recall
 keeps the multiline body as the service displays it, including any quoted
-origin-like lines. Record IDs and tags come from the response metadata. The
-client returns no rows when bounded record headings conflict with the declared
-count. Pack install requires an exact text match, including whitespace, and
+origin-like lines and diagnostic text. Actual diagnostics after the last
+bounded record stay outside its body. Record IDs and tags come from the
+response metadata. The client returns no rows when bounded record headings
+conflict with the declared count. Pack install requires an exact text match, including whitespace, and
 skips adoption if the reply cannot establish the record boundaries. Older
 numbered replies can still display recalled text. Duplicate recovery in a
 numbered reply requires an origin footer for every declared row in order.

@@ -735,6 +735,9 @@ function boundedSearchFooter(body: string, hasOrigin: boolean, allowOptional: bo
   const optional =
     /^\r?\n\r?\n(?:Debug Info:\r?\n {2}Pre-filter count: (?:\d+|N\/A)\r?\n {2}Post-filter count: (?:\d+|N\/A)|--- Beliefs \(derived knowledge\) ---|\[!\] Optional section omitted to fit response limit\.)(?=\r?\n|$)/;
   const withOptional = endings.filter((match) => optional.test(after(match)));
+  // The current formatter appends diagnostics after the final record separator.
+  // Earlier copies of the same section can be part of the recalled text.
+  if (hasOrigin) return withOptional.at(-1);
   return withOptional.length === 1 ? withOptional[0] : undefined;
 }
 

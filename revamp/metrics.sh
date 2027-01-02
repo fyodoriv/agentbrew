@@ -798,7 +798,7 @@ runner_range() {
       def empty_proof:
         if .status != "completed" then ["-"]
         elif .conclusion == "cancelled" then
-          if .run_attempt == 1 then ["cancelled-v1"] else proof_identity("cancelled-retry-v1") end
+          if .run_attempt == 1 then ["cancelled-v1"] else proof_identity("cancelled-retry-v2") end
         elif .run_attempt == 1 and .conclusion == "failure" and .event == "push" and .name == .path
         then proof_identity("failed-v2")
         else ["-"] end;
@@ -861,17 +861,25 @@ runner_empty_list() {
   jq -se --arg field "$1" 'length == 1 and (.[0] | .total_count == 0 and .[$field] == [])' <<<"$job_reply" >/dev/null
 }
 runner_retry_list() {
-  local field="$1" id="$2"
-  jq -se --arg field "$field" --argjson run "$id" --rawfile prior "$scratch/jobs" '
+  local field="$1" id="$2" suite_id="$3" head="$4"
+  jq -se --arg field "$field" --argjson run "$id" --argjson suite "$suite_id" --arg head "$head" \
+    --rawfile prior "$scratch/jobs" '
     def evidence: {id, status, conclusion, started_at, completed_at};
+    def optional_timestamp:
+      . == null or (type == "string" and (. as $time | (try (fromdateiso8601 | todateiso8601) catch null) == $time));
     ($prior | [split("\n")[] | select(length > 0) | (split("\t")[2] | fromjson)]) as $earlier
     | ($earlier | length) as $count
     | ($earlier | INDEX(.id)) as $by_id
     | select(length == 1 and $count <= 100 and ($by_id | length) == $count) | .[0]
     | .[$field] as $items
     | .total_count == $count and ($items | type == "array" and length == $count)
-      and ($field != "jobs" or all($items[];
-        .run_id == $run and (.run_attempt == null or .run_attempt == $by_id[.id | tostring].attempt)))
+      and (if $field == "jobs" then all($items[];
+        .run_id == $run and (.run_attempt == null or .run_attempt == $by_id[.id | tostring].attempt))
+      else all($items[];
+        .check_suite.id == $suite and .head_sha == $head and .app.slug == "github-actions"
+        and (.conclusion | IN("action_required", "cancelled", "failure", "neutral", "skipped", "stale", "success", "timed_out"))
+        and (.started_at | optional_timestamp) and (.completed_at | optional_timestamp))
+      end)
       and ($items | map(evidence) | sort_by(.id)) == ($earlier | map(evidence) | sort_by(.id))
   ' <<<"$job_reply" >/dev/null
 }
@@ -880,7 +888,7 @@ runner_verify_empty_attempt() { # Uses the listing evidence for this runner_read
   [ "$attempt" -eq "$latest_attempt" ] || return 1
   case "${empty_marker%%:*}" in
     cancelled-v1) conclusion=cancelled ;;
-    cancelled-retry-v1)
+    cancelled-retry-v2)
       conclusion=cancelled
       # Prove the earlier jobs against complete lists that fit in one page each.
       awk -F'\t' '$2 > 0 { timed = 1 } END { exit !(timed && NR <= 100) }' "$scratch/jobs" || return 1 ;;
@@ -913,8 +921,9 @@ runner_verify_empty_attempt() { # Uses the listing evidence for this runner_read
     and .latest_check_runs_count == 0)' <<<"$job_reply" >/dev/null || return 1
   runner_job_call "$suite/check-runs?filter=all&per_page=100&page=1" || return 1
   if [ "$attempt" -gt 1 ]; then
-    runner_retry_list check_runs "$id" || return 1
-    runner_job_call "$endpoint/jobs?filter=all&per_page=100&page=1" && runner_retry_list jobs "$id" || return 1
+    runner_retry_list check_runs "$id" "$suite_id" "$head" || return 1
+    runner_job_call "$endpoint/jobs?filter=all&per_page=100&page=1" \
+      && runner_retry_list jobs "$id" "$suite_id" "$head" || return 1
     verified_marker="$empty_marker"
   else
     runner_empty_list check_runs || return 1
@@ -948,7 +957,7 @@ runner_attempt_jobs() {
       | map(. as $job | [.id, (if .conclusion == "skipped" then 0
         else (.completed_at | timestamp) - (.started_at | timestamp) end)]
         | select(length == 2 and .[1] >= 0) | @tsv
-        | if $marker == "cancelled-retry-v1" then
+        | if $marker == "cancelled-retry-v2" then
             . + "\t" + ($job | {id, status, conclusion, started_at, completed_at, attempt: $attempt} | @json)
           else . end)
       | select(length == $expected) | join("\n")
@@ -1012,7 +1021,7 @@ runner_collect() { # Runs in the command worker or the gauge's command substitut
     NF != 5 || !(key in want) { next }
     $4 !~ /^(0|[1-9][0-9]*)$/ || $4 > max { next }
     $5 == "jobs-v2" ||
-    ($5 ~ /^cancelled-retry-v1:/ && $3 > 1 && $4 > 0 && $5 == want[key]) ||
+    ($5 ~ /^cancelled-retry-v2:/ && $3 > 1 && $4 > 0 && $5 == want[key]) ||
     (($5 == "cancelled-v1" || $5 ~ /^failed-v2:/) && $3 == 1 && $4 == "0" && $5 == want[key]) { print; delete want[key] }
   ' "$scratch/runs" "$store" >"$scratch/kept" || return 1
   awk -F'\t' -v store="$scratch/kept" 'FILENAME == store { cached[$1 FS $2 FS $3] = 1; next }

@@ -6411,8 +6411,68 @@ runner_cancelled_retry() {
     }) | {total_count: length, jobs: .}
   ' >"$T/attempt-10-1-1.json"
   cp "$T/jobs-10.json" "$T/attempt-10-2-1.json"
+  runner_retry_histories
+}
+
+runner_retry_histories() {
   cp "$T/attempt-10-1-1.json" "$T/all-jobs-10.json"
-  jq '{total_count, check_runs: [.jobs[] | del(.run_id, .run_attempt)] | reverse}'     "$T/all-jobs-10.json" >"$T/checks-110.json"
+  jq '{total_count, check_runs: [.jobs[] | del(.run_id, .run_attempt) + {
+    check_suite: {id: 110},
+    head_sha: "0123456789abcdef0123456789abcdef01234567",
+    app: {slug: "github-actions"}
+  }] | reverse}' "$T/all-jobs-10.json" >"$T/checks-110.json"
+}
+
+runner_change_retry_jobs() {
+  jq "$1" "$T/attempt-10-1-1.json" >"$T/next"
+  mv "$T/next" "$T/attempt-10-1-1.json"
+  runner_retry_histories
+}
+
+runner_refuses_retry_history() {
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 6
+  printf '%s\n' "$output"
+  if [ -e "$REVAMP_RUNNER_STORE" ]; then
+    printf 'Unexpected saved seconds: %s\n' "$(cut -f4 "$REVAMP_RUNNER_STORE")"
+  fi
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"prepared 0 run(s), 1 still missing"*"a job read failed"* ]]
+  [ "$(cat "$T/job-reads")" = $'10/1/1\n10/2/1\nrun-10\nsuite-110\nchecks-110' ]
+  [ ! -e "$REVAMP_RUNNER_STORE" ]
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  [ ! -e "$T/curl.body" ]
+}
+
+@test "CI runner minutes: retry review rejects an unknown conclusion in all histories" {
+  runner_cancelled_retry
+  runner_change_retry_jobs '.jobs[0].conclusion = "succeess"'
+  runner_refuses_retry_history
+}
+
+@test "CI runner minutes: retry review rejects malformed skipped times in all histories" {
+  runner_cancelled_retry
+  runner_change_retry_jobs '.jobs[0] += {conclusion:"skipped", started_at:"bad", completed_at:"invalid"}'
+  runner_refuses_retry_history
+}
+
+@test "CI runner minutes: retry review rejects a check from a foreign suite" {
+  runner_cancelled_retry
+  jq '.check_runs[0].check_suite.id = 111' "$T/checks-110.json" >"$T/next"
+  mv "$T/next" "$T/checks-110.json"
+  runner_refuses_retry_history
+}
+
+@test "CI runner minutes: retry review accepts skipped jobs with reversed or absent times" {
+  runner_cancelled_retry
+  runner_change_retry_jobs '
+    .jobs[0] += {conclusion:"skipped", started_at:"2026-12-07T12:00:09Z", completed_at:"2026-12-07T12:00:00Z"}
+    | .jobs[1] |= (.conclusion = "skipped" | del(.started_at) | .completed_at = null)
+  '
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 6
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prepared 1 run(s), 0 still missing"* ]]
+  [ "$(cut -f4 "$REVAMP_RUNNER_STORE")" = 905 ]
+  [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq 6 ]
 }
 
 @test "CI runner minutes: an empty cancelled final retry keeps the earlier 970 seconds" {
@@ -6423,7 +6483,7 @@ runner_cancelled_retry() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"prepared 1 run(s), 0 still missing"* ]]
   [ "$(wc -l <"$REVAMP_RUNNER_STORE" | tr -d ' ')" -eq 1 ]
-  grep -Fx $'fixture/one\t10\t2\t970\tcancelled-retry-v1:0123456789abcdef0123456789abcdef01234567:110:.github/workflows/fixture.yml' "$REVAMP_RUNNER_STORE"
+  grep -Fx $'fixture/one\t10\t2\t970\tcancelled-retry-v2:0123456789abcdef0123456789abcdef01234567:110:.github/workflows/fixture.yml' "$REVAMP_RUNNER_STORE"
   [ "$(cat "$T/job-reads")" = $'10/1/1\n10/2/1\nrun-10\nsuite-110\nchecks-110\nall-jobs-10' ]
   [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
   [ ! -e "$T/curl.body" ]
@@ -6468,6 +6528,12 @@ checks-110|.check_runs = .check_runs[:3]|checks-110
 checks-110|.check_runs[0] = .check_runs[1]|checks-110
 checks-110|.total_count = 101|checks-110
 checks-110|.check_runs[0].id = 99|checks-110
+checks-110|del(.check_runs[0].check_suite)|checks-110
+checks-110|.check_runs[0].check_suite.id = "110"|checks-110
+checks-110|del(.check_runs[0].head_sha)|checks-110
+checks-110|.check_runs[0].head_sha = ("a" * 40)|checks-110
+checks-110|del(.check_runs[0].app)|checks-110
+checks-110|.check_runs[0].app.slug = "other-app"|checks-110
 checks-110|.check_runs[0].started_at = "2026-12-07T11:59:59Z"|checks-110
 checks-110|.check_runs[0].conclusion = "failure"|checks-110
 all-jobs-10|.jobs = .jobs[:3]|all-jobs-10
@@ -6533,6 +6599,16 @@ CASES
 .check_suite_id = 111|3
 CASES
   [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+}
+
+@test "CI runner minutes: an older cancelled retry proof needs new evidence" {
+  runner_cancelled_retry
+  printf '%s\n' $'fixture/one\t10\t2\t932\tcancelled-retry-v1:0123456789abcdef0123456789abcdef01234567:110:.github/workflows/fixture.yml' >"$REVAMP_RUNNER_STORE"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 6
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prepared 1 run(s), 0 still missing"* ]]
+  grep -Fxq $'fixture/one\t10\t2\t970\tcancelled-retry-v2:0123456789abcdef0123456789abcdef01234567:110:.github/workflows/fixture.yml' "$REVAMP_RUNNER_STORE"
+  [ "$(cat "$T/job-reads")" = $'10/1/1\n10/2/1\nrun-10\nsuite-110\nchecks-110\nall-jobs-10' ]
 }
 
 @test "CI runner minutes: a cancelled retry with jobs still uses ordinary job proof" {

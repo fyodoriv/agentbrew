@@ -15,6 +15,9 @@
 #   metrics.sh due [--days N]
 #       Prints when metrics were last sent and exits 1 when that is N days ago or
 #       more (default 7), or never. Agents use it to suggest a new run.
+#   metrics.sh prepare-runner-minutes REQUESTS
+#       Manually prepare up to REQUESTS (1 to 200) job and timing API reads.
+#       This updates only the runner store and sends no metrics.
 #   metrics.sh can-send
 #       Exits 1 and prints why when a send is refused here (see "Sending needs").
 #
@@ -724,78 +727,201 @@ g_main_breaks_7d() {
   jq -e 'group_by(.repo) | map(sort_by(.at) | map(.broke) as $b
     | [range($b | length) | select($b[.] and (. == 0 or ($b[. - 1] | not)))] | length) | add' <<<"$rows"
 }
-# CI runner minutes: the run time of every job (completed_at - started_at), every
-# attempt, so parallel jobs each count. A run's wall time is not this: it hides
-# parallel jobs and counts queue waits. GitHub lists jobs only per run, so each run
-# costs one API call (1,700 to 2,700 a week across the four repos). Sampling a few runs
-# per workflow missed by up to 60% (#1690: a few runs carry most minutes), so every
-# completed run is read. The owner-only RUNNER_STORE file keeps the latest
-# attempt and total minutes per repo and run id for the current 7 days.
+# CI runner minutes sum all completed jobs, including parallel jobs and retries.
+# The owner-only store holds repo, run ID, attempt and total minutes.
 RUNNER_STORE="${REVAMP_RUNNER_STORE:-$HOME_DIR/.cache/revamp/runner-minutes.tsv}"
-# API calls left for other work: with fewer, the gauge is unreadable instead.
 RUNNER_RESERVE="${REVAMP_RUNNER_RESERVE:-1000}"
-RUNNER_PARALLEL="${REVAMP_RUNNER_PARALLEL:-4}"
-# Print repo, run id, attempt and total minutes as TSV. Print nothing on failure.
-runner_read() {
-  local secs err ms is5xx=1
-  err="$(mktemp "${TMPDIR:-/tmp}/revamp-jobs.XXXXXX")" || return 0
-  if secs="$(gh api --paginate "repos/$1/actions/runs/$2/jobs?filter=all&per_page=100" \
-    --jq '.jobs[] | select(.started_at != null and .completed_at != null)
-      | (.completed_at | fromdate) - (.started_at | fromdate)' 2>"$err")"; then
-    rm -f "$err"
-    awk -v r="$1" -v id="$2" -v attempt="$3" '{ if ($1 > 0) s += $1 } END { printf "%s\t%s\t%s\t%.2f\n", r, id, attempt, s / 60 }' <<<"$secs"
-    return 0
-  fi
-  # GitHub answers the job list of some finished runs with a server error every time
-  # (a one-job careerbrew run, 2026-12-13). Such a run counts its own duration from the
-  # timing endpoint. Any other failure (a rate limit, say) leaves the run unread.
-  grep -q 'HTTP 5[0-9][0-9]' "$err" && is5xx=0
-  rm -f "$err"
-  [ "$is5xx" = 0 ] || return 0
-  ms="$(gh api "repos/$1/actions/runs/$2/timing" --jq '.run_duration_ms' 2>/dev/null)" || return 0
-  [[ "$ms" =~ ^[0-9]+$ ]] || return 0
-  awk -v r="$1" -v id="$2" -v attempt="$3" -v ms="$ms" 'BEGIN { printf "%s\t%s\t%s\t%.2f\n", r, id, attempt, ms / 60000 }'
+runner_core_left() {
+  local left
+  left="$(to gh api rate_limit --jq .resources.core.remaining 2>/dev/null)" || return 1
+  [[ "$left" =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
+  printf '%s\n' "$left"
 }
-g_ci_runner_min_per_merge_7d() {
-  local r d page runs='' m todo need left new
-  for r in "${GH_REPOS[@]}"; do
-    # GitHub lists at most 1,000 runs per query, whatever the limit, and a busy repo
-    # starts more in a week (agentbrew and careerbrew in December 2026). So list one
-    # UTC day at a time: the same 8 days as ">= 7 days ago", each page checked whole.
-    for d in 7 6 5 4 3 2 1 0; do
-      page="$(ghq run list -R "$r" --created "$(days_ago "$d")" --limit "$GH_LIMIT" --json databaseId,status,attempt)" || return 1
-      not_full "$page" || return 1
-      runs+="$(jq -r --arg r "$r" '.[] | select(.status == "completed") | "\($r)\t\(.databaseId)\t\(.attempt)"' <<<"$page")"$'\n' || return 1
+# The collector owns the budget and row count for one scan. A range either
+# contributes all of its rows or fails the scan before any job read.
+runner_range() {
+  local repo="$1" from="$2" through="$3"
+  local start end mid response count rows got expected seen=0 page=1 total before
+  start="$(fmt_epoch "$from" +%Y-%m-%dT%H:%M:%SZ)" && end="$(fmt_epoch "$through" +%Y-%m-%dT%H:%M:%SZ)" || return 1
+  while :; do
+    [ "$list_calls" -gt 0 ] && [ "$budget" -gt 0 ] || return 1
+    list_calls=$((list_calls - 1))
+    budget=$((budget - 1))
+    response="$(to gh api --method GET "repos/$repo/actions/runs" -f "created=$start..$end" \
+      -f per_page=100 -f "page=$page" --jq '{total_count, workflow_runs:
+        (.workflow_runs | if type == "array" then map({id, status, run_attempt, created_at}) else . end)}')" || return 1
+    count="$(jq -se '
+      select(length == 1) | .[0] | select(.workflow_runs | type == "array")
+      | .total_count | select(type == "number" and . >= 0 and . <= 2147483647 and . == floor)
+    ' <<<"$response")" || return 1
+    if [ "$page" -eq 1 ]; then
+      total="$count"
+      # GitHub may cap even the reported count at 1,000. Its inclusive UTC
+      # range cannot distinguish runs created in the same second.
+      if [ "$total" -ge 1000 ]; then
+        [ "$from" -lt "$through" ] || return 1
+        mid=$(((from + through) / 2))
+        before="$listed"
+        runner_range "$repo" "$from" "$mid" && runner_range "$repo" "$((mid + 1))" "$through" || return 1
+        got=$((listed - before))
+        if [ "$total" -eq 1000 ]; then [ "$got" -ge "$total" ]; else [ "$got" -eq "$total" ]; fi
+        return
+      fi
+    fi
+    [ "$count" -eq "$total" ] || return 1
+    expected=$((total - seen))
+    [ "$expected" -le 100 ] || expected=100
+    rows="$(jq -er --arg repo "$repo" --arg start "$start" --arg end "$end" --argjson expected "$expected" '
+      def positive: type == "number" and . > 0 and . <= 9007199254740991 and . == floor;
+      .workflow_runs | select(length == $expected and all(.[];
+        (.id | positive)
+        and (.created_at | . as $time | (try (fromdateiso8601 | todateiso8601) catch null) == $time
+          and ($time | type) == "string" and $time >= $start and $time <= $end)
+        and (.status | IN("completed", "queued", "in_progress", "requested", "waiting", "pending"))
+        and (if .status == "completed" then (.run_attempt | positive) else true end)))
+      | map([$repo, .id, (if .status == "completed" then .run_attempt else 0 end)] | @tsv) | join("\n")
+    ' <<<"$response")" || return 1
+    [ -z "$rows" ] || printf '%s\n' "$rows"
+    seen=$((seen + expected))
+    listed=$((listed + expected))
+    [ "$seen" -lt "$total" ] || return 0
+    page=$((page + 1))
+  done
+}
+runner_runs() {
+  local repo day midnight=$((NOW_EPOCH / 86400 * 86400)) from
+  # A scan covers the same eight UTC dates. Bound even an unusually busy scan.
+  local list_calls=512 listed=0
+  for repo in "${GH_REPOS[@]}"; do
+    for day in 7 6 5 4 3 2 1 0; do
+      from=$((midnight - day * 86400))
+      runner_range "$repo" "$from" "$((from + 86399))" || return 1
     done
   done
-  runs="$(awk -F'\t' 'NF { if ($3 !~ /^[1-9][0-9]*$/) exit 1; print }' <<<"$runs")" || return 1
-  [ -n "$runs" ] || return 1
-  m="$(g_prs_merged_7d)" || return 1
-  [ "${m:-0}" -gt 0 ] || return 1
-  (umask 077; mkdir -p "$(dirname "$RUNNER_STORE")" && touch "$RUNNER_STORE") 2>/dev/null || return 1
-  # Legacy rows lack an attempt. Read them once more before reusing them.
-  # (NR == FNR cannot tell the files apart when the store is empty: match the name.)
-  todo="$(awk -F'\t' -v store="$RUNNER_STORE" 'FILENAME == store { if (NF == 4) seen[$1 FS $2 FS $3] = 1; next }
-    !($0 in seen)' "$RUNNER_STORE" - <<<"$runs")"
-  need="$(count_lines <<<"$todo")"
-  if [ "$need" -gt 0 ]; then
-    left="$(to gh api rate_limit --jq .resources.core.remaining 2>/dev/null)" || return 1
-    [[ "$left" =~ ^[0-9]+$ ]] && [ "$left" -ge $((need + RUNNER_RESERVE)) ] || return 1
-    export -f runner_read
-    new="$(awk 'NF' <<<"$todo" | xargs -P "$RUNNER_PARALLEL" -n 3 bash -c 'runner_read "$0" "$1" "$2"')"
-    # Keep what was read, even when some reads failed: a later run reads only the rest.
-    [ -z "$new" ] || printf '%s\n' "$new" >>"$RUNNER_STORE"
-    [ "$(count_lines <<<"$new")" -eq "$need" ] || return 1
+}
+# One job or timing request. Both count against the scan's remaining core budget
+# and (in preparation mode) the owner's request limit. Stop at the first refusal.
+runner_job_call() {
+  if [ "$budget" -le 0 ] || [ "$job_calls" -le 0 ]; then
+    job_limit_hit=1
+    return 1
   fi
-  # Prune the store to this window, then sum it: every listed run must have minutes.
-  local kept
-  kept="$(awk -F'\t' -v store="$RUNNER_STORE" '
-    FILENAME != store { want[$0] = 1; next }
+  budget=$((budget - 1))
+  job_calls=$((job_calls - 1))
+  job_reply="$(to gh api "$@" 2>"$scratch/error")"
+}
+runner_read() { # repo, run ID, attempt. Add a row only after the whole read.
+  local repo="$1" id="$2" attempt="$3" page=1 seen=0 total=-1 count expected ms
+  local endpoint="repos/$1/actions/runs/$2" job_reply rows
+  : >"$scratch/jobs" || return 1
+  while :; do
+    if ! runner_job_call "$endpoint/jobs?filter=all&per_page=100&page=$page" --jq \
+      '{total_count, jobs: (.jobs | if type == "array" then map({id, started_at, completed_at}) else . end)}'; then
+      # Preserve the timing fallback when the whole endpoint refuses the read.
+      # A failed later page leaves known partial job data, so refuse the run.
+      [ "$job_limit_hit" -eq 0 ] && [ "$page" -eq 1 ] && grep -q 'HTTP 5[0-9][0-9]' "$scratch/error" || return 1
+      runner_job_call "$endpoint/timing" --jq '.run_duration_ms' || return 1
+      ms="$job_reply"
+      [[ "$ms" =~ ^[0-9]+$ ]] || return 1
+      awk -v r="$repo" -v id="$id" -v a="$attempt" -v ms="$ms" \
+        'BEGIN { printf "%s\t%s\t%s\t%.2f\n", r, id, a, ms / 60000 }'
+      return
+    fi
+    count="$(jq -se 'select(length == 1) | .[0] | .total_count
+      | select(type == "number" and . >= 0 and . <= 2147483647 and . == floor)' <<<"$job_reply")" || return 1
+    [ "$total" -ne -1 ] || total="$count"
+    [ "$count" -eq "$total" ] || return 1
+    expected=$((total - seen))
+    [ "$expected" -le 100 ] || expected=100
+    rows="$(jq -er --argjson expected "$expected" '
+      .jobs | select(type == "array" and length == $expected and all(.[];
+        (.id | type == "number" and . > 0 and . <= 9007199254740991 and . == floor)
+        and has("started_at") and has("completed_at")))
+      | map([.id, (if .started_at == null or .completed_at == null then 0
+        else (.completed_at | fromdate) - (.started_at | fromdate) end)] | @tsv)
+      | join("\n")
+    ' <<<"$job_reply")" || return 1
+    [ -z "$rows" ] || printf '%s\n' "$rows" >>"$scratch/jobs" || return 1
+    seen=$((seen + expected))
+    [ "$seen" -lt "$total" ] && { page=$((page + 1)); continue; }
+    break
+  done
+  awk -F'\t' -v r="$repo" -v id="$id" -v a="$attempt" '
+    seen[$1]++ { duplicate = 1 }
+    $2 > 0 { s += $2 }
+    END { if (duplicate) exit 1; printf "%s\t%s\t%s\t%.2f\n", r, id, a, s / 60 }' "$scratch/jobs"
+}
+
+runner_collect() ( # 0 for the ordinary gauge, positive request limit for preparation
+  local prepare="$1" budget left job_calls scratch job_limit_hit=0
+  local count merges repo id attempt need remaining failed=0
+  umask 077
+  [[ "$RUNNER_RESERVE" =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
+  # One process owns the store while listing, fetching and replacing rows. A
+  # simultaneous reader fails before it spends quota or changes the store.
+  mkdir -p "$(dirname "$RUNNER_STORE")" || return 1
+  scratch="$RUNNER_STORE.lock"
+  mkdir "$scratch" || return 1
+  trap 'rm -f "$scratch/"{list,runs,todo,jobs,error,kept}; rmdir "$scratch"' EXIT
+  trap 'exit 1' HUP INT TERM
+  left="$(runner_core_left)" || return 1
+  budget=$((left - RUNNER_RESERVE))
+  runner_runs >"$scratch/list" || return 1
+  awk -F'\t' 'seen[$1 FS $2]++ { duplicate = 1 } $3 != 0 { print }
+    END { exit duplicate }' "$scratch/list" >"$scratch/runs" || return 1
+  [ -s "$scratch/runs" ] || return 1
+  if [ "$prepare" -eq 0 ]; then
+    merges="$(g_prs_merged_7d)" || return 1
+    [ "${merges:-0}" -gt 0 ] || return 1
+  fi
+  [ -e "$RUNNER_STORE" ] || touch "$RUNNER_STORE" || return 1
+  # Keep only usable rows for the listed attempts. A legacy row is read again.
+  awk -F'\t' '
+    NR == FNR { want[$0] = 1; next }
     { key = $1 FS $2 FS $3 }
-    NF == 4 && key in want { print; delete want[key] }' - "$RUNNER_STORE" <<<"$runs")"
-  printf '%s\n' "$kept" >"$RUNNER_STORE"
-  [ "$(count_lines <<<"$kept")" -eq "$(count_lines <<<"$runs")" ] || return 1
-  dec1 "$(awk -F'\t' -v m="$m" '{ s += $4 } END { print s / m }' <<<"$kept")"
+    NF == 4 && $4 ~ /^[0-9]+[.][0-9][0-9]$/ && key in want { print; delete want[key] }
+  ' "$scratch/runs" "$RUNNER_STORE" >"$scratch/kept" || return 1
+  awk -F'\t' -v store="$scratch/kept" 'FILENAME == store { cached[$1 FS $2 FS $3] = 1; next }
+    !($0 in cached)' "$scratch/kept" "$scratch/runs" >"$scratch/todo" || return 1
+  need="$(count_lines <"$scratch/todo")"
+  remaining="$need"
+  if [ "$need" -gt 0 ]; then
+    left="$(runner_core_left)" || return 1
+    [ "$budget" -le "$((left - RUNNER_RESERVE))" ] || budget=$((left - RUNNER_RESERVE))
+    [ "$budget" -gt 0 ] || return 1
+    # The ordinary gauge still refuses before reading any jobs if even one
+    # request per missing run would cross the reserve.
+    [ "$prepare" -gt 0 ] || [ "$budget" -ge "$need" ] || return 1
+    job_calls="$budget"
+    [ "$prepare" -eq 0 ] || job_calls="$prepare"
+    while IFS=$'\t' read -r repo id attempt; do
+      if ! runner_read "$repo" "$id" "$attempt" >>"$scratch/kept"; then
+        [ "$job_limit_hit" = 1 ] || failed=1
+        break
+      fi
+      remaining=$((remaining - 1))
+    done <"$scratch/todo"
+  fi
+  mv -f "$scratch/kept" "$RUNNER_STORE" || return 1
+  if [ "$prepare" -gt 0 ]; then
+    count=$((need - remaining))
+    printf 'Runner minutes: prepared %s run(s), %s still missing.\n' "$count" "$remaining"
+    if [ "$failed" = 1 ]; then
+      echo 'Runner minutes: a job or timing read failed.' >&2
+      return 1
+    fi
+  else
+    [ "$remaining" -eq 0 ] || return 1
+    dec1 "$(awk -F'\t' -v m="$merges" '{ s += $4 } END { print s / m }' "$RUNNER_STORE")"
+  fi
+)
+g_ci_runner_min_per_merge_7d() { runner_collect 0; }
+cmd_prepare_runner_minutes() {
+  if [ "$#" -ne 1 ] || ! [[ "$1" =~ ^[1-9][0-9]{0,2}$ ]] || [ "$1" -gt 200 ]; then
+    echo "Usage: metrics.sh prepare-runner-minutes REQUESTS (1 to 200)" >&2
+    return 64
+  fi
+  runner_collect "$1"
 }
 g_agent_hours_per_merge_7d() {
   local prs merges hours since=$((NOW_EPOCH - 7 * 86400))
@@ -878,6 +1004,7 @@ main() {
     case "$1" in
       due) shift; cmd_due "$@"; return ;;
       can-send) cmd_can_send; return ;;
+      prepare-runner-minutes) shift; cmd_prepare_runner_minutes "$@"; return ;;
       --dry-run) dry=1 ;;
       --results) results="$2"; shift ;;
       --out) out="$2"; shift ;;

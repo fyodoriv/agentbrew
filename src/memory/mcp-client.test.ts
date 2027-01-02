@@ -90,7 +90,11 @@ describe("memory MCP client response parsing", () => {
 
     await expect(client.memoryStore(content, ["pack:id:example"])).resolves.toBe("0123456789abcdef");
     expect(updates).toEqual([
-      { content_hash: "0123456789abcdef", updates: { content, tags: ["pack:id:example"] }, versioned: true },
+      {
+        content_hash: "0123456789abcdef",
+        updates: { content, tags: ["pack:id:example", "user-note"] },
+        versioned: true,
+      },
     ]);
   });
 
@@ -185,7 +189,9 @@ describe("memory MCP client response parsing", () => {
     const tags = ["pack:id:fixture"];
 
     await expect(client.memoryStore(content, tags)).resolves.toBe(hasExact ? "abcdef" : undefined);
-    expect(updates).toEqual(hasExact ? [{ content_hash: "abcdef", updates: { content, tags }, versioned: true }] : []);
+    expect(updates).toEqual(
+      hasExact ? [{ content_hash: "abcdef", updates: { content, tags: [...tags, "user-note"] }, versioned: true }] : [],
+    );
   });
 
   it("recalls exact legacy numbered text without using it for a duplicate write", async () => {
@@ -232,13 +238,15 @@ describe("memory MCP client response parsing", () => {
 
     await expect(client.memoryStore(content, tags)).resolves.toBe(list === "exact" ? "abcdef" : undefined);
     expect(updates).toEqual(
-      list === "exact" ? [{ content_hash: "abcdef", updates: { content, tags }, versioned: true }] : [],
+      list === "exact"
+        ? [{ content_hash: "abcdef", updates: { content, tags: [...tags, "user-note"] }, versioned: true }]
+        : [],
     );
   });
 
   it("recovers an exact duplicate on a later structured page despite Origin quoting", async () => {
     const content = "First line\nOrigin: part of the note";
-    const tags = ["pack:id:fixture"];
+    const tags = ["pack:id:fixture", "pack:record:one"];
     const page = {
       memories: Array.from({ length: 100 }, (_, index) => ({
         content_hash: String(index),
@@ -328,9 +336,9 @@ describe("memory MCP client response parsing", () => {
 
   it("reads standalone legacy bounded tags and confirms ownership from the structured row", async () => {
     const content = "First line";
-    const tags = ["pack:id:fixture"];
+    const tags = ["pack:id:fixture", "pack:record:one"];
     const { client, updates } = await duplicateFixture(
-      `Found 1 memories\n\n=== Memory 1 ===\nContent: ${content}\nHash: abcdef\n[pack:id:fixture]`,
+      `Found 1 memories\n\n=== Memory 1 ===\nContent: ${content}\nHash: abcdef\n[pack:id:fixture, pack:record:one]`,
       [identityPage({ content_hash: "abcdef", content, tags })],
     );
 
@@ -360,7 +368,9 @@ describe("memory MCP client response parsing", () => {
 
     await expect(client.memorySearch(content)).resolves.toEqual([{ id: "abcdef", content, tags: ["user-note"] }]);
     await expect(client.memoryStore(content, tags)).resolves.toBe("abcdef");
-    expect(updates).toEqual([{ content_hash: "abcdef", updates: { content, tags }, versioned: true }]);
+    expect(updates).toEqual([
+      { content_hash: "abcdef", updates: { content, tags: [...tags, "user-note"] }, versioned: true },
+    ]);
   });
 
   it("reads real diagnostics after a bounded record", async () => {
@@ -733,7 +743,8 @@ describe("memory MCP client tool errors (isError)", () => {
       });
 
     await client(["user-note"]).memoryStore("hello", ["pack:id:example"]);
-    await client(["pack:id:example", "pack:record:one"]).memoryStore("hello", ["pack:id:example"]);
+    const packTags = ["pack:id:example", "pack:record:one"];
+    await client(packTags).memoryStore("hello", packTags);
     expect(versioned).toEqual([true, false]);
   });
 

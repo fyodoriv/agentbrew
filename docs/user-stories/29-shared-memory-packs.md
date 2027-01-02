@@ -60,10 +60,13 @@ response metadata. The client returns no rows when bounded record headings
 conflict with the declared count.
 
 After an exact duplicate report, pack install checks the structured
-`memory_list` pages for the original body, including whitespace. The same
-record supplies its ID and ownership tags. If the list is unavailable,
-invalid, or has no exact match, the existing record stays untouched.
-Adding pack tags to a user-owned record keeps its earlier version.
+`memory_list` for the original body, including whitespace. It requests at
+most three pages of 100 rows and allows up to five seconds per page. The
+exact row supplies its ID and ownership tags. If the lookup cannot confirm
+an exact row within this limit, the existing record stays untouched.
+Duplicate recovery updates an owned row only when both its pack ID and
+record tag match. It keeps existing topic tags. Adding pack tags to a
+user-owned record keeps its earlier version.
 
 ## Pack layout (v1)
 

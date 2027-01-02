@@ -120,6 +120,8 @@ const DEFAULT_CLIENT_NAME = "agentbrew";
 const DEFAULT_CLIENT_VERSION = "1.0.0";
 const DEFAULT_HTTP_TIMEOUT_MS = 5_000;
 const DEFAULT_MEMORY_OPERATION_TIMEOUT_MS = 120_000;
+const PACK_DUPLICATE_PAGE_SIZE = 100;
+const PACK_DUPLICATE_MAX_PAGES = 3;
 const PRIMARY_MEMORY_AGENTS = ["claude-code", "codex"] as const;
 
 type PrimaryMemoryAgent = (typeof PRIMARY_MEMORY_AGENTS)[number];
@@ -720,7 +722,7 @@ function typedPackIdentity(entry: unknown): MemoryMcpMemoryRow | undefined {
 function parsePackIdentityPage(result: unknown, pageSize: number, seen: Set<string>) {
   const payload = memoryListPayload(result);
   const entries = memoryPageEntries(payload);
-  if (!entries) return undefined;
+  if (!entries || entries.length > pageSize) return undefined;
   const rows: MemoryMcpMemoryRow[] = [];
   for (const entry of entries) {
     const row = typedPackIdentity(entry);
@@ -969,6 +971,21 @@ function projectStoreId(result: unknown, onExact: () => void) {
   return extractMemoryId(result);
 }
 
+function packDuplicateUpdate(existing: string[], incoming: string[]) {
+  const identityPrefixes = ["pack:id:", "pack:record:"];
+  const packOwned = existing.some((tag) => identityPrefixes.some((prefix) => tag.startsWith(prefix)));
+  const matchesIdentity = identityPrefixes.every((prefix) => {
+    const current = existing.filter((tag) => tag.startsWith(prefix));
+    const requested = incoming.filter((tag) => tag.startsWith(prefix));
+    return current.length === 1 && requested.length === 1 && current[0] === requested[0];
+  });
+  if (packOwned && !matchesIdentity) return undefined;
+
+  const replacesVersion = packOwned && incoming.some((tag) => tag.startsWith("pack:version:"));
+  const retained = replacesVersion ? existing.filter((tag) => !tag.startsWith("pack:version:")) : existing;
+  return { tags: [...new Set([...incoming, ...retained])], versioned: !packOwned };
+}
+
 async function packStoreId(
   client: MemoryMcpClient,
   result: unknown,
@@ -983,11 +1000,10 @@ async function packStoreId(
   if (memoryId) return memoryId;
   if (DUPLICATE_STORE.test(text)) {
     const exact = await findDuplicate(content);
-    if (exact) {
-      // A row without a pack tag may be the user's own memory. Keep its earlier version.
-      const packRow = exact.tags.some((tag) => tag.startsWith("pack:id:"));
-      return (await client.memoryUpdate(exact.id, content, tags, { versioned: !packRow })) ?? exact.id;
-    }
+    if (!exact) return undefined;
+    const update = packDuplicateUpdate(exact.tags, tags);
+    if (!update) return undefined;
+    return (await client.memoryUpdate(exact.id, content, update.tags, { versioned: update.versioned })) ?? exact.id;
   }
   return undefined;
 }
@@ -1003,7 +1019,12 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
   let requestId = 0;
   let sessionId: string | undefined;
 
-  async function post(method: string, params?: Record<string, unknown>, matchId = false): Promise<unknown> {
+  async function post(
+    method: string,
+    params?: Record<string, unknown>,
+    matchId = false,
+    requestTimeoutMs = timeoutMs,
+  ): Promise<unknown> {
     const id = method === "notifications/initialized" ? undefined : ++requestId;
     const headers = buildRpcHeaders(
       {
@@ -1018,15 +1039,15 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         url,
         headers,
         payload: buildRpcPayload(method, params, id),
-        timeoutMs,
-        timeoutMessage: `MCP request timed out after ${timeoutMs}ms`,
+        timeoutMs: requestTimeoutMs,
+        timeoutMessage: `MCP request timed out after ${requestTimeoutMs}ms`,
       });
       const responseSession = responseSessionId(response);
       if (responseSession) sessionId = responseSession;
       const toolName = method === "tools/list" ? method : callName(method, params);
       return parseMcpResult(response, body, toolName, matchId ? id : undefined);
     } catch (error) {
-      if (error instanceof McpRequestTimeoutError) throw new Error(`MCP request timed out after ${timeoutMs}ms`);
+      if (error instanceof McpRequestTimeoutError) throw new Error(error.message);
       throw error;
     }
   }
@@ -1055,30 +1076,32 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
     return parseMemorySearchResults(toolResultText(result), query);
   }
 
-  async function readPackIdentityPage(page: number, pageSize: number, seen: Set<string>) {
-    const result = await post("tools/call", {
-      name: "memory_list",
-      arguments: { page, page_size: pageSize },
-    }).catch((error: unknown) => {
+  async function readPackIdentityPage(page: number, seen: Set<string>) {
+    const result = await post(
+      "tools/call",
+      { name: "memory_list", arguments: { page, page_size: PACK_DUPLICATE_PAGE_SIZE } },
+      false,
+      Math.min(timeoutMs, DEFAULT_HTTP_TIMEOUT_MS),
+    ).catch((error: unknown) => {
       if (isUnknownTool(responseErrorText(error), "memory_list")) return undefined;
       throw error;
     });
     throwOnPlainTextFailure("memory_list", result, /^\s*Error listing memories:/i);
-    return parsePackIdentityPage(result, pageSize, seen);
+    return parsePackIdentityPage(result, PACK_DUPLICATE_PAGE_SIZE, seen);
   }
 
   async function findPackDuplicate(content: string): Promise<MemoryMcpMemoryRow | undefined> {
     // Formatted search can misread a line of a note as metadata. The JSON list
     // provides the original body and the tags that determine ownership.
-    const pageSize = 100;
     const seen = new Set<string>();
-    for (let page = 1; ; page++) {
-      const batch = await readPackIdentityPage(page, pageSize, seen);
+    for (let page = 1; page <= PACK_DUPLICATE_MAX_PAGES; page++) {
+      const batch = await readPackIdentityPage(page, seen);
       if (!batch?.rows.length) return undefined;
       const matches = batch.rows.filter((row) => row.content === content);
       if (matches.length > 0) return matches.length === 1 ? matches[0] : undefined;
       if (!batch.hasMore) return undefined;
     }
+    return undefined;
   }
 
   return {

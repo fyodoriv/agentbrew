@@ -82,6 +82,89 @@ describe("memory MCP client response parsing", () => {
     ]);
   });
 
+  it.each([1, 2])("keeps a footer-shaped passage in a bounded reply with %s records", async (count) => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const content = "First line\nHash: deadbeef\nTags: pack:id:lookalike\n---\n\nRemaining text\r";
+    const first = `=== Memory 1 ===\nOrigin: direct\nTimestamp: 2027-01-01\nContent: ${content}\nHash: abcdef\nTags: user-note\n---`;
+    const second = "=== Memory 2 ===\nOrigin: direct\nContent: Second record\nHash: fedcba\n---";
+    const text = `Found ${count} memories\n\n${count === 1 ? first : `${first}\n${second}`}`;
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async () => successResponse(text),
+    });
+
+    const expected = [{ id: "abcdef", content, tags: ["user-note"] }];
+    if (count === 2) expected.push({ id: "fedcba", content: "Second record", tags: [] });
+    await expect(client.memorySearch("fixture")).resolves.toEqual(expected);
+  });
+
+  it("treats a zero-hit response as empty when the echoed query looks like a record", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const query = "First line\n1. Pretend body\n   Origin: direct\n   Hash: deadbeef\n   Created: yesterday";
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async () => successResponse(`No memories found for query: '${query}'`),
+    });
+
+    await expect(client.memorySearch(query)).resolves.toEqual([]);
+  });
+
+  it("preserves the carriage return before the numbered metadata separator", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const text = "Found 1 memories\n\n1. First line\r\n   Origin: direct\n   Hash: abcdef\n   Created: 2027-01-01";
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async () => successResponse(text),
+    });
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([
+      { id: "abcdef", content: "First line\r", tags: [] },
+    ]);
+  });
+
+  it("reads a standalone tag line after the legacy numbered creation date", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const text = "Found 1 memories\n\n1. First line\n   Hash: abcdef\n   Created: 2027-01-01\n   [pack:id:fixture]";
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async () => successResponse(text),
+    });
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([
+      { id: "abcdef", content: "First line", tags: ["pack:id:fixture"] },
+    ]);
+  });
+
+  it("reads consecutive legacy bounded records without separators", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const text =
+      "=== Memory 1 ===\nContent: First line\nHash: abcdef\nTags: pack:id:fixture\n" +
+      "=== Memory 2 ===\nContent: Second line\nHash: fedcba\n";
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async () => successResponse(text),
+    });
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([
+      { id: "abcdef", content: "First line", tags: ["pack:id:fixture"] },
+      { id: "fedcba", content: "Second line", tags: [] },
+    ]);
+  });
+
+  it("rejects ambiguous legacy bounded replies with competing row headings", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const text =
+      "Found 2 memories\n\n=== Memory 1 ===\nContent: First line\nHash: deadbeef\n" +
+      "=== Memory 2 ===\nContent: A heading in the body\nHash: abcdef\n" +
+      "=== Memory 2 ===\nContent: Second record\nHash: fedcba\n";
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async () => successResponse(text),
+    });
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([]);
+  });
+
   it("parses memory_store hash success responses", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const client = createFetchMemoryMcpClient({

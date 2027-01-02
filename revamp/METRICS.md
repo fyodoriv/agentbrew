@@ -261,6 +261,14 @@ Prediction for [#3341](https://github.com/fyodoriv/agentbrew/issues/3341):
 - **Pivot:** Any missed run, wrong total or reserve breach blocks a readable result. Split enumeration and preparation into separate changes if needed.
 - **Anchor:** The 1,000-run cap and attempt cache described below, and the January 2 dry run in [#3341](https://github.com/fyodoriv/agentbrew/issues/3341).
 
+Follow-up prediction for the REST count ceiling in [#3341](https://github.com/fyodoriv/agentbrew/issues/3341):
+
+- **Hypothesis:** Treat a reported count of 2,500 as a lower bound when complete, disjoint child ranges prove a higher total.
+- **Measurement:** Run `bats -f 'CI runner minutes' revamp/tests/acceptance-integrity.bats`. Compare a capped day with 3,407 unique runs against its known total, and check short and inconsistent counts.
+- **Success:** Account for all 3,407 runs across nested splits, accept 0 inconsistent totals, and make 0 job requests for unchanged cached attempts.
+- **Pivot:** 1 missed run or 1 false readable result blocks the change.
+- **Anchor:** The owner's count-only checks for December 28 and December 26 in [#3341](https://github.com/fyodoriv/agentbrew/issues/3341).
+
 `ci_runner_min_per_merge_7d` is the run time of every job (its `completed_at` minus `started_at`, every attempt) of every completed workflow run created in 7 days, divided by the PRs merged in 7 days. Parallel jobs each count. It replaced `ci_minutes_per_merge_7d` on 2026-12-13 (#1690): that gauge summed each run's wall time, which hides parallel jobs and counts queue waits. Its old PostHog values (415 and 424) are kept under the old name.
 
 The gauge lists the same eight UTC calendar dates for each repository. It verifies each page against the REST count. At GitHub's 1,000-run cap it splits the inclusive range into two ranges with no shared second, then checks the combined count. A capped second, a missing page, a changed count or a repeated run ID within a repo makes the gauge unreadable. Each scan may issue up to 512 run-list requests and stops at the configured API reserve.

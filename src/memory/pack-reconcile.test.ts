@@ -626,6 +626,19 @@ describe("reconciling an adopted duplicate", () => {
           return reply(tagDeletionPreview(hashes));
         }
         if (name === "memory_search") {
+          if (args.include_superseded === true) {
+            const wanted = args.tags as string[];
+            const matches = [...rows.values()]
+              .filter((row) => wanted.every((tag) => row.tags.includes(tag)))
+              .slice(0, Number(args.limit));
+            const records = matches.map(
+              (row, index) =>
+                `${index + 1}. ${row.content}\n   Origin: direct\n   Hash: ${row.content_hash}\n` +
+                `   Created: 2026-01-01T00:00:00 [${row.tags.join(", ")}]` +
+                (row.superseded ? "\n   Status: superseded" : "\n   Status: active"),
+            );
+            return reply([`Found ${matches.length} memories (mode: semantic)`, ...records].join("\n\n"));
+          }
           const id = String(args.content_hash);
           const row = rows.get(id);
           if (!row) return reply(`No memories found for content hash: '${id}'`);
@@ -845,6 +858,42 @@ describe("reconciling an adopted duplicate", () => {
     await reconcileInstalledPack(client, packDir);
 
     expect(rows.get(adoptedId)?.tags).toContain("topic:[fixture]");
+    expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 2, dryRun: false });
+    expect([...rows.keys()]).toEqual([userId]);
+  });
+
+  it("uses the service history after two installations with separate ledgers edit one record", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    const homeALedger = readPackLedger(packId)!;
+    ledgers.clear();
+    writePack("2.0.0", { ...record, content: "Edit from the second installation.", revision: 2 });
+    await reconcileInstalledPack(client, packDir);
+    writePackLedger(homeALedger);
+    for (let revision = 3; revision <= 6; revision++) {
+      writePack(`${revision}.0.0`, { ...record, content: `Edit ${revision} from the first installation.`, revision });
+      await reconcileInstalledPack(client, packDir);
+    }
+    writes.length = 0;
+
+    expect(await uninstallPack(client, packId)).toEqual({ deleted: 6, dryRun: true });
+    expect(writes).toEqual([]);
+    expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 6, dryRun: false });
+    expect([...rows.keys()]).toEqual([userId]);
+  });
+
+  it("verifies hidden ownership with a multiline topic tag from the pack", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    const topic = "topic:two\nlines";
+    writePack("1.0.0", { ...record, tags: [topic] });
+    await reconcileInstalledPack(client, packDir);
+    writePack("2.0.0", { ...record, content: "Second fixture note.", revision: 2 });
+    await reconcileInstalledPack(client, packDir);
+    expect(rows.get(adoptedId)?.tags).toContain(topic);
+    writes.length = 0;
+
+    expect(await uninstallPack(client, packId)).toEqual({ deleted: 2, dryRun: true });
+    expect(writes).toEqual([]);
     expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 2, dryRun: false });
     expect([...rows.keys()]).toEqual([userId]);
   });

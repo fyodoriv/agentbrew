@@ -9,6 +9,7 @@ import {
   MEMORY_MCP_URL,
 } from "./constants.js";
 import { memoryDbBlockReason } from "./db-guard.js";
+import { assertPackTagLimit, normalizePackSourceTag } from "./pack-contract.js";
 
 export interface MemoryMcpMemoryRow {
   id: string;
@@ -24,13 +25,15 @@ export interface MemoryMcpMemoryRow {
  */
 export type MemoryBootstrapProbe = { ok: true } | { ok: false; reason: "disabled" | "profile-failed" | "unavailable" };
 
+type MemorySearchMode = "semantic" | "exact" | "hybrid" | "ranked";
+
 export interface MemoryMcpClient {
   initialize(): Promise<boolean>;
   bootstrapProfileEnabled(): Promise<boolean>;
   /** Like `bootstrapProfileEnabled`, but says why the profile is not served. */
   bootstrapProfileProbe?(): Promise<MemoryBootstrapProbe>;
   tagMatch(tags: string[], matchAll?: boolean): Promise<MemoryMcpMemoryRow[]>;
-  memorySearch(query: string, mode?: "semantic" | "exact" | "hybrid" | "ranked"): Promise<MemoryMcpMemoryRow[]>;
+  memorySearch(query: string, mode?: MemorySearchMode): Promise<MemoryMcpMemoryRow[]>;
   readonly endpoint?: string;
   requireMemoryStore(): Promise<void>;
   memoryStore(
@@ -46,6 +49,9 @@ export interface MemoryMcpClient {
     options?: { versioned?: boolean },
   ): Promise<string | undefined>;
   memoryDelete(id: string): Promise<boolean>;
+  previewTagDeletion?(tags: string[]): Promise<{ count: number; ids: string[] }>;
+  findPackHistoryIds?(packTag: string, count: number): Promise<string[]>;
+  readOwnershipTags?(id: string): Promise<string[]>;
 }
 
 export interface FetchMemoryMcpClientOptions {
@@ -118,6 +124,8 @@ const DEFAULT_CLIENT_NAME = "agentbrew";
 const DEFAULT_CLIENT_VERSION = "1.0.0";
 const DEFAULT_HTTP_TIMEOUT_MS = 5_000;
 const DEFAULT_MEMORY_OPERATION_TIMEOUT_MS = 120_000;
+const PACK_DUPLICATE_PAGE_SIZE = 100;
+const PACK_DUPLICATE_MAX_PAGES = 3;
 const PRIMARY_MEMORY_AGENTS = ["claude-code", "codex"] as const;
 
 type PrimaryMemoryAgent = (typeof PRIMARY_MEMORY_AGENTS)[number];
@@ -682,18 +690,53 @@ function memoryListPayload(result: unknown): unknown {
   return result;
 }
 
+function memoryPageEntries(payload: unknown): unknown[] | undefined {
+  if (Array.isArray(payload)) return payload;
+  if (!isRecord(payload)) return undefined;
+  const entries = payload.memories ?? payload.results ?? payload.items ?? payload.content;
+  return Array.isArray(entries) ? entries : undefined;
+}
+
 function parseMemoryPage(result: unknown): MemoryMcpMemoryRow[] {
-  const payload = memoryListPayload(result) as Record<string, unknown>;
-  const raw = Array.isArray(payload)
-    ? payload
-    : (payload?.memories ?? payload?.results ?? payload?.items ?? payload?.content);
+  const entries = memoryPageEntries(memoryListPayload(result));
   // A malformed page must never count as an empty or short page during uninstall.
-  if (!Array.isArray(raw)) throw new Error("memory_list returned an invalid page");
-  return raw.map((entry) => {
+  if (!entries) throw new Error("memory_list returned an invalid page");
+  return entries.map((entry) => {
     const row = rowFromMemoryEntry(entry);
     if (!row) throw new Error("memory_list returned a row without an ID");
     return row;
   });
+}
+
+function typedPackIdentity(entry: unknown): MemoryMcpMemoryRow | undefined {
+  if (!isRecord(entry)) return undefined;
+  const { content_hash: id, content, tags } = entry;
+  if (
+    typeof id !== "string" ||
+    id.trim().length === 0 ||
+    typeof content !== "string" ||
+    !Array.isArray(tags) ||
+    !tags.every((tag) => typeof tag === "string")
+  ) {
+    return undefined;
+  }
+  return { id, content, tags };
+}
+
+function parsePackIdentityPage(result: unknown, pageSize: number, seen: Set<string>) {
+  const payload = memoryListPayload(result);
+  const entries = memoryPageEntries(payload);
+  if (!entries || entries.length > pageSize) return undefined;
+  const rows: MemoryMcpMemoryRow[] = [];
+  for (const entry of entries) {
+    const row = typedPackIdentity(entry);
+    if (!row || seen.has(row.id)) return undefined;
+    seen.add(row.id);
+    rows.push(row);
+  }
+  const hasMore =
+    isRecord(payload) && typeof payload.has_more === "boolean" ? payload.has_more : rows.length >= pageSize;
+  return { rows, hasMore };
 }
 
 function memoryIdFromContentBlock(block: unknown): string | undefined {
@@ -712,26 +755,279 @@ function memoryIdFromContentBlock(block: unknown): string | undefined {
   }
 }
 
-function parseMemorySearchResults(text: string): MemoryMcpMemoryRow[] {
-  const rows: MemoryMcpMemoryRow[] = [];
-  const blocks = text.includes("=== Memory ")
-    ? text.split(/=== Memory \d+ ===/).slice(1)
-    : text.split(/\n\d+\. /).slice(1);
-  for (const block of blocks) {
-    const hashMatch = block.match(/Hash: ([a-f0-9]+)/i);
-    if (!hashMatch) continue;
-    const tagLine = block.match(/\nTags:\s*(.+)$/m) ?? block.match(/\n\s*\[(.+?)\]\s*$/m);
-    const tags = tagLine?.[1]
-      ? tagLine[1]
-          .split(",")
-          .map((tag) => tag.trim())
-          .filter(Boolean)
-      : [];
-    const contentMatch = block.match(/Content:\s*([\s\S]*?)\nHash:/);
-    const content = contentMatch?.[1]?.trim() ?? block.split(/\n\s*Hash:/)[0]?.trim() ?? "";
-    rows.push({ id: hashMatch[1], content, tags });
+function searchRow(id: string, content: string, tagList?: string): MemoryMcpMemoryRow {
+  const tags =
+    tagList
+      ?.split(",")
+      .map((tag) => tag.trim())
+      .filter(Boolean) ?? [];
+  return { id, content, tags };
+}
+
+const BOUNDED_OPTIONAL_SECTION =
+  /^\r?\n\r?\n(?:Debug Info:\r?\n {2}Pre-filter count: (?:\d+|N\/A)\r?\n {2}Post-filter count: (?:\d+|N\/A)|--- Beliefs \(derived knowledge\) ---|\[!\] Optional section omitted to fit response limit\.)(?=\r?\n|$)/;
+
+type RecallExactRead = (id: string) => Promise<MemoryMcpMemoryRow | null | undefined>;
+
+function sameRecallTags(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((tag, index) => tag === right[index]);
+}
+
+function parseExactHashRow(text: string, id: string): MemoryMcpMemoryRow | null | undefined {
+  if (text === `No memories found for content hash: '${id}'`) return null;
+  const header = `Found 1 memories (mode: hash) for content hash: '${id}'\n\n1. `;
+  if (!text.startsWith(header)) return undefined;
+  // The pinned service quotes client-written Origin lines in both the body and tags.
+  const [content, details, extra] = text.slice(header.length).split(/\n {3}Origin: [^\r\n]+\n/);
+  const footer = /^ {3}Hash: ([a-f0-9]+)\n {3}Created: [0-9T:.+Z-]+(?: \[([\s\S]+)\])?(?![\s\S])/.exec(details ?? "");
+  if (extra !== undefined || footer?.[1] !== id) return undefined;
+  return { id, content, tags: footer[2]?.split(", ") ?? [] };
+}
+
+function legacyBoundedFooters(body: string, hasOrigin: boolean, allowOptional: boolean) {
+  const footer = hasOrigin
+    ? /(?=(\nHash: ([a-f0-9]+)\r?(?:\nRelevance Score: [^\r\n]*\r?)?(?:\n(?:Tags: ((?:(?!\n---(?:\r?\n|$))[\s\S])*)|[ \t]*\[([^\r\n]*)\])\r?)?\n---\r?(?=\n|$)))/gi
+    : /(\nHash: ([a-f0-9]+)\r?(?:\nRelevance Score: [^\r\n]*\r?)?(?:\n(?:Tags: ([^\r\n]*)|[ \t]*\[([^\r\n]*)\])\r?)?(?:\n---\r?)?(?=\n|$))/gi;
+  const endings = [...body.matchAll(footer)].map(({ 1: field, 2: id, 3: tags, 4: bracketedTags, index }) => ({
+    id,
+    tags: tags ?? bracketedTags,
+    start: index,
+    end: index + field.length,
+  }));
+  const after = (match: (typeof endings)[number]) => body.slice(match.end);
+  // A diagnostics-shaped passage inside the body can precede the real
+  // terminal footer. Use optional sections only after checking for that footer.
+  const terminal = endings.filter((match) => /^(?:\r?\n)*$/.test(after(match)));
+  if (terminal.length || !allowOptional) return terminal;
+  const withOptional = endings.filter((match) => BOUNDED_OPTIONAL_SECTION.test(after(match)));
+  // The current formatter appends diagnostics after the final record separator.
+  // Earlier copies of the same section can be part of the recalled text.
+  if (hasOrigin) {
+    const lastEnd = withOptional.reduce((end, match) => Math.max(end, match.end), 0);
+    return withOptional.filter((match) => match.end === lastEnd);
   }
-  return rows;
+  return withOptional;
+}
+
+function resolveLegacyBoundedRows(blocks: MemoryMcpMemoryRow[][], hasOrigin: boolean) {
+  if (blocks.every((block) => block.length === 1)) return blocks.map(([row]) => row);
+  if (!hasOrigin) return [];
+
+  // Only compare hash widths across independently framed rows. A legacy
+  // footer cannot distinguish two candidates that share the same width.
+  const widths = [...new Set(blocks[0].map(({ id }) => id.length))].filter((width) =>
+    blocks.every((block) => block.some(({ id }) => id.length === width)),
+  );
+  if (widths.length !== 1) return [];
+  const proven = blocks.map((block) => block.filter(({ id }) => id.length === widths[0]));
+  return proven.every((block) => block.length === 1) ? proven.map(([row]) => row) : [];
+}
+
+function pinnedBoundedCandidates(body: string, allowOptional: boolean, limit: number) {
+  const hashes = [...body.matchAll(/\nHash: ([a-f0-9]{64})(?=\n)/g)];
+  if (hashes.length === 0) return undefined;
+  // First anchor the end of the record. Divider lines are also valid tag text.
+  const ends = [...body.matchAll(/\n---(?=\n|$)/g)].filter(({ index }) => {
+    const tail = body.slice(index + 4);
+    return /^\n*$/.test(tail) || (allowOptional && BOUNDED_OPTIONAL_SECTION.test(tail));
+  });
+  const candidates: MemoryMcpMemoryRow[] = [];
+  for (const hash of hashes) {
+    const detailsStart = hash.index + hash[0].length;
+    for (const end of ends) {
+      const details = body.slice(detailsStart, end.index).replace(/^\nRelevance Score: [^\n]*/, "");
+      if (end.index < detailsStart || (details && !details.startsWith("\nTags: "))) continue;
+      candidates.push({
+        id: hash[1],
+        content: body.slice(0, hash.index),
+        tags: details ? details.slice("\nTags: ".length).split(", ") : [],
+      });
+      if (candidates.length > limit) return [];
+    }
+  }
+  return candidates;
+}
+
+async function resolveBoundedCandidates(candidates: MemoryMcpMemoryRow[], readExact: RecallExactRead) {
+  if (candidates.length <= 1) return candidates[0];
+  const evidence = await Promise.all(candidates.map(({ id }) => readExact(id)));
+  if (evidence.includes(undefined)) return undefined;
+  const matches = candidates.filter((candidate, index) => {
+    const exact = evidence[index];
+    return exact && exact.content === candidate.content && sameRecallTags(exact.tags, candidate.tags);
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function parseBoundedSearchBlock(block: string, hasOrigin: boolean, last: boolean, limit: number) {
+  const prefix = /^(?:Timestamp: [^\r\n]*\r?\n)?Content: /.exec(block);
+  if (!prefix) return undefined;
+  const body = block.slice(prefix[0].length);
+  const full = hasOrigin ? pinnedBoundedCandidates(body, last, limit) : undefined;
+  if (full) return { fullIds: true, rows: full };
+  const rows = legacyBoundedFooters(body, hasOrigin, last).map(({ id, start, tags }) =>
+    searchRow(id, body.slice(0, start), tags),
+  );
+  return { fullIds: false, rows };
+}
+
+async function parseBoundedSearchRecords(
+  records: string,
+  expectedCount: number | undefined,
+  limit: number,
+  readExact: RecallExactRead,
+): Promise<MemoryMcpMemoryRow[]> {
+  // The pinned formatter quotes origin-like body lines. Its unquoted Origin
+  // field identifies a real header, even when a note contains a heading.
+  const hasOrigin = /^=== Memory 1 ===\r?\nOrigin: /.test(records);
+  const heading = hasOrigin
+    ? /^=== Memory (\d+) ===\r?\nOrigin: [^\r\n]*\r?\n/gm
+    : /^=== Memory (\d+) ===\r?\n(?=(?:Timestamp: [^\r\n]*\r?\n)?Content: )/gm;
+  const headers = [...records.matchAll(heading)];
+  const count = expectedCount ?? headers.length;
+  if (headers[0]?.index !== 0 || headers.length !== count || count > limit) return [];
+  const blocks = [];
+  for (const [index, header] of headers.entries()) {
+    if (Number(header[1]) !== index + 1) return [];
+    const next = headers[index + 1];
+    const block = records.slice(header.index + header[0].length, next ? next.index - 1 : records.length);
+    const parsed = parseBoundedSearchBlock(block, hasOrigin, !next, limit);
+    if (!parsed?.rows.length) return [];
+    blocks.push(parsed);
+  }
+  if (blocks.every(({ fullIds }) => !fullIds))
+    return resolveLegacyBoundedRows(
+      blocks.map(({ rows }) => rows),
+      hasOrigin,
+    );
+  if (blocks.some(({ fullIds }) => !fullIds)) return [];
+  const rows = await Promise.all(blocks.map((block) => resolveBoundedCandidates(block.rows, readExact)));
+  return rows.every((row) => row !== undefined) ? rows : [];
+}
+
+function pinnedNumberedTags(metadata: string): string[] | undefined {
+  // Only interpret brackets after choosing where the metadata ends.
+  const date = /^[0-9T:.+Z-]+/.exec(metadata);
+  if (!date) return undefined;
+  const tail = metadata.slice(date[0].length).replace(/ \(via [^\r\n()]+\)$/, "");
+  if (!tail) return [];
+  return tail.startsWith(" [") && tail.endsWith("]") ? tail.slice(2, -1).split(", ") : undefined;
+}
+
+async function parsePinnedNumberedRecall(
+  records: string,
+  expectedCount: number | undefined,
+  limit: number,
+  readExact: RecallExactRead,
+): Promise<MemoryMcpMemoryRow[] | undefined> {
+  const footers = [...records.matchAll(/\n {3}Origin: [^\r\n]+\n {3}Hash: ([a-f0-9]+)\n {3}Created: /g)];
+  if (!footers.some((footer) => footer[1].length === 64)) return undefined;
+  const ids = footers.map((footer) => footer[1]);
+  if (
+    ids.length > limit ||
+    (expectedCount !== undefined && ids.length !== expectedCount) ||
+    new Set(ids).size !== ids.length ||
+    ids.some((id) => id.length !== 64)
+  )
+    return [];
+  const firstBody = records.slice("1. ".length, footers[0].index);
+  const boundaries = footers.map((footer, index) => {
+    const next = footers[index + 1];
+    const segment = records.slice(footer.index + footer[0].length, next?.index ?? records.length);
+    if (!next) {
+      const tags = pinnedNumberedTags(segment);
+      return tags ? [{ tags, nextBody: "" }] : [];
+    }
+    const marker = `\n\n${index + 2}. `;
+    const candidates: Array<{ tags: string[]; nextBody: string }> = [];
+    for (let end = segment.indexOf(marker); end !== -1; end = segment.indexOf(marker, end + marker.length)) {
+      const tags = pinnedNumberedTags(segment.slice(0, end));
+      if (tags) candidates.push({ tags, nextBody: segment.slice(end + marker.length) });
+      if (candidates.length > limit) break;
+    }
+    return candidates;
+  });
+  if (boundaries.some((candidates) => candidates.length === 0 || candidates.length > limit)) return [];
+  if (boundaries.every((candidates) => candidates.length === 1)) {
+    return ids.map((id, index) => ({
+      id,
+      content: index === 0 ? firstBody : boundaries[index - 1][0].nextBody,
+      tags: boundaries[index][0].tags,
+    }));
+  }
+  const evidence = (await Promise.all(ids.map(readExact))).filter((row): row is MemoryMcpMemoryRow => !!row);
+  if (evidence.length !== ids.length || evidence[0].content !== firstBody) return [];
+  for (const [index, candidates] of boundaries.entries()) {
+    const nextBody = evidence[index + 1]?.content ?? "";
+    const matches = candidates.filter(
+      (candidate) => sameRecallTags(evidence[index].tags, candidate.tags) && candidate.nextBody === nextBody,
+    );
+    if (matches.length !== 1) return [];
+  }
+  return evidence;
+}
+
+function parseNumberedSearchRecords(records: string): MemoryMcpMemoryRow[] {
+  // In 14.1.0 the numbered formatter adds an unquoted Origin line before Hash.
+  // Upstream quotes origin-like body lines, so this footer preserves those lines.
+  const numbered =
+    /(?:^|\r?\n\r?\n)\d+\. ([\s\S]*?)\n {3}Origin: [^\r\n]*\r?\n {3}Hash: ([a-f0-9]+)\r?\n {3}Created: /gi;
+  const rows: MemoryMcpMemoryRow[] = [];
+  for (let record = numbered.exec(records); record; record = numbered.exec(records)) {
+    const [, content, id] = record;
+    // Read through the complete Created field before looking for another row.
+    // A bracket pair within a tag can precede text shaped like a numbered row.
+    const created =
+      /^[^\r\n[]*?(?: \[((?:(?!\n {3}Origin: )(?:\[[^\r\n[\]]*\]|\[(?![^\r\n[\]]*\])|[^[]))*?)\](?: \(via [^\r\n]*\))?)?(?=\r?\n(?: {3}(?:Status: |Related \()|\r?\n(?:\d+\. |--- Beliefs))|(?:\r?\n)*$)/.exec(
+        records.slice(numbered.lastIndex),
+      );
+    if (!created) return [];
+    numbered.lastIndex += created[0].length;
+    rows.push(searchRow(id, content, created[1]));
+  }
+  if (rows.length > 0) return rows;
+
+  // Older numbered replies can list tags on a separate line.
+  const legacy =
+    /(?:^|\r?\n)\d+\. ([\s\S]*?)\n[ \t]*Hash: ([a-f0-9]+)(?=\r?\n|$)(?:\r?\n[ \t]*Created: [^\r\n]*)?(?:\r?\n[ \t]*(?:Tags: ([^\r\n]*)|\[([^\r\n]*)\]))?/gi;
+  return [...records.matchAll(legacy)].map(([, content, id, tags, bracketedTags]) =>
+    searchRow(id, content, tags ?? bracketedTags),
+  );
+}
+
+async function parseMemorySearchResults(
+  text: string,
+  query: string,
+  limit: number,
+  readExact: RecallExactRead,
+): Promise<MemoryMcpMemoryRow[]> {
+  if (/^(?:No memories found|Found 0 memories)\b/.test(text)) return [];
+  // Multiline queries can contain record headings. Skip the service's exact echo.
+  const echo = ` for query: '${query}'`;
+  const header = /^Found \d+ memories[^\r\n]*?(?= for query: ')/.exec(text);
+  if (header && !text.startsWith(echo, header[0].length)) return [];
+  const results = header ? text.slice(header[0].length + echo.length) : text;
+  // The first record identifies the format. A later heading can be part of a body.
+  const start = /^(?:=== Memory 1 ===(?=\r?$)|1\. )/m.exec(results);
+  if (!start) return [];
+  const records = results.slice(start.index);
+  const declared = /^Found (\d+) memories\b/.exec(text);
+  if (start[0].startsWith("===")) {
+    const envelope = results.slice(0, start.index);
+    const truncated = /^\[!\] RESPONSE TRUNCATED: Showing (\d+) of (\d+) results\.\r?$/m.exec(envelope);
+    if (
+      truncated &&
+      (!declared || Number(truncated[2]) !== Number(declared[1]) || Number(truncated[1]) >= Number(truncated[2]))
+    ) {
+      return [];
+    }
+    const count = truncated?.[1] ?? declared?.[1];
+    return parseBoundedSearchRecords(records, count === undefined ? undefined : Number(count), limit, readExact);
+  }
+  return (
+    (await parsePinnedNumberedRecall(records, declared ? Number(declared[1]) : undefined, limit, readExact)) ??
+    parseNumberedSearchRecords(records)
+  );
 }
 
 function toolResultText(result: unknown): string {
@@ -849,21 +1145,46 @@ function projectStoreId(result: unknown, onExact: () => void) {
   return extractMemoryId(result);
 }
 
-async function packStoreId(client: MemoryMcpClient, result: unknown, content: string, tags: string[]) {
+function packDuplicateUpdate(existing: string[], incoming: string[]) {
+  const currentTags = existing.map(normalizePackSourceTag).filter(Boolean);
+  const identityPrefixes = ["pack:id:", "pack:record:"];
+  const packOwned = currentTags.some((tag) => identityPrefixes.some((prefix) => tag.startsWith(prefix)));
+  const matchesIdentity = identityPrefixes.every((prefix) => {
+    const current = currentTags.filter((tag) => tag.startsWith(prefix));
+    const requested = incoming.filter((tag) => tag.startsWith(prefix));
+    return current.length === 1 && requested.length === 1 && current[0] === requested[0];
+  });
+  if (packOwned && !matchesIdentity) return undefined;
+
+  const replacesVersion = packOwned && incoming.some((tag) => tag.startsWith("pack:version:"));
+  const retained = replacesVersion ? currentTags.filter((tag) => !tag.startsWith("pack:version:")) : currentTags;
+  const tags = [...new Set([...incoming, ...retained])];
+  const record = incoming.find((tag) => tag.startsWith("pack:record:"));
+  if (record) {
+    if (tags.filter((tag) => tag.startsWith("pack:version:")).length > 1) return undefined;
+    assertPackTagLimit(tags, record.slice("pack:record:".length));
+  }
+  return { tags, versioned: !packOwned };
+}
+
+async function packStoreId(
+  client: MemoryMcpClient,
+  result: unknown,
+  content: string,
+  tags: string[],
+  findDuplicate: (content: string) => Promise<MemoryMcpMemoryRow | undefined>,
+) {
   const text = toolResultText(result);
   const similar = DUPLICATE_STORE.test(text) ? text.match(SIMILAR_STORE) : null;
   if (similar?.[1]) throw new MemoryStoreSimilarError(similar[1]);
   const memoryId = extractMemoryId(result);
   if (memoryId) return memoryId;
   if (DUPLICATE_STORE.test(text)) {
-    const rows = await client.memorySearch(content.slice(0, 180), "exact");
-    // Adopt only a row with the same content. A row without a pack tag may
-    // be the user's own memory, so keep its earlier version.
-    const exact = rows.find((row) => row.content.trim() === content.trim());
-    if (exact?.id) {
-      const packRow = exact.tags.some((tag) => tag.startsWith("pack:id:"));
-      return (await client.memoryUpdate(exact.id, content, tags, { versioned: !packRow })) ?? exact.id;
-    }
+    const exact = await findDuplicate(content);
+    if (!exact) return undefined;
+    const update = packDuplicateUpdate(exact.tags, tags);
+    if (!update) return undefined;
+    return (await client.memoryUpdate(exact.id, content, update.tags, { versioned: update.versioned })) ?? exact.id;
   }
   return undefined;
 }
@@ -879,7 +1200,12 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
   let requestId = 0;
   let sessionId: string | undefined;
 
-  async function post(method: string, params?: Record<string, unknown>, matchId = false): Promise<unknown> {
+  async function post(
+    method: string,
+    params?: Record<string, unknown>,
+    matchId = false,
+    requestTimeoutMs = timeoutMs,
+  ): Promise<unknown> {
     const id = method === "notifications/initialized" ? undefined : ++requestId;
     const headers = buildRpcHeaders(
       {
@@ -894,15 +1220,15 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         url,
         headers,
         payload: buildRpcPayload(method, params, id),
-        timeoutMs,
-        timeoutMessage: `MCP request timed out after ${timeoutMs}ms`,
+        timeoutMs: requestTimeoutMs,
+        timeoutMessage: `MCP request timed out after ${requestTimeoutMs}ms`,
       });
       const responseSession = responseSessionId(response);
       if (responseSession) sessionId = responseSession;
       const toolName = method === "tools/list" ? method : callName(method, params);
       return parseMcpResult(response, body, toolName, matchId ? id : undefined);
     } catch (error) {
-      if (error instanceof McpRequestTimeoutError) throw new Error(`MCP request timed out after ${timeoutMs}ms`);
+      if (error instanceof McpRequestTimeoutError) throw new Error(error.message);
       throw error;
     }
   }
@@ -921,6 +1247,59 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
     const text = toolResultText(result);
     if (isUnknownTool(text, legacy)) throw new McpToolError(legacy, text);
     return result;
+  }
+
+  async function memorySearch(query: string, mode: MemorySearchMode = "exact") {
+    const limit = 5;
+    const result = await post("tools/call", {
+      name: "memory_search",
+      arguments: { query, mode, limit },
+    });
+    const exactReads = new Map<string, Promise<MemoryMcpMemoryRow | null | undefined>>();
+    const readExact: RecallExactRead = async (id) => {
+      const pending = exactReads.get(id);
+      if (pending) return pending;
+      if (!/^[a-f0-9]{64}$/.test(id) || exactReads.size >= limit) return undefined;
+      const response = post(
+        "tools/call",
+        { name: "memory_search", arguments: { content_hash: id, max_response_chars: 0 } },
+        true,
+        Math.min(timeoutMs, DEFAULT_HTTP_TIMEOUT_MS),
+      )
+        .then((reply) => parseExactHashRow(toolResultText(reply), id))
+        .catch(() => undefined);
+      exactReads.set(id, response);
+      return response;
+    };
+    return parseMemorySearchResults(toolResultText(result), query, limit, readExact);
+  }
+
+  async function readPackIdentityPage(page: number, seen: Set<string>) {
+    const result = await post(
+      "tools/call",
+      { name: "memory_list", arguments: { page, page_size: PACK_DUPLICATE_PAGE_SIZE } },
+      false,
+      Math.min(timeoutMs, DEFAULT_HTTP_TIMEOUT_MS),
+    ).catch((error: unknown) => {
+      if (isUnknownTool(responseErrorText(error), "memory_list")) return undefined;
+      throw error;
+    });
+    throwOnPlainTextFailure("memory_list", result, /^\s*Error listing memories:/i);
+    return parsePackIdentityPage(result, PACK_DUPLICATE_PAGE_SIZE, seen);
+  }
+
+  async function findPackDuplicate(content: string): Promise<MemoryMcpMemoryRow | undefined> {
+    // Formatted search can misread a line of a note as metadata. The JSON list
+    // provides the original body and the tags that determine ownership.
+    const seen = new Set<string>();
+    for (let page = 1; page <= PACK_DUPLICATE_MAX_PAGES; page++) {
+      const batch = await readPackIdentityPage(page, seen);
+      if (!batch?.rows.length) return undefined;
+      const matches = batch.rows.filter((row) => row.content === content);
+      if (matches.length > 0) return matches.length === 1 ? matches[0] : undefined;
+      if (!batch.hasMore) return undefined;
+    }
+    return undefined;
   }
 
   return {
@@ -974,13 +1353,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         if (batch.length < pageSize) return [...rows.values()];
       }
     },
-    async memorySearch(query, mode = "exact") {
-      const result = await post("tools/call", {
-        name: "memory_search",
-        arguments: { query, mode, limit: 5 },
-      });
-      return parseMemorySearchResults(toolResultText(result));
-    },
+    memorySearch,
     async requireMemoryStore() {
       const result = await post("tools/list", {});
       if (
@@ -1010,7 +1383,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         post("tools/call", { name: "memory_store", arguments: argumentsPayload }),
       );
       if (project) return projectStoreId(result, project.onExact);
-      return packStoreId(this, result, content, tags);
+      return packStoreId(this, result, content, tags, findPackDuplicate);
     },
     async memoryUpdate(id, content, tags, options = {}) {
       const result = await post("tools/call", {
@@ -1023,6 +1396,72 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       });
       throwOnPlainTextFailure("memory_update", result, PLAIN_TEXT_UPDATE_FAILURE);
       return extractMemoryId(result) ?? id;
+    },
+    async previewTagDeletion(tags) {
+      const result = await post("tools/call", {
+        name: "memory_delete",
+        arguments: { tags, tag_match: "all", dry_run: true },
+      });
+      throwOnPlainTextFailure("memory_delete", result, PLAIN_TEXT_WRITE_FAILURE);
+      // The deletion preview includes superseded rows. It displays at most five IDs.
+      const text = toolResultText(result);
+      const match =
+        /^Would delete (\d+) memories\n\nWould delete \1 memories(?:\nHashes: ([a-z0-9-]+(?:, [a-z0-9-]+)*)(?: \.\.\. and (\d+) more)?)?$/.exec(
+          text,
+        );
+      const count = Number(match?.[1]);
+      const ids = match?.[2]?.split(", ") ?? [];
+      const omitted = Number(match?.[3] ?? 0);
+      if (
+        !Number.isSafeInteger(count) ||
+        ids.length !== Math.min(count, 5) ||
+        new Set(ids).size !== ids.length ||
+        count !== ids.length + omitted
+      ) {
+        throw new Error("Could not verify the memory deletion preview. Kept the install ledger.");
+      }
+      return { count, ids };
+    },
+    async findPackHistoryIds(packTag, count) {
+      const limit = Math.min(count, 100);
+      const result = await post("tools/call", {
+        name: "memory_search",
+        arguments: { tags: [packTag], tag_match: "all", include_superseded: true, limit, max_response_chars: 0 },
+      });
+      const text = toolResultText(result);
+      if (text === "No memories found") return [];
+      const total = Number(/^Found (\d+) memories \(mode: semantic\)\n\n1\. /.exec(text)?.[1]);
+      // The pinned formatter neutralizes client-authored Origin lines. Use
+      // only hashes anchored to a server Origin, then verify ownership by ID.
+      const ids = [...text.matchAll(/\n {3}Origin: [^\r\n]+\n {3}Hash: ([a-f0-9]+)\n {3}Created: /g)].map(
+        (match) => match[1],
+      );
+      if (!Number.isSafeInteger(total) || total > limit || ids.length !== total || new Set(ids).size !== total) {
+        throw new Error("Could not verify the memory history search. Kept the install ledger.");
+      }
+      return ids;
+    },
+    async readOwnershipTags(id) {
+      if (!/^[a-f0-9]+$/.test(id)) throw new Error("Invalid memory ID in the deletion preview.");
+      const result = await post("tools/call", {
+        name: "memory_search",
+        arguments: { content_hash: id, max_response_chars: 0 },
+      });
+      const text = toolResultText(result);
+      if (text === `No memories found for content hash: '${id}'`) return [];
+      // v14.1 neutralizes every client-authored Origin line. Accept only a
+      // complete single-hash response with one server Origin and a strict footer.
+      const header = `Found 1 memories (mode: hash) for content hash: '${id}'\n\n1. `;
+      const parts = text.split(/\n {3}Origin: [^\n]+\n/g);
+      const footer = /^ {3}Hash: ([a-f0-9]+)\n {3}Created: [0-9T:.+Z-]+(?: \[([\s\S]+)\])?(?![\s\S])/.exec(
+        parts[1] ?? "",
+      );
+      if (!text.startsWith(header) || parts.length !== 2 || footer?.[1] !== id) {
+        throw new Error("Could not verify memory ownership by ID. Kept the install ledger.");
+      }
+      // The service replaces commas inside individual tags. Line breaks can
+      // be part of a tag and must not turn its suffix into a separate tag.
+      return footer[2]?.split(", ") ?? [];
     },
     async memoryDelete(id) {
       const result = await post("tools/call", {

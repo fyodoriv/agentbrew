@@ -62,7 +62,36 @@ export function isReservedTag(tag: string, packId?: string): boolean {
 }
 
 export function packTagsForRecord(packId: string, version: string, key: string): string[] {
-  return [`pack:id:${packId}`, `pack:version:${version}`, `pack:record:${key}`];
+  return [`pack:id:${packId}`, normalizePackSourceTag(`pack:version:${version}`), `pack:record:${key}`];
+}
+
+function isServiceTagWhitespace(character: string): boolean {
+  const code = character.charCodeAt(0);
+  // Python str.strip includes U+001C to U+001F and keeps U+FEFF.
+  return (code >= 0x1c && code <= 0x1f) || /\p{White_Space}/u.test(character);
+}
+
+function trimServiceTag(tag: string): string {
+  let start = 0;
+  let end = tag.length;
+  while (start < end && isServiceTagWhitespace(tag[start])) start++;
+  while (end > start && isServiceTagWhitespace(tag[end - 1])) end--;
+  return tag.slice(start, end);
+}
+
+/** Keep an individual tag stable when the pinned service normalizes it again. */
+export function normalizePackSourceTag(tag: string): string {
+  const cleaned = trimServiceTag(tag).replaceAll(",", "-");
+  const lowered = Array.from(cleaned).slice(0, 100).join("").toLowerCase();
+  // Lowercase can add code points and truncation can expose trailing whitespace.
+  return trimServiceTag(Array.from(lowered).slice(0, 100).join(""));
+}
+
+/** The pinned service silently drops tags beyond this limit. */
+export function assertPackTagLimit(tags: string[], record: string): void {
+  if (tags.length > 100) {
+    throw new Error(`Memory pack record ${record} exceeds the service limit of 100 tags.`);
+  }
 }
 
 function optionalManifestString(raw: Record<string, unknown>, key: string): string | undefined {
@@ -151,8 +180,13 @@ export function validatePackRecords(manifest: MemoryPackManifest, records: Memor
       issues.push({ path: record.key, message: "duplicate record key" });
     }
     seenKeys.add(record.key);
+    const generated = packTagsForRecord(manifest.id, manifest.version, record.key);
+    if (generated.some((tag) => normalizePackSourceTag(tag) !== tag)) {
+      issues.push({ path: record.key, message: `pack tag changes under service normalization for ${record.key}` });
+    }
     for (const tag of record.tags) {
-      if (isReservedTag(tag, manifest.id)) {
+      const normalized = normalizePackSourceTag(tag);
+      if (isReservedTag(normalized) && !generated.includes(normalized)) {
         issues.push({ path: record.key, message: `reserved tag prefix in user tags: ${tag}` });
       }
     }

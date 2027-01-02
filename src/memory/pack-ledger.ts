@@ -7,6 +7,8 @@ export interface PackLedgerRecordState {
   revision: number;
   sourceFingerprint: string;
   contentFingerprint: string;
+  /** Tags supplied by the pack at the last successful reconcile. */
+  sourceTags?: string[];
 }
 
 export interface PackInstallLedger {

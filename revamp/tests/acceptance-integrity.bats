@@ -6087,25 +6087,75 @@ SH
   gauge main_ci_success_pct | jq -e '.readable == false and (has("value") | not)'
 }
 
-# gh for the CI runner-minute gauge: merged PRs; the runs of the --created day (each run's
-# "day", default the fixture's today); the API budget (GH_LEFT); each run's jobs from
-# $T/jobs-<id>.json through the gauge's own --jq program (a $T/jobs-<id>.5xx file answers
-# HTTP 502, GH_JOBS_FAIL a rate limit); timing from $T/timing-<id>. Logs job reads.
+# gh for the CI runner-minute gauge: merged PRs; inclusive UTC ranges of fixture runs;
+# the API budget (GH_LEFT); each run's job pages from
+# $T/jobs-<id>.json (a $T/jobs-<id>.5xx file answers
+# HTTP 502, GH_JOBS_FAIL a rate limit). Logs each attempt page.
 stub_gh_runner() {
   stub_gh_prs <<'SH'
-day=""; prev=""; for a in "$@"; do [ "$prev" = --created ] && day="$a"; prev="$a"; done
 case "$1 $2" in
-  "pr list") cat "$FIX/gh-prs.json" ;;
-  "api --method") fixture_pr_count ;;
-  "run list") jq --arg d "$day" '[.[] | select((.day // "2026-12-07") == $d) | del(.day)]' "$FIX/gh-runs.json" ;;
+  "api --method") case "$4" in
+    search/issues) fixture_pr_count ;;
+    repos/*/actions/runs)
+      repo="${4#repos/}"; repo="${repo%/actions/runs}"
+      range="${6#created=}"; size="${8#per_page=}"; page="${10#page=}"
+      if [ -n "${GH_BLOCK_LIST:-}" ] && [ ! -e "$FIX/run-pages" ]; then
+        echo started >"$FIX/list-entered"
+        case "$GH_BLOCK_LIST" in
+          1) read -r _ <"$FIX/list-release" ;;
+          stop)
+            for tick in {1..200}; do
+              [ ! -e "$FIX/list-release" ] || break
+              sleep .05
+            done
+            [ -e "$FIX/list-release" ] || exit 1
+            ;;
+        esac
+      fi
+      printf '%s %s %s\n' "$repo" "$range" "$page" >>"$FIX/run-pages"
+      jq -c --arg repo "$repo" --arg range "$range" --argjson size "$size" --argjson page "$page" \
+        --arg fault "${GH_RUN_FAULT:-}" '
+        ($range | split("..")) as [$start, $end]
+        | [ .[] | select((.repo // "fixture/one") == $repo)
+            | (.created_at // ((.day // "2026-12-07") + "T12:00:00Z")) as $time
+            | select($time >= $start and $time <= $end)
+            | {id: .databaseId, status, run_attempt: .attempt, created_at: $time} ]
+        | if $fault == "gap" and $repo == "fixture/one" and length == 900 then .[1:] elif $fault == "missing-parent-id" and $repo == "fixture/one" and length < 2500 then map(select(.id != 1))
+          else . end as $all
+        | {total_count: ($all | length), workflow_runs: ($all[:1000][($page - 1) * $size : $page * $size])}
+        | if .total_count > 100 and .total_count < 1000 and $page == 2 then
+            if $fault == "short" then .workflow_runs |= .[1:]
+            elif $fault == "duplicate" then .workflow_runs[0].id = $all[0].id
+            elif $fault == "count" then .total_count += 1
+            else . end
+          else . end
+        | if .total_count > 2500 then
+            if $fault == "cap-2500" or $fault == "missing-parent-id" then .total_count = 2500
+            elif $fault == "wrong-2499" then .total_count = 2499
+            else . end
+          else . end' "$FIX/gh-runs.json" | jq -c "${12}"
+      ;;
+    *) exit 1 ;;
+  esac ;;
   "api rate_limit") echo "${GH_LEFT:-5000}" ;;
-  "api --paginate")
-    [ -z "$GH_JOBS_FAIL" ] || { echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
-    id="${3#*/runs/}"; id="${id%%/*}"; echo "$id" >>"$FIX/job-reads"
-    [ ! -e "$FIX/jobs-$id.5xx" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
-    jq -r "$5" "$FIX/jobs-$id.json" ;;
   *)
-    case "$2" in */timing) id="${2#*/runs/}"; id="${id%%/*}"; cat "$FIX/timing-$id" 2>/dev/null || exit 1 ;; *) exit 1 ;; esac ;;
+    id="${2#*/runs/}"; id="${id%%/*}"
+    case "$2" in
+      */attempts/*/jobs\?per_page=100\&page=*)
+        [ -z "${GH_JOBS_FAIL:-}" ] || { echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
+        page="${2##*=}"; attempt="${2#*/attempts/}"; attempt="${attempt%%/*}"
+        echo "$id/$attempt/$page" >>"$FIX/job-reads"
+        [ ! -e "$FIX/jobs-$id.5xx" ] && [ ! -e "$FIX/jobs-$id-$page.5xx" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+        jq -c --argjson page "$page" --argjson id "$id" --argjson attempt "$attempt" '
+          ( .jobs | to_entries | map(select((.value.attempt // 1) == $attempt)
+            | {id: (.key + 1), run_id: $id, status: "completed", conclusion: "success"} + .value)) as $jobs
+          | {total_count: ($jobs | length), jobs: $jobs[($page - 1) * 100 : $page * 100]}
+        ' "$FIX/jobs-$id.json" | jq -c "$4" ;;
+      */timing)
+        echo "timing-$id" >>"$FIX/job-reads"
+        cat "$FIX/timing-$id" 2>/dev/null || exit 1 ;;
+      *) exit 1 ;;
+    esac ;;
 esac
 SH
 }
@@ -6117,9 +6167,75 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   jq -n '{total_count: 3, jobs: [
     {started_at: "2026-12-01T00:00:00Z", completed_at: "2026-12-01T00:10:00Z"},
     {started_at: "2026-12-01T00:00:00Z", completed_at: "2026-12-01T00:05:00Z"},
-    {started_at: "2026-12-01T01:00:00Z", completed_at: "2026-12-01T01:03:00Z"}]}' >"$T/jobs-11.json"
-  jq -n '{total_count: 1, jobs: [{started_at: null, completed_at: "2026-12-01T00:00:00Z"}]}' >"$T/jobs-12.json"
+    {attempt: 2, run_attempt: 2, started_at: "2026-12-01T01:00:00Z", completed_at: "2026-12-01T01:03:00Z"}]}' >"$T/jobs-11.json"
+  jq -n '{total_count: 1, jobs: [{conclusion: "skipped", started_at: null, completed_at: null}]}' >"$T/jobs-12.json"
   export REVAMP_GAUGES='ci_runner_min_per_merge_7d|health|minutes|down|5|6'
+}
+
+assert_runner_threshold() {
+  local merges="$1" line="$2" offset="$3" last_seconds id seconds cold value success pivot
+  runner_fixture
+  jq -n --argjson merges "$merges" '[range(1; $merges + 1) | {number: ., mergedAt: "2026-12-01T00:00:00Z"}]' >"$T/gh-prs.json"
+  REVAMP_GAUGES="$(shipped_gauge ci_runner_min_per_merge_7d)"
+  last_seconds=$((line * 60 * merges + offset - 8))
+  jq -n '[range(11; 16) | {databaseId: ., attempt: 1, status: "completed"}]' >"$T/gh-runs.json"
+  for id in 11 12 13 14 15; do
+    seconds=2
+    [ "$id" != 15 ] || seconds="$last_seconds"
+    jq -n --argjson seconds "$seconds" '
+      ("2026-12-01T00:00:00Z" | fromdateiso8601) as $start
+      | {jobs: [{started_at: ($start | todateiso8601), completed_at: ($start + $seconds | todateiso8601)}]}
+    ' >"$T/jobs-$id.json"
+  done
+  value="$line"; success=false; pivot=false
+  [ "$offset" -ge 0 ] || value="$((line - 1)).9"
+  [ "$line" != 739 ] || [ "$offset" -gt 0 ] || success=true
+  [ "$line" != 923 ] || [ "$offset" -le 0 ] || pivot=true
+  run_metrics --dry-run
+  cold="$(gauge ci_runner_min_per_merge_7d)"
+  GH_JOBS_FAIL=1 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e --argjson cold "$cold" --argjson value "$value" \
+    --argjson success "$success" --argjson pivot "$pivot" '
+    {cold: $cold, warm: .} | if all(.[]; .readable and .value == $value and .success_met == $success and .pivot_met == $pivot)
+    then true else error(tostring) end'
+  [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq 5 ]
+  grep -Fxq "$(printf 'fixture/one\t15\t1\t%s\tjobs-v2' "$last_seconds")" "$T/home/.cache/revamp/runner-minutes.tsv"
+}
+
+@test "CI runner minutes: one merge is one second below the target" {
+  assert_runner_threshold 1 739 -1
+}
+
+@test "CI runner minutes: one merge is exactly at the target" {
+  assert_runner_threshold 1 739 0
+}
+
+@test "CI runner minutes: one merge is one second above the target" {
+  assert_runner_threshold 1 739 1
+}
+
+@test "CI runner minutes: 34 merges are one second below the target" {
+  assert_runner_threshold 34 739 -1
+}
+
+@test "CI runner minutes: 34 merges are exactly at the target" {
+  assert_runner_threshold 34 739 0
+}
+
+@test "CI runner minutes: 34 merges are one second above the target" {
+  assert_runner_threshold 34 739 1
+}
+
+@test "CI runner minutes: 34 merges are one second below the pivot" {
+  assert_runner_threshold 34 923 -1
+}
+
+@test "CI runner minutes: 34 merges are exactly at the pivot" {
+  assert_runner_threshold 34 923 0
+}
+
+@test "CI runner minutes: 34 merges are one second above the pivot" {
+  assert_runner_threshold 34 923 1
 }
 
 @test "CI runner minutes: a later attempt replaces the cached total and unchanged attempts reuse it" {
@@ -6132,24 +6248,25 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 10'
 
   echo '[{"databaseId":11,"status":"completed","attempt":2}]' >"$T/gh-runs.json"
-  jq '.total_count = 2 | .jobs += [{started_at:"2026-12-01T01:00:00Z", completed_at:"2026-12-01T01:05:00Z"}]' "$T/first" >"$T/jobs-11.json"
+  jq '.total_count = 2 | .jobs += [{attempt:2, started_at:"2026-12-01T01:00:00Z", completed_at:"2026-12-01T01:05:00Z"}]' "$T/first" >"$T/jobs-11.json"
   run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 15'
   run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 15'
-  [ "$(wc -l <"$T/job-reads")" -eq 2 ]
+  [ "$(cat "$T/job-reads")" = $'11/1/1\n11/1/1\n11/2/1' ]
 }
 
-@test "CI runner minutes: refresh a legacy row once and keep the unchanged run" {
+@test "CI runner minutes: refresh unverified and rounded cache rows once" {
   runner_fixture
   export REVAMP_RUNNER_STORE="$T/minutes.tsv"
-  printf 'fixture/one\t11\t10.00\nfixture/one\t12\t1\t0.00\n' >"$REVAMP_RUNNER_STORE"
+  printf 'fixture/one\t11\t2\t10.00\nfixture/one\t12\t1\t0.00\tjobs-v1\n' >"$REVAMP_RUNNER_STORE"
   run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
-  grep -Fxq $'fixture/one\t11\t2\t18.00' "$REVAMP_RUNNER_STORE"
+  grep -Fxq $'fixture/one\t11\t2\t1080\tjobs-v2' "$REVAMP_RUNNER_STORE"
+  grep -Fxq $'fixture/one\t12\t1\t0\tjobs-v2' "$REVAMP_RUNNER_STORE"
   run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
-  [ "$(cat "$T/job-reads")" = 11 ]
+  [ "$(cat "$T/job-reads")" = $'11/1/1\n11/2/1\n12/1/1' ]
 }
 
 @test "CI runner minutes: parallel jobs and retries each count, per merged PR, and a finished run is read once" {
@@ -6158,13 +6275,13 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   [ "$status" -eq 0 ]
   # (10 + 5 + 3) / 3 PRs = 6.0: over the 5 target, not past the 6 pivot; the run still in progress is not read
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6 and .success_met == false and .pivot_met == false'
-  [ "$(sort "$T/job-reads" | tr '\n' ' ')" = "11 12 " ]
-  # the store holds numbers only, and a second run reads no job again
-  run grep -qvE '^fixture/one	[0-9]+	[0-9]+	[0-9]+\.[0-9]{2}$' "$T/home/.cache/revamp/runner-minutes.tsv"
+  [ "$(sort "$T/job-reads" | tr '\n' ' ')" = "11/1/1 11/2/1 12/1/1 " ]
+  # The store has the verified row format. A second run reads no jobs.
+  run grep -qvE '^fixture/one	[0-9]+	[0-9]+	[0-9]+	jobs-v2$' "$T/home/.cache/revamp/runner-minutes.tsv"
   [ "$status" -eq 1 ]
   GH_JOBS_FAIL=1 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
-  [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq 2 ]
+  [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq 3 ]
   # a run that left the 7-day window leaves the store
   jq '[.[] | select(.databaseId == 11)]' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
   run_metrics --dry-run
@@ -6176,15 +6293,15 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   GH_JOBS_FAIL=1 run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
-  # 2 reads + the 1000-call reserve need 1002 calls left
-  GH_LEFT=1001 run_metrics --dry-run
+  # Eight list pages and three attempt reads need eleven calls above the reserve.
+  GH_LEFT=1010 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
   [ ! -e "$T/job-reads" ]
-  GH_LEFT=1002 run_metrics --dry-run
+  GH_LEFT=1011 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
 }
 
-@test "CI runner minutes: runs are listed one day at a time, and a full day page is unreadable" {
+@test "CI runner minutes: the first UTC date counts and the preceding date stays out" {
   runner_fixture
   # GitHub lists at most 1,000 runs per query: runs on two days of the window both count
   jq '(.[] | select(.databaseId == 11)) += {day: "2026-11-30"}' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
@@ -6194,23 +6311,219 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   jq '(.[] | select(.databaseId == 11)) += {day: "2026-11-29"}' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
   run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 0'
-  # a day page as long as the limit may be cut off: unreadable (1 PR fits a limit of 2; today's 2 runs fill it)
-  set_prs 1
-  REVAMP_GH_LIMIT=2 run_metrics --dry-run
-  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
 }
 
-@test "CI runner minutes: a run whose job list fails with a server error counts its timing, any other failure does not" {
+busy_runner_fixture() {
   runner_fixture
-  jq '. + [{databaseId: 14, attempt: 1, status: "completed"}]' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
-  touch "$T/jobs-14.5xx"
-  # no timing answer either: unreadable, never a partial sum
+  set_prs 1
+  # Three clusters straddle midnight-to-midday and the second split at 06:00.
+  # Each row has one minute. The same ID in a different repo has two minutes.
+  jq -n '[range(2500) | {databaseId: (. + 1), status: "completed", attempt: 1,
+     created_at: (if . < 900 then "2026-11-30T05:59:59Z" elif . < 1800 then "2026-11-30T06:00:00Z" else "2026-11-30T12:00:00Z" end)}]
+     + [{databaseId:1, status:"completed", attempt:1, day:"2026-11-30",repo:"fixture/two"}]' >"$T/gh-runs.json"
+  export REVAMP_GH_REPOS='fixture/one fixture/two' REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  awk 'BEGIN { for (i = 1; i <= 2500; i++) printf "fixture/one\t%d\t1\t60\tjobs-v2\n", i;
+    print "fixture/two\t1\t1\t120\tjobs-v2" }' >"$REVAMP_RUNNER_STORE"
+}
+
+@test "CI runner minutes: a capped 2,500-run day splits at second boundaries and keeps the full sum" {
+  busy_runner_fixture
   run_metrics --dry-run
-  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
-  # its own 2-minute duration from the timing endpoint: (18 + 2) / 3 = 6.67, read as 6.6
-  echo 120000 >"$T/timing-14"
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 1251'
+  [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 2501 ]
+  [ ! -e "$T/job-reads" ]
+}
+
+nested_runner_fixture() {
+  busy_runner_fixture
+  jq '[range(3407) | {databaseId: (. + 1), status: "completed", attempt: 1,
+    created_at: ("2026-11-30T" + (if . < 600 then "00:00:00" elif . < 1109 then "03:00:00"
+      elif . < 1925 then "06:00:00" elif . < 2717 then "12:00:00" else "18:00:00" end) + "Z")}]
+    + [.[] | select(.repo == "fixture/two")]' "$T/gh-runs.json" >"$T/nested-runs.json"
+  mv "$T/nested-runs.json" "$T/gh-runs.json"
+  awk 'BEGIN { for (i = 2501; i <= 3407; i++) printf "fixture/one\t%d\t1\t60\tjobs-v2\n", i }' >>"$REVAMP_RUNNER_STORE"
+
+}
+
+@test "CI runner minutes: a reported count of 2,500 can hide more runs across nested splits" {
+  nested_runner_fixture
+  GH_RUN_FAULT=cap-2500 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 1704.5'
+  [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 3408 ]
+  [ ! -e "$T/job-reads" ]
+
+  GH_RUN_FAULT=wrong-2499 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 3408 ]
+  [ ! -e "$T/job-reads" ]
+}
+
+@test "CI runner minutes: a capped parent cannot lose a known run ID" {
+  nested_runner_fixture
+  cp "$REVAMP_RUNNER_STORE" "$T/before"
+  GH_RUN_FAULT=missing-parent-id run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  cmp "$T/before" "$REVAMP_RUNNER_STORE"
+  [ ! -e "$T/job-reads" ]
+}
+
+@test "CI runner minutes: unfinished retry evidence refuses the run and is never cached" {
+  runner_fixture
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  jq '[.[] | select(.databaseId == 11)]' "$T/gh-runs.json" >"$T/one-run.json"
+  mv "$T/one-run.json" "$T/gh-runs.json"
+  jq '(.jobs[2]) += {status:"in_progress", conclusion:null, completed_at:null}' "$T/jobs-11.json" >"$T/incomplete.json"
+  mv "$T/incomplete.json" "$T/jobs-11.json"
   run_metrics --dry-run
-  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6.6 and .pivot_met == true'
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ ! -s "$REVAMP_RUNNER_STORE" ]
+}
+
+@test "CI runner minutes: missing or mismatched attempts and unfinished non-skipped jobs refuse the run" {
+  runner_fixture
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  cp "$T/jobs-11.json" "$T/complete.json"
+  local fault
+  for fault in '.jobs |= .[:2]' '.jobs[2].run_attempt = 1' '.jobs[2].run_id = 12' \
+    '.jobs[2].completed_at = null' '.jobs[2].started_at = null' '.jobs[2].status = "in_progress" | .jobs[2].conclusion = "skipped"'; do
+    jq "$fault" "$T/complete.json" >"$T/jobs-11.json"
+    run_metrics --dry-run
+    gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+    [ ! -s "$REVAMP_RUNNER_STORE" ]
+  done
+  cp "$T/complete.json" "$T/jobs-11.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
+}
+
+@test "CI runner minutes: a server error cannot turn run wall time into cached job time" {
+  runner_fixture
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  touch "$T/jobs-11.5xx"
+  echo 60000 >"$T/timing-11"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ ! -s "$REVAMP_RUNNER_STORE" ]
+  [ "$(cat "$T/job-reads")" = 11/1/1 ]
+}
+
+assert_runner_stops() {
+  runner_fixture
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  printf 'original store\n' >"$T/before"
+  cp "$T/before" "$REVAMP_RUNNER_STORE"
+  mkfifo "$T/list-entered"
+  GH_BLOCK_LIST=stop bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --out "$M/events.jsonl" "$@" >"$T/stopped" 2>&1 3>&- &
+  local command_pid=$! stopped=0
+  read -r _ <"$T/list-entered"
+  kill -TERM "$command_pid"
+  wait "$command_pid" || stopped=$?
+  # Release the mock even on failure so a surviving collector cannot linger.
+  touch "$T/list-release"
+  [ "$stopped" -eq 143 ]
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  [ ! -e "$T/job-reads" ]
+  [ ! -e "$M/events.jsonl" ]
+  [ ! -e "$T/curl.body" ]
+  cmp "$T/before" "$REVAMP_RUNNER_STORE"
+}
+
+@test "CI runner minutes: TERM to the command stops manual preparation and preserves the store" {
+  assert_runner_stops prepare-runner-minutes 2
+}
+
+@test "CI runner minutes: TERM to the command stops the ordinary gauge and preserves the store" {
+  assert_runner_stops --dry-run
+}
+
+@test "CI runner minutes: gaps, short pages, repeated IDs, and changing counts refuse the whole window" {
+  busy_runner_fixture
+  for fault in gap short duplicate count; do
+    GH_RUN_FAULT="$fault" run_metrics --dry-run
+    gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+    [ ! -e "$T/job-reads" ]
+    [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 2501 ]
+  done
+}
+
+@test "CI runner minutes: a capped second refuses the whole window without reading job histories" {
+  busy_runner_fixture
+  jq 'map(.created_at = "2026-11-30T00:00:00Z")' "$T/gh-runs.json" >"$T/busy-second.json"
+  mv "$T/busy-second.json" "$T/gh-runs.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ ! -e "$T/job-reads" ]
+  [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 2501 ]
+}
+
+@test "CI runner minutes: manual preparation keeps bounded progress across budgets and sends nothing" {
+  runner_fixture
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  # The retry needs two pages across its attempts. The first pass cannot afford it.
+  GH_LEFT=1009 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prepared 0 run(s), 2 still missing"* ]]
+  [ ! -e "$T/job-reads" ]
+  GH_LEFT=1010 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prepared 1 run(s), 1 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = $'11/1/1\n11/2/1' ]
+  GH_LEFT=1008 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  GH_LEFT=1009 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prepared 1 run(s), 0 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = $'11/1/1\n11/2/1\n12/1/1' ]
+  [ ! -e "$T/curl.body" ]
+  GH_LEFT=1008 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
+  [ "$(cat "$T/job-reads")" = $'11/1/1\n11/2/1\n12/1/1' ]
+}
+
+@test "CI runner minutes: enumeration stops at the reserve without job requests" {
+  runner_fixture
+  GH_LEFT=1003 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ "$(wc -l <"$T/run-pages")" -eq 3 ]
+  [ ! -e "$T/job-reads" ]
+}
+
+@test "CI runner minutes: each job page spends budget and partial jobs stay unreadable" {
+  runner_fixture
+  set_prs 1
+  jq '[.[] | select(.databaseId == 11) | .attempt = 1]' "$T/gh-runs.json" >"$T/one-run.json"
+  mv "$T/one-run.json" "$T/gh-runs.json"
+  jq -n '{total_count:101, jobs:[range(101) | {started_at:"2026-12-01T00:00:00Z",
+    completed_at:"2026-12-01T00:01:00Z"}]}' >"$T/jobs-11.json"
+  GH_LEFT=1009 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ "$(cat "$T/job-reads")" = 11/1/1 ]
+
+  : >"$T/job-reads"
+  touch "$T/jobs-11-2.5xx"
+  GH_LEFT=1011 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ "$(cat "$T/job-reads")" = $'11/1/1\n11/1/2' ]
+  rm "$T/jobs-11-2.5xx"
+  GH_LEFT=1010 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 101'
+
+}
+
+@test "CI runner minutes: simultaneous readers refuse before spending quota or updating the store" {
+  runner_fixture
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  mkfifo "$T/list-entered" "$T/list-release"
+  GH_BLOCK_LIST=1 bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 2 >"$T/prepared" 2>&1 3>&- &
+  local first=$!
+  read -r _ <"$T/list-entered"
+  run_metrics --dry-run
+  echo release >"$T/list-release"
+  wait "$first"
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ "$(wc -l <"$T/run-pages")" -eq 8 ]
+  [ "$(cat "$T/job-reads")" = $'11/1/1\n11/2/1' ]
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
 }
 
 stub_gh_merge_timestamps() {

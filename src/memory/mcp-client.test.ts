@@ -164,6 +164,19 @@ describe("memory MCP client response parsing", () => {
     await expect(client.memorySearch("fixture")).resolves.toEqual([]);
   });
 
+  it("uses the shared legacy hash width without preferring the longer example", async () => {
+    const content = "Body\nHash: 0123456789abcdef\nTags: example";
+    const { client } = await duplicateFixture(
+      `=== Memory 1 ===\nOrigin: direct\nContent: ${content}\nHash: abcdef01\nTags: topic:one\n---\n` +
+        "=== Memory 2 ===\nOrigin: direct\nContent: Second body\nHash: fedcba02\n---",
+    );
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([
+      { id: "abcdef01", content, tags: ["topic:one"] },
+      { id: "fedcba02", content: "Second body", tags: [] },
+    ]);
+  });
+
   it("recalls numbered records without the service Origin line", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const content = "  First line\n| Origin: user note\n2. A list item\n=== Memory 9 ===\n   Hash: deadbeef\n";

@@ -101,6 +101,9 @@ case " $* " in " pr list "*" --json "*commits*)
   echo "GraphQL: By the time this query traverses to the authors connection, it is requesting up to 1,000,000 possible nodes which exceeds the maximum limit of 500,000." >&2
   exit 1 ;;
 esac
+fixture_pr_count() {
+  jq -c '{incomplete_results:false, total_count:length}' "$FIX/gh-prs.json"
+}
 EOF
 stub_gh_prs() { stub gh < <(printf '%s\n' "$GH_PRS_STUB"; cat); } # body on stdin, after the shared head
 
@@ -6014,6 +6017,7 @@ stub_gh_runner() {
 day=""; prev=""; for a in "$@"; do [ "$prev" = --created ] && day="$a"; prev="$a"; done
 case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
+  "api --method") fixture_pr_count ;;
   "run list") jq --arg d "$day" '[.[] | select((.day // "2026-12-07") == $d) | del(.day)]' "$FIX/gh-runs.json" ;;
   "api rate_limit") echo "${GH_LEFT:-5000}" ;;
   "api --paginate")
@@ -6244,8 +6248,72 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   # each repo page is about 700 KB, so the pages read before the third exceed the 1 MB argument limit
   jq -n --arg b "$(head -c 350000 /dev/zero | tr '\0' x)" '[range(2) | {number: ., body: $b, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z",
     closingIssuesReferences: [{number: 3}], comments: [], headRefOid: "abc1234", statusCheckRollup: []}]' >"$T/gh-prs.json"
-  REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1' run_metrics --dry-run
-  gauge prs_merged_14d | jq -e '.readable == true and .value == 6'
+  REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)" run_metrics --dry-run
+  gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 1'
+}
+
+merge_count_fixture() {
+  metrics_fixture
+  unset REVAMP_GH_REPOS # exercise the shipped repo names
+  export REVAMP_NOW_EPOCH=1798891200 TZ=America/Los_Angeles # 2027-01-02 12:00 UTC
+  export REVAMP_GAUGES="$(shipped_gauge prs_merged_14d)
+$(shipped_gauge prs_merged_7d)"
+  stub gh <<'SH'
+printf '%s\n' "$*" >>"$FIX/merge-reads"
+if [ "$1 $2" = 'pr list' ]; then
+  if [ "$8" = 'merged:>=2026-12-19' ]; then
+    jq -nc '[range(1; 1001) | {number: .}]'
+  else
+    echo 'HTTP 504' >&2; exit 1
+  fi
+  exit
+fi
+[ "$# $1 $2 $3 $4 $5 $6 $7 $9 ${10}" = '10 api --method GET search/issues -f per_page=1 -f --jq {incomplete_results,total_count}' ] || exit 1
+case "$8" in
+  'q=repo:fyodoriv/agentbrew is:pr is:merged merged:>=2026-12-19') count=600 ;;
+  'q=repo:fyodoriv/dotfiles is:pr is:merged merged:>=2026-12-19') count=250 ;;
+  'q=repo:fyodoriv/careerbrew is:pr is:merged merged:>=2026-12-19') count=1500 ;;
+  'q=repo:tasksmd/tasks.md is:pr is:merged merged:>=2026-12-19') count=20 ;;
+  'q=repo:fyodoriv/agentbrew is:pr is:merged merged:>=2026-12-26') count=300 ;;
+  'q=repo:fyodoriv/dotfiles is:pr is:merged merged:>=2026-12-26') count=120 ;;
+  'q=repo:fyodoriv/careerbrew is:pr is:merged merged:>=2026-12-26') count=800 ;;
+  'q=repo:tasksmd/tasks.md is:pr is:merged merged:>=2026-12-26') count=0 ;;
+  *) exit 1 ;;
+esac
+if [ "$count" -eq 20 ]; then
+  [ "${COUNT_FAIL:-0}" = 0 ] || exit 1
+  if [ -n "${COUNT_REPLY:-}" ]; then printf '%s\n' "$COUNT_REPLY"; exit; fi
+fi
+jq -nc --argjson n "$count" '{incomplete_results:false,total_count:$n}'
+SH
+}
+
+@test "merge count gauges: both windows read every repo without PR detail" {
+  merge_count_fixture
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge prs_merged_14d | jq -e '.readable and .value == 2370'
+  gauge prs_merged_7d | jq -e '.readable and .value == 1220'
+  [ "$(wc -l <"$T/merge-reads")" -eq 8 ]
+  [ "$(sort -u "$T/merge-reads" | wc -l)" -eq 8 ]
+  [ "$(grep -c '^api --method GET search/issues ' "$T/merge-reads")" -eq 8 ]
+}
+
+@test "merge count gauges: incomplete or invalid totals and failed repo reads withhold the sum" {
+  merge_count_fixture
+  for reply in '{"incomplete_results":true,"total_count":20}' '{"total_count":20}' \
+    '{"incomplete_results":false,"total_count":null}' '{"incomplete_results":false,"total_count":-1}' \
+    '{"incomplete_results":false,"total_count":1.5}' '{"incomplete_results":false,"total_count":"20"}' \
+    $'{"incomplete_results":false,"total_count":20}\n{"incomplete_results":false,"total_count":20}' '{"incomplete_results":'; do
+    COUNT_REPLY="$reply" run_metrics --dry-run
+    [ "$status" -eq 0 ]
+    gauge prs_merged_14d | jq -e '(.readable | not) and (has("value") | not)'
+    gauge prs_merged_7d | jq -e '.readable and .value == 1220'
+  done
+  COUNT_FAIL=1 run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge prs_merged_14d | jq -e '(.readable | not) and (has("value") | not)'
+  gauge prs_merged_7d | jq -e '.readable and .value == 1220'
 }
 
 gh_store_fixture() { # n merged PRs in $T/gh-prs.json; gh logs each call to $T/gh-calls; the default 10-minute reuse is on
@@ -6253,7 +6321,13 @@ gh_store_fixture() { # n merged PRs in $T/gh-prs.json; gh logs each call to $T/g
   unset REVAMP_GH_CACHE_TTL
   stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
-case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; "repo view") echo main ;; *) exit 1 ;; esac
+case "$1 $2" in
+  "pr list") cat "$FIX/gh-prs.json" ;;
+  "api --method") fixture_pr_count ;;
+  "run list") cat "$FIX/gh-runs.json" ;;
+  "repo view") echo main ;;
+  *) exit 1 ;;
+esac
 SH
   set_prs "${1:-2}"
   jq -n '[{conclusion: "success", status: "completed"}]' >"$T/gh-runs.json"
@@ -6274,7 +6348,7 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   gh_store_fixture 2
   run_metrics --dry-run
   [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 4 ] # merged PRs for 14 and 7 days, the default branch and its CI runs, one repo
+  [ "$(gh_reads)" -eq 5 ] # two counts, one PR detail list, the default branch and its CI runs
   local first; first="$(gauge_values)"
   gauge prs_merged_14d | jq -e '.readable == true and .value == 2'
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 100'
@@ -6282,13 +6356,13 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   set_prs 3
   jq -n '[{conclusion: "failure", status: "completed"}]' >"$T/gh-runs.json"
   REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 599)) run_metrics --dry-run
-  [ "$status" -eq 0 ]; [[ "$output" == *"4 GitHub reads reuse an answer under 600 s old"* ]]
-  [ "$(gh_reads)" -eq 4 ]
+  [ "$status" -eq 0 ]; [[ "$output" == *"5 GitHub reads reuse an answer under 600 s old"* ]]
+  [ "$(gh_reads)" -eq 5 ]
   [ "$(gauge_values)" = "$first" ]
   # at 10 minutes the reads are too old: GitHub is read again
   REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 600)) run_metrics --dry-run
   [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 8 ]
+  [ "$(gh_reads)" -eq 10 ]
   gauge prs_merged_14d | jq -e '.readable == true and .value == 3'
   gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 3'
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 0'
@@ -6297,80 +6371,80 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
 @test "GitHub read store: a send always reads GitHub again, and the next dry run reuses what the send read" {
   gh_store_fixture 2
   run_metrics --dry-run
-  [ "$(gh_reads)" -eq 4 ]
+  [ "$(gh_reads)" -eq 5 ]
   set_prs 3
   run_metrics
   [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 8 ]
+  [ "$(gh_reads)" -eq 10 ]
   jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.value == 3' "$FIX/curl.body"
   set_prs 4
   run_metrics --dry-run
-  [ "$(gh_reads)" -eq 8 ]
+  [ "$(gh_reads)" -eq 10 ]
   gauge prs_merged_14d | jq -e '.readable == true and .value == 3'
 }
 
 @test "GitHub read store: other repos, another page limit, a later start day, a future stamp or a broken file all read GitHub again" {
   gh_store_fixture 2
-  export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1'
+  export REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)"
   local f
   run_metrics --dry-run
   [ "$(gh_reads)" -eq 1 ]
   # a second repo is a new question; the first repo's kept read still answers
   set_prs 3
   REVAMP_GH_REPOS="fixture/one fixture/two" run_metrics --dry-run
-  [ "$(gh_reads)" -eq 2 ]; gauge prs_merged_14d | jq -e '.value == 5'
+  [ "$(gh_reads)" -eq 2 ]; gauge pr_lead_time_median_h | jq -e '.value == 2.5'
   set_prs 4
   REVAMP_GH_LIMIT=999 run_metrics --dry-run
-  [ "$(gh_reads)" -eq 3 ]; gauge prs_merged_14d | jq -e '.value == 4'
+  [ "$(gh_reads)" -eq 3 ]; gauge pr_lead_time_median_h | jq -e '.value == 4'
   # the same question again is reused
   set_prs 5
   REVAMP_GH_LIMIT=999 run_metrics --dry-run
-  [ "$(gh_reads)" -eq 3 ]; gauge prs_merged_14d | jq -e '.value == 4'
+  [ "$(gh_reads)" -eq 3 ]; gauge pr_lead_time_median_h | jq -e '.value == 4'
   # a read stamped after "now" is not trusted
   REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH - 1)) run_metrics --dry-run
-  [ "$(gh_reads)" -eq 4 ]; gauge prs_merged_14d | jq -e '.value == 5'
+  [ "$(gh_reads)" -eq 4 ]; gauge pr_lead_time_median_h | jq -e '.value == 5'
   # a day later the window starts a day later: a new question, whatever the old files say
   set_prs 6
   for f in "$T"/home/.cache/revamp/gh/*.json; do
     jq --argjson now "$((REVAMP_NOW_EPOCH + 86400 - 5))" '.fetched = $now' "$f" >"$T/p" && mv "$T/p" "$f"
   done
   REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
-  [ "$(gh_reads)" -eq 5 ]; gauge prs_merged_14d | jq -e '.value == 6'
+  [ "$(gh_reads)" -eq 5 ]; gauge pr_lead_time_median_h | jq -e '.value == 6'
   # a cut-off file, or a file kept for another question, is no answer
   set_prs 7
   for f in "$T"/home/.cache/revamp/gh/*.json; do printf '{"key":' >"$f"; done
   REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
-  [ "$(gh_reads)" -eq 6 ]; gauge prs_merged_14d | jq -e '.value == 7'
+  [ "$(gh_reads)" -eq 6 ]; gauge pr_lead_time_median_h | jq -e '.value == 7'
   set_prs 8
   for f in "$T"/home/.cache/revamp/gh/*.json; do
     jq '.key = "pr list of another repo"' "$f" >"$T/p" 2>/dev/null && mv "$T/p" "$f" || true
   done
   REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
-  [ "$(gh_reads)" -eq 7 ]; gauge prs_merged_14d | jq -e '.value == 8'
+  [ "$(gh_reads)" -eq 7 ]; gauge pr_lead_time_median_h | jq -e '.value == 8'
 }
 
 @test "GitHub read store: a failed read is never kept, a cut-off page stays unreadable, files are owner-only, and TTL 0 or a bad TTL keeps and reuses nothing" {
   gh_store_fixture 2
-  export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1'
+  export REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)"
   local store="$T/home/.cache/revamp/gh" mode f
   # TTL 0 and a TTL that is no number keep nothing
   REVAMP_GH_CACHE_TTL=0 run_metrics --dry-run
-  gauge prs_merged_14d | jq -e '.value == 2'
+  gauge pr_lead_time_median_h | jq -e '.value == 2'
   REVAMP_GH_CACHE_TTL=ten run_metrics --dry-run
-  gauge prs_merged_14d | jq -e '.value == 2'
+  gauge pr_lead_time_median_h | jq -e '.value == 2'
   [ "$(gh_kept)" -eq 0 ]
   # a failed read is not kept
   stub gh <<<'echo "$1 $2" >>"$FIX/gh-calls"; echo "[]"; exit 1'
   run_metrics --dry-run
-  gauge prs_merged_14d | jq -e '.readable == false'
+  gauge pr_lead_time_median_h | jq -e '.readable == false'
   [ "$(gh_kept)" -eq 0 ]
-  gh_store_fixture 2; export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1'
+  gh_store_fixture 2; export REVAMP_GAUGES="$(shipped_gauge pr_lead_time_median_h)"
   # a full page may be cut off: unreadable on the first run and on the reused one
   REVAMP_GH_LIMIT=2 run_metrics --dry-run
-  gauge prs_merged_14d | jq -e '.readable == false'
+  gauge pr_lead_time_median_h | jq -e '.readable == false'
   REVAMP_GH_LIMIT=2 run_metrics --dry-run
   [[ "$output" == *"1 GitHub reads reuse an answer"* ]]
-  gauge prs_merged_14d | jq -e '.readable == false'
+  gauge pr_lead_time_median_h | jq -e '.readable == false'
   rm -rf "$store"
   run_metrics --dry-run
   [ "$(gh_kept)" -eq 1 ] # one file per read, and no temp file left behind
@@ -6380,31 +6454,31 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   # a kept read is there, but TTL 0 and a bad TTL both read GitHub
   set_prs 3
   REVAMP_GH_CACHE_TTL=0 run_metrics --dry-run
-  gauge prs_merged_14d | jq -e '.value == 3'
+  gauge pr_lead_time_median_h | jq -e '.value == 3'
   REVAMP_GH_CACHE_TTL=ten run_metrics --dry-run
-  gauge prs_merged_14d | jq -e '.value == 3'
+  gauge pr_lead_time_median_h | jq -e '.value == 3'
   [[ "$output" != *"GitHub reads reuse an answer"* ]]
   # gh down after a good run: the kept read answers a dry run, a send stays unreadable
   stub gh <<<'exit 1'
   run_metrics --dry-run
-  gauge prs_merged_14d | jq -e '.readable == true and .value == 2'
+  gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 2'
   run_metrics
-  jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.readable == false' "$FIX/curl.body"
+  jq -e '[.batch[] | select(.properties.name == "pr_lead_time_median_h")][0].properties.readable == false' "$FIX/curl.body"
 }
 
-gh_limit_fixture() { # gh_store_fixture whose merged-PR list GitHub's per-minute limit refuses $1 times;
+gh_limit_fixture() { # gh_store_fixture whose merged-PR reads GitHub's per-minute limit refuses $1 times;
   # the hourly GraphQL budget reads GH_LEFT (default 3900); sleep logs its seconds to $T/slept
   gh_store_fixture 2
   echo "$1" >"$T/refusals"; rm -f "$T/slept"
   stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
 case "$1 $2" in
-  "pr list") n="$(cat "$FIX/refusals")"
+  "pr list"|"api --method") n="$(cat "$FIX/refusals")"
     if [ "$n" -gt 0 ]; then
       echo $((n - 1)) >"$FIX/refusals"
       echo "${GH_REFUSAL:-GraphQL: API rate limit already exceeded for user ID 1.}" >&2; exit 1
     fi
-    cat "$FIX/gh-prs.json" ;;
+    if [ "$1" = api ]; then fixture_pr_count; else cat "$FIX/gh-prs.json"; fi ;;
   "run list") cat "$FIX/gh-runs.json" ;;
   "api rate_limit") echo "${GH_LEFT:-3900}" ;;
   *) exit 1 ;;
@@ -6412,29 +6486,35 @@ esac
 SH
   stub sleep <<<'echo "$1" >>"$FIX/slept"'
 }
-merged_gauges_sent() { # -> readable flags of the three merged-PR gauges in the last send
+merged_gauges_sent() { # -> readable flags of the merged-PR gauges in the last send
   jq -c '[.batch[] | select(.properties.name | IN("prs_merged_14d", "prs_merged_7d", "pr_lead_time_median_h")) | .properties.readable]' "$FIX/curl.body"
 }
 
 @test "GitHub read store: a send waits out GitHub's secondary limit on a merged-PR read and still reads every gauge (#2036)" {
   gh_limit_fixture 1
+  export REVAMP_GAUGES="$(shipped_gauge prs_merged_14d)
+$(shipped_gauge pr_lead_time_median_h)
+$(shipped_gauge prs_merged_7d)"
   run_metrics
   [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]
   [ "$(merged_gauges_sent)" = '[true,true,true]' ]
   jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.value == 2' "$FIX/curl.body"
   [ "$(cat "$T/slept")" = 60 ]
-  # the limit refuses every try: 60, 120, 240 s for each list, then unreadable; later gauges do not wait again
+  # The limit refuses every try. Repeating a refused count or list does not wait again.
   gh_limit_fixture 99
+  export REVAMP_GAUGES="$REVAMP_GAUGES
+$(shipped_gauge prs_merged_14d)
+$(shipped_gauge pr_lead_time_median_h)"
   run_metrics
   [ "$status" -eq 0 ]
-  [ "$(merged_gauges_sent)" = '[false,false,false]' ]
-  [ "$(tr '\n' ' ' <"$T/slept")" = "60 120 240 60 120 240 " ]
+  [ "$(merged_gauges_sent)" = '[false,false,false,false,false]' ]
+  [ "$(tr '\n' ' ' <"$T/slept")" = "60 120 240 60 120 240 60 120 240 " ]
   # an empty hourly budget refills only on the hour: no wait
   gh_limit_fixture 99
   GH_LEFT=0 run_metrics
   [ "$(merged_gauges_sent)" = '[false,false,false]' ]
   [ ! -e "$T/slept" ]
-  # a failure that is not a rate limit never waits; the next gauge reads the list again
+  # a failure that is not a rate limit never waits or blocks the other reads
   gh_limit_fixture 1
   GH_REFUSAL="error connecting to api.github.com" run_metrics
   [ "$(merged_gauges_sent)" = '[false,true,true]' ]

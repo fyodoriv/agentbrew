@@ -198,6 +198,13 @@ The two count gauges use the configured revamp repos. Their windows start at
 midnight UTC on the dates 7 and 14 days before the run. A complete reading
 requires a result from every repo.
 
+`prs_merged_7d` and `prs_merged_14d` read GitHub Search's `total_count` once per
+repo and window. A complete count can exceed GitHub's 1,000-row search limit.
+The count request keeps only the total and the completeness flag in the GitHub
+read cache. A failed, incomplete, or malformed response makes its gauge
+unreadable. The CI runner minutes gauge reuses the 7-day count within the run.
+The S05 task and review gauges still read the PR evidence they need.
+
 ### Repo health history
 
 Weekly reads of the same gauges from GitHub history (key GH), each window ending at 14:20 UTC. They give the four weeks before the baseline and the latest week.

@@ -76,6 +76,7 @@ case "$1 $2" in
 'pr list') : >closures; cat closed 2>/dev/null || echo '[]' ;;
 'api repos/${repo}/issues/7') cat issue 2>/dev/null || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;
 'api repos/${repo}') echo '{"default_branch":"main"}' ;;
+'api repos/${repo}/compare/${"e".repeat(40)}...${base}?per_page=1') cat train-boundary ;;
 'api repos/${repo}/compare/${base}...main?per_page=1') cat default-compare ;;
 'api repos/${repo}/compare/${base}...${head}?per_page=1') cat compare ;;
 'api repos/${repo}/compare/${"e".repeat(40)}...main?per_page=1') cat default-compare ;;
@@ -85,6 +86,7 @@ case "$1 $2" in
     --slurp) cat trains 2>/dev/null || echo '[[]]' ;;
     repos/${repo}/commits/${"c".repeat(40)}?per_page=100) cat repair-files ;;
     repos/${repo}/commits/${"f".repeat(40)}?per_page=100) cat earlier-files ;;
+    repos/${repo}/compare/${base}...${head}?per_page=100) cat inner-commits ;;
     repos/${repo}/compare/${base}...${"c".repeat(40)}?per_page=100) cat train-commits ;;
     repos/${repo}/compare/${base}...${"d".repeat(40)}?per_page=100) cat other-commits ;;
     */files*)
@@ -396,7 +398,11 @@ function trainFixture(member = {}, train = {}) {
     },
     "pr-43",
   );
-  writeFileSync(join(dir, "train-commits"), [head, tip].join("\n"));
+  trainComparison([`${head}\t${base}\t1\tfix: member`, `${tip}\t${head}\t1\tfix: train`]);
+}
+
+function trainComparison(rows: string[], file = "train-commits", mergeBase = base, total = rows.length) {
+  writeFileSync(join(dir, file), [`range\t${mergeBase}\t${total}`, ...rows].join("\n"));
 }
 
 function gaugeRows(files = ["pr", "pr-43"]) {
@@ -425,7 +431,7 @@ it.each([
 
 it("ignores text claiming membership when the train did not introduce the merged head", () => {
   trainFixture({ body: "Merged by train/example in #43" });
-  writeFileSync(join(dir, "train-commits"), "c".repeat(40));
+  trainComparison([`${tip}\t${base}\t1\tfix: train`]);
   expect(JSON.parse(merged().stdout)[0].checks).toBeTruthy();
 });
 
@@ -480,7 +486,7 @@ it("uses the newest green run per workflow and check in either train order", () 
   );
   const other = "d".repeat(40);
   const train = JSON.parse(readFileSync(join(dir, "pr-43"), "utf8"));
-  writeFileSync(join(dir, "other-commits"), [head, other].join("\n"));
+  trainComparison([`${head}\t${base}\t1\tfix: member`, `${other}\t${head}\t1\tfix: train`], "other-commits");
   for (const order of [
     ["pr", "pr-43", "pr-44"],
     ["pr", "pr-44", "pr-43"],
@@ -499,7 +505,7 @@ function oneCommit(over = {}, subject = take, train = {}) {
   trainFixture({}, train);
   answer({ number: 44, state: "CLOSED", mergedAt: null, ...over }, "pr-44");
   writeFileSync(join(dir, "closed"), JSON.stringify([{ number: 44, headRefOid: head }]));
-  writeFileSync(join(dir, "train-commits"), `${tip}\t${base}\t1\t${subject}\n`);
+  trainComparison([`${tip}\t${base}\t1\t${subject}`]);
 }
 
 it("keeps a member's own passing checks when its train fails", () => {
@@ -631,11 +637,39 @@ it("fails the audit when a train candidate lookup fails", () => {
 
 it("fails the audit on a cyclic first-parent train history", () => {
   oneCommit();
-  writeFileSync(join(dir, "train-commits"), `${tip}\t${base}\t1\t${take}\n${base}\t${tip}\t1\tfix: cycle\n`);
+  const loop = "e".repeat(40);
+  trainComparison([`${tip}\t${loop}\t1\t${take}`, `${loop}\t${tip}\t1\tfix: cycle`]);
   const result = merged();
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("#43: train history contains a first-parent cycle");
   expect(result.stdout).toBe("");
+});
+
+it.each(["tip", "parent", "page"])("fails the audit when a train comparison is missing a %s", (missing) => {
+  oneCommit();
+  const absent = "e".repeat(40);
+  const row = `${missing === "tip" ? absent : tip}\t${missing === "parent" ? absent : base}\t1\t${take}`;
+  trainComparison([row], "train-commits", base, missing === "page" ? 2 : 1);
+  writeFileSync(join(dir, "train-boundary"), JSON.stringify({ status: "diverged", merge_base_commit: { sha: base } }));
+  const result = merged();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("#43: incomplete train comparison");
+  expect(result.stdout).toBe("");
+  expect(readFileSync(join(dir, "fields"), "utf8")).not.toContain("pr view 44");
+});
+
+it("accepts a first-parent fork older than the train merge base when it is on the base", () => {
+  oneCommit();
+  const fork = "e".repeat(40);
+  const topic = "f".repeat(40);
+  trainComparison([
+    `${topic}\t${fork}\t1\t${take}`,
+    `${tip}\t${topic}\t2\tmerge: bring in the base\t${since}\t${base}`,
+  ]);
+  writeFileSync(join(dir, "train-boundary"), JSON.stringify({ status: "ahead", merge_base_commit: { sha: fork } }));
+  const result = merged();
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout).map(({ number }: { number: number }) => number)).toEqual([42, 43, 44]);
 });
 
 it(
@@ -665,6 +699,38 @@ AbortSignal.timeout = (ms) => {
   AUDIT_DEADLINE_TEST_TIMEOUT_MS,
 );
 
+it(
+  "ends a blocked cache read within the audit deadline without publishing a report",
+  () => {
+    pages([head]);
+    const preload = join(dir, "cache-deadline.mjs");
+    writeFileSync(
+      preload,
+      `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const timeout = AbortSignal.timeout;
+AbortSignal.timeout = (ms) => timeout(ms === 300_000 ? 2_000 : ms);
+const read = fs.readFileSync;
+fs.readFileSync = (path, ...args) => {
+  if (typeof path === "string" && path.endsWith("/42.json")) {
+    fs.writeFileSync(${JSON.stringify(join(dir, "cache-started"))}, "");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8_000);
+  }
+  return read(path, ...args);
+};
+syncBuiltinESMExports();`,
+    );
+    const start = performance.now();
+    const result = run(["check-merged", repo, since], undefined, script, { NODE_OPTIONS: `--import=${preload}` });
+    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(existsSync(join(dir, "cache-started"))).toBe(true);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("check-merged exceeded its five-minute limit");
+    expect(result.stdout).toBe("");
+  },
+  AUDIT_DEADLINE_TEST_TIMEOUT_MS,
+);
+
 function repairedMember(over = {}, train = {}, path = "hooks/checks/x.sh", minute = 2) {
   const merge = "d".repeat(40);
   const approval = { ...review("one"), createdAt: "2026-12-22T19:01:00Z" };
@@ -673,14 +739,11 @@ function repairedMember(over = {}, train = {}, path = "hooks/checks/x.sh", minut
     { ...risky, comments: [approval], ...over },
     { ...risky, comments: [final, { ...final, body: review("other", { head: tip }).body }], ...train },
   );
-  writeFileSync(
-    join(dir, "train-commits"),
-    [
-      head,
-      `${merge}\t${base}\t2\tMerge pull request #42\t2026-12-22T19:01:30Z\t${head}`,
-      `${tip}\t${merge}\t1\tfix: correct the input\t2026-12-22T19:0${minute}:00Z`,
-    ].join("\n"),
-  );
+  trainComparison([
+    `${head}\t${base}\t1\tfix: member`,
+    `${merge}\t${base}\t2\tMerge pull request #42\t2026-12-22T19:01:30Z\t${head}`,
+    `${tip}\t${merge}\t1\tfix: correct the input\t2026-12-22T19:0${minute}:00Z`,
+  ]);
   writeFileSync(join(dir, "repair-files"), JSON.stringify([path, null]));
 }
 
@@ -688,16 +751,13 @@ function earlierRepair() {
   const fix = "f".repeat(40);
   const later = "e".repeat(40);
   const merge = "d".repeat(40);
-  writeFileSync(
-    join(dir, "train-commits"),
-    [
-      head,
-      `${merge}\t${base}\t2\tMerge pull request #42\t2026-12-22T19:01:30Z\t${head}`,
-      `${fix}\t${merge}\t1\tfix: repair\t2026-12-22T19:02:00Z`,
-      `${later}\t${fix}\t1\tdocs: note\t2026-12-22T19:02:10Z`,
-      `${tip}\t${later}\t1\tdocs: update\t2026-12-22T19:02:20Z`,
-    ].join("\n"),
-  );
+  trainComparison([
+    `${head}\t${base}\t1\tfix: member`,
+    `${merge}\t${base}\t2\tMerge pull request #42\t2026-12-22T19:01:30Z\t${head}`,
+    `${fix}\t${merge}\t1\tfix: repair\t2026-12-22T19:02:00Z`,
+    `${later}\t${fix}\t1\tdocs: note\t2026-12-22T19:02:10Z`,
+    `${tip}\t${later}\t1\tdocs: update\t2026-12-22T19:02:20Z`,
+  ]);
   writeFileSync(join(dir, "earlier-files"), JSON.stringify(["hooks/checks/x.sh", null]));
 }
 
@@ -757,6 +817,7 @@ it("credits a nested train only for newer matching checks on a green outer train
     ...risky,
   };
   trainFixture({ ...inner, statusCheckRollup: [ran("FAILURE", 1)] });
+  trainComparison([`${head}\t${base}\t1\tfix: inner train`], "inner-commits");
   const expected = { checks: null, review: expect.stringContaining("needs two reviews") };
   expect(JSON.parse(merged().stdout)[0]).toMatchObject(expected);
   expect(gaugeRows()[0]).toMatchObject(expected);

@@ -2,9 +2,9 @@
 // `ready` guards a merge; story S05 and its gauges run `check-merged` over the eligible window.
 // It lives in hooks/lib so sync deploys it beside the pr-merge-review-record hook.
 // People and agents run it as revamp/pr-review.mjs.
-import { AsyncLocalStorage } from "node:async_hooks";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -39,26 +39,10 @@ const exec = promisify(execFile);
 const sha = /^[0-9a-f]{40}$/;
 const riskyFile = join(import.meta.dirname, "risky-paths.tsv");
 
-// The deadline belongs to one check-merged invocation and its async reads.
-const auditBudget = new AsyncLocalStorage();
 const auditTimeoutMs = 300_000;
 
-function currentAuditBudget() {
-  const budget = auditBudget.getStore();
-  if (budget && (budget.signal.aborted || performance.now() >= budget.deadline)) {
-    throw new Error("check-merged exceeded its five-minute limit");
-  }
-  return budget;
-}
-
 async function gh(args, options = ghOptions) {
-  const budget = currentAuditBudget();
-  try {
-    const config = budget ? { ...options, signal: budget.signal, killSignal: "SIGKILL" } : options;
-    return (await exec("gh", args, config)).stdout;
-  } finally {
-    if (budget) currentAuditBudget();
-  }
+  return (await exec("gh", args, options)).stdout;
 }
 
 export function riskyPatterns(repo, file = riskyFile) {
@@ -632,28 +616,57 @@ function mergedFileCache(repo) {
 // heads excludes older changes already on the base, even after the branch moves.
 async function trainHistory(repo, pr) {
   const { baseRefOid: base, headRefOid: head } = pr;
-  if (!sha.test(base) || !sha.test(head)) return null;
+  const incomplete = (reason) => new Error(`#${pr.number}: incomplete train comparison (${reason})`);
+  if (!sha.test(base) || !sha.test(head)) throw incomplete("invalid head or base");
   const range = `repos/${repo}/compare/${base}...${head}?per_page=100`;
   const filter =
-    '.commits[] | [.sha,.parents[0].sha,(.parents|length),(.commit.message|split("\\n")[0]),.commit.committer.date,.parents[1].sha] | @tsv';
+    '(["range",.merge_base_commit.sha,.total_commits] | @tsv), ' +
+    '(.commits[] | [.sha,.parents[0].sha,(.parents|length),(.commit.message|split("\\n")[0]),.commit.committer.date,.parents[1].sha] | @tsv)';
   const commits = await gh(["api", "--paginate", range, "--jq", filter]);
   const members = new Map();
-  for (const line of commits.split("\n")) {
+  let mergeBase;
+  let total;
+  for (const line of commits.trimEnd().split("\n")) {
     const [oid, parent, count, subject, date, merged] = line.split("\t");
-    if (sha.test(oid)) members.set(oid, { oid, parent, count, subject, at: Date.parse(date), merged });
+    if (oid === "range") {
+      const size = Number(count);
+      if (!sha.test(parent) || !/^\d+$/.test(count) || !Number.isSafeInteger(size))
+        throw incomplete("invalid range metadata");
+      if (mergeBase && (mergeBase !== parent || total !== size)) throw incomplete("range changed between pages");
+      mergeBase = parent;
+      total = size;
+      continue;
+    }
+    if (
+      !mergeBase || !sha.test(oid) || !sha.test(parent) || !/^[1-9]\d*$/.test(count) ||
+      oid === base || oid === mergeBase || members.has(oid)
+    )
+      throw incomplete("invalid or duplicate commit");
+    members.set(oid, { oid, parent, count, subject, at: Date.parse(date), merged });
   }
+  if (members.size !== total || (members.size === 0 ? head !== mergeBase : !members.has(head)))
+    throw incomplete("missing commits or tip");
   // Only the train's first-parent history can name a take or repair a member.
   const taken = new Set();
   const mainline = [];
   const visited = new Set();
+  let boundary = head;
   for (let commit = members.get(head); commit; commit = members.get(commit.parent)) {
-    currentAuditBudget();
     if (visited.has(commit.oid)) throw new Error(`#${pr.number}: train history contains a first-parent cycle`);
     visited.add(commit.oid);
     mainline.push(commit);
+    boundary = commit.parent;
     if (commit.count !== "1") continue;
     const match = /^Take pull request #([1-9]\d*) as one commit(?: into train .+)?$/.exec(commit.subject);
     if (match && Number.isSafeInteger(Number(match[1]))) taken.add(Number(match[1]));
+  }
+  if (boundary !== base && boundary !== mergeBase) {
+    // A merge can make the reported merge base newer than the first-parent fork.
+    const comparison = JSON.parse(
+      await gh(["api", `repos/${repo}/compare/${boundary}...${base}?per_page=1`]),
+    );
+    if (!["ahead", "identical"].includes(comparison.status) || comparison.merge_base_commit?.sha !== boundary)
+      throw incomplete("first-parent boundary is outside the base");
   }
   return { members, mainline, taken, base };
 }
@@ -784,7 +797,7 @@ async function judgeMerged(items, options, read = (pr) => pr) {
   return results.concat(await closedMembers(rows, options));
 }
 
-async function checkMerged(repo, since, until = utcSecond(Math.floor(Date.now() / 1000))) {
+export async function checkMerged(repo, since, until = utcSecond(Math.floor(Date.now() / 1000))) {
   const prs = await listMerged(repo, since, until);
   const options = { ...rule(repo), fileCache: mergedFileCache(repo) };
   return judgeMerged(
@@ -799,6 +812,60 @@ async function checkMerged(repo, since, until = utcSecond(Math.floor(Date.now() 
   );
 }
 
+async function auditOutput(stream) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.length;
+    if (size > ghOptions.maxBuffer) throw new Error("check-merged exceeded its output limit");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+// Supervise one audit outside its process so synchronous cache I/O cannot stall
+// the watchdog. On POSIX the process group includes the audit's GitHub reads.
+async function printMergedAudit(args) {
+  const deadline = performance.now() + auditTimeoutMs;
+  const signal = AbortSignal.timeout(auditTimeoutMs);
+  const timeout = new Error("check-merged exceeded its five-minute limit");
+  const group = process.platform !== "win32";
+  const worker = `
+    const { checkMerged } = await import(process.argv[1]);
+    try { console.log(JSON.stringify(await checkMerged(...process.argv.slice(2)))); }
+    catch (error) { console.error(error.message); process.exitCode = 1; }
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", worker, "--", import.meta.url, ...args], {
+    detached: group,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const expired = new Promise((_, reject) => signal.addEventListener("abort", () => reject(timeout), { once: true }));
+  let closed = false;
+  try {
+    const [[status], stdout, stderr] = await Promise.race([
+      Promise.all([once(child, "close"), auditOutput(child.stdout), auditOutput(child.stderr)]),
+      expired,
+    ]);
+    closed = true;
+    if (signal.aborted || performance.now() >= deadline) throw timeout;
+    if (status !== 0) throw new Error(stderr.trimEnd() || "check-merged worker failed");
+    process.stdout.write(stdout);
+  } finally {
+    if (!closed && child.pid) {
+      try {
+        if (group) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      } finally {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.unref();
+      }
+    }
+  }
+}
+
 function printSession() {
   const id = sessionId();
   if (!id) throw new Error(`No agent session id: none of ${sessionVariables.join(", ")} is set`);
@@ -811,15 +878,7 @@ async function main([mode, repo, number, ...rest]) {
   if (mode === "check" && !number) {
     return console.log(JSON.stringify(await judgeMerged(JSON.parse(readFileSync(0, "utf8")), rule(repo))));
   }
-  if (mode === "check-merged" && number && rest.length <= 1) {
-    const deadline = performance.now() + auditTimeoutMs;
-    const signal = AbortSignal.timeout(auditTimeoutMs);
-    return auditBudget.run({ deadline, signal }, async () => {
-      const report = JSON.stringify(await checkMerged(repo, number, rest[0]));
-      currentAuditBudget();
-      console.log(report);
-    });
-  }
+  if (mode === "check-merged" && number && rest.length <= 1) return printMergedAudit([repo, number, ...rest]);
   if (!/^[1-9]\d*$/.test(number ?? "")) throw new Error(usage);
   if (mode === "ready" && !rest.length) return ready(repo, number);
   if (mode === "record") return record(repo, number, parseOptions(rest));

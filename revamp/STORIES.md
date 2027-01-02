@@ -120,6 +120,46 @@ S05 searches from the later of the locked activation time and the start of its 1
 `ready` prints the SHA for `gh pr merge --match-head-commit`, or the missing part.
 The opt-in [`pr-merge-review-record` hook](../docs/hook-protocol.md#review-record-merge-guard) runs `ready` before an agent merges.
 
+### Agent labels for current work (#1633)
+
+The owner decided on 1 January 2027 that agents apply the labels. After the
+one-time setup, the owner has no label maintenance. This workflow covers
+`fyodoriv/agentbrew`, `fyodoriv/dotfiles`, `fyodoriv/careerbrew` and `tasksmd/tasks.md`.
+Use it for work in progress. Leave historical work alone.
+
+- **Linked issue.** Read the issue first. Check that it describes the work in
+  the PR and that the outcome and acceptance check are clear. If that check
+  passes, add `triaged` to the issue. A link alone gives no triage credit.
+- **Explicit request.** Add `owner-ask` to the PR only when the owner explicitly
+  requested the work itself in this session. Self-found fixes have no
+  `owner-ask`. A shared token, assignee, author, broad goal, or `triaged` label
+  gives no evidence of such a request.
+
+Run the command from an AgentBrew checkout. Supply the current published PR head
+SHA. Each command previews the edit. Add `--apply` after checking the target and
+confirming that the session has permission to write the label.
+
+```sh
+node revamp/task-labels.mjs triaged OWNER/REPO PR --head SHA --checked-issue ISSUE
+node revamp/task-labels.mjs owner-ask OWNER/REPO PR --head SHA --explicit-session-request
+```
+
+The command checks the open PR and, for triage, checks the same-repo link and
+the open issue. Use a GitHub closing link when the description uses complex
+Markdown before the task link. For the text fallback, put `Part of #N` or
+`Refs #N` on a standalone line with blank lines around it, before any quotes,
+HTML, or code blocks. Plain text, headings, dash bullets, and simple inline
+code can precede it. The options record what the agent checked.
+GitHub cannot verify the request or the issue review from those options or
+from a label applied with a shared token.
+
+S05 still uses its written task, checks and reviews. D11, its activation date
+and trusted trains follow [the S05 review rule](#the-s05-review-rule). The old
+owner-only label hook stays off. A label-based merge block, label-only filtering
+in `watch-issues` and `grind`, and owner-job counting remain unshipped. Each
+would need evidence that distinguishes a checked issue or an explicit request
+from an unverified label.
+
 ## S10 hook ownership
 
 Count the commands that sync can route through the [native entry point](../docs/hook-protocol.md#native-entry-point).
@@ -345,7 +385,7 @@ one operation failed. Missing evidence exits 1 and names the missing outcomes.
 - `--ci` adds `ci_wall_minutes`: the wall minutes of completed workflow runs, queue time included. This is the formula of `ci_minutes_per_merge_7d`, not billed runner minutes. It reads every run from GitHub, so it is slow (about a minute a week for agentbrew).
 - `baseline` sums the 8 weeks before the locked cutoff and gives `self_made_per_4w` and `net_per_4w` (net is `gross - bot`, the S04 number). `last_4w` sums the latest 4 complete weeks. `baseline` is `null` until the cutoff is locked.
 - `gaps` names each column that has no data source yet: owner minutes, owner-requested jobs, and billed runner minutes. The report never shows these as 0.
-- `owner_jobs` stays a gap until the `triaged` and `owner-ask` labels of #1633 exist. Agents file and label issues with the owner's GitHub token, so the author, the label events and the issue body cannot tell owner jobs apart. In the 12 weeks to 2026-12-16, more than 100 agent-filed issues had no agent footer (#2060).
+- `owner_jobs` stays a gap until there is verified evidence of explicit owner requests (#1633). Agents share the owner's GitHub token, so author, label events and issue text alone cannot verify the request. In the 12 weeks to 2026-12-16, more than 100 agent-filed issues had no agent footer (#2060).
 - `ci_runner_minutes` stays a gap. All four repos are public, so standard GitHub-hosted runners bill nothing. The billing usage API also needs the `user` token scope. `ci_wall_minutes` is the cost proxy.
 - `sync_engine` (#1631) answers one question: does keeping and shrinking the sync engine cost the owner less time than adopting apm? Each week has `upkeep_commits` (non-bot `fix` or `chore` commits on agentbrew that touch `src/sync`; change the paths with `REVAMP_SYNC_ENGINE_PATHS`), `owner_minutes` and `apm_watch_minutes`. The top level has a summary over the latest 8 weeks: `owner_minutes_mean`, `apm_watch_minutes_mean` and a `verdict`. `success` is a mean under 15 minutes a week. `pivot` is a mean over 45: re-run the apm adapter count and reconsider adoption. Between them is `hold`. The verdict is `incomplete` until all 8 weeks start on or after the first rule change and have owner minutes.
 - The minutes come from one receipt, `~/.local/state/revamp/sync-engine-time.tsv` (`REVAMP_SYNC_ENGINE_TIME`), tab-separated with the header `date`, `kind`, `minutes`. `kind` is `sync_engine` (owner time on sync-engine files only; #2059 fills it once it can split transcript time by file) or `apm_watch` (time spent reading apm releases). A tool writes the receipt; nobody types it. No tool measures these minutes yet, so the values stay empty and the verdict stays `incomplete` until one does. Each row is a real date and a number. A bad row fails the report (exit 2). No receipt means `null` and a `sync_engine_owner_minutes` gap, never 0. A week with no row of a kind is `null`, and the verdict `reason` names it. A real zero needs a row with 0 minutes.

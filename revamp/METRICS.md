@@ -45,6 +45,14 @@ GitHub has a per-minute (secondary) limit as well as the hourly budget. Other ag
 The merged-PR list leaves out `commits`. With it, `gh pr list` asks GitHub for 100 authors of each of 100 commits of each of 100 PRs a page. That is 1,000,000 nodes, over GitHub's 500,000-node limit, so every read failed (#1779).
 The S05 gauges read PR evidence from that list. The story uses small pages and reads each PR separately. Both use [the S05 review rule](STORIES.md#the-s05-review-rule) and look up closed PRs explicitly taken as one commit by a merged train. Both percentages exclude closures marked “not counted”. A full list of changed files that GitHub cut short is unreadable.
 
+### Agent-applied labels prediction (#1633)
+
+- **Hypothesis:** A checked agent command can apply `triaged` after issue review and `owner-ask` for a request for the work itself in the current session. This needs zero minutes of ongoing owner label maintenance and preserves the existing review and task rules.
+- **Measurement:** Run `node --test revamp/tests/task-labels.test.mjs` with a fake `gh` and `npm run verify` on hosted Linux. Compare each expected label write with the recorded call. Audit live attribution and owner maintenance only where evidence exists.
+- **Success:** 0 wrong label writes across explicit, self-found, historical, and off-scope cases. 0 regressions in the existing checks. 0 minutes of ongoing owner label maintenance after label creation.
+- **Pivot:** 1 wrong label write, 1 regression in an existing check, or 1 minute of ongoing owner maintenance. Stop rollout and inspect the first failing case.
+- **Anchor:** [#1633](https://github.com/fyodoriv/agentbrew/issues/1633) and the owner decision on 2027-01-01 that agents apply the labels.
+
 ## What is sent
 
 Two events, both content-free:

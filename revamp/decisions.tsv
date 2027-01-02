@@ -1,4 +1,5 @@
 id	answer	source	due	trigger
+N2	Agents add triaged to a checked linked issue and owner-ask to a PR only for work the owner explicitly requested in the current session. The owner-only rule stays off. Shared-token labels cannot prove owner jobs.	owner 2027-01-01 (#1633)	-	-
 Q1	a (switch fully; merged branches no longer deleted)	owner 2026-12-07	-	-
 Q2	a (copies with chezmoi add/forget)	owner 2026-12-07	-	-
 Q3	no (issues everywhere; comic-studio, sidequest and cashcast move to GitHub Issues)	owner 2026-12-07	-	-

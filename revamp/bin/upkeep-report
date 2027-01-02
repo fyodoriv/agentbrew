@@ -42,10 +42,9 @@
 #                hold; incomplete until 8 weeks since the first rule change have it.
 # Owner-requested jobs and billed runner minutes have no data
 # source yet. The report names them under "gaps" and leaves them out, never as 0.
-# Owner jobs: agents file and label issues with the owner's token, so no author,
-# label event or body marker tells the owner's issues apart; the triaged and
-# owner-ask labels of #1633 are the source once they exist. Billed minutes: all
-# four repos are public, so standard runners bill nothing (#2060).
+# Owner jobs: agents share the owner's token. Author, label events and body
+# markers cannot verify a request for that work in the current session (#1633).
+# Billed minutes: all four repos are public, so standard runners bill nothing (#2060).
 #
 # Every path comes from tests/helpers.bash, so REVAMP_* variables point the
 # report at fixtures (REVAMP_PERF_DIR for the perf log).
@@ -275,7 +274,7 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
   | {first_rule_change: (if $cut == "" then null else $cut end),
      today: $today,
      repos: $repos,
-     gaps: [{column: "owner_jobs", reason: "agents file and label issues with the owner token, so only the triaged and owner-ask labels can mark owner jobs; they wait for #1633"},
+     gaps: [{column: "owner_jobs", reason: "shared-token labels cannot verify explicit owner requests in the current session (#1633)"},
             {column: "ci_runner_minutes", reason: "public repos bill no standard runner minutes, and the billing API needs the user token scope; ci_wall_minutes is the cost proxy (#2060)"}]
            + (if $ci == 1 then [] else [{column: "ci_wall_minutes", reason: "not read; run with --ci"}] end)
            + (if ($st | map(select(.kind == "sync_engine")) | length) > 0 then []

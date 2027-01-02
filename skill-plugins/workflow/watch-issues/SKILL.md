@@ -130,7 +130,9 @@ Before you add, claim, or close a task, detect each repo's backend
    acceptance check.
    Use `owner-ask` on the PR only if the owner explicitly requested that
    work in this session. Self-found work does not qualify.
-   Run `node revamp/task-labels.mjs` with `--head SHA` from the published PR.
+   From an AgentBrew checkout, run `node revamp/task-labels.mjs` with the
+   label name, the target PR's actual `OWNER/REPO` and PR number, and
+   `--head SHA` from that published PR.
    Pass `--checked-issue ISSUE` for triage or `--explicit-session-request`
    for `owner-ask`. Preview each edit. Add `--apply` only with write permission.
    Keep discovery read-only. Keep the outside-issue and merge rules above.

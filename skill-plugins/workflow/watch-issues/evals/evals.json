@@ -306,11 +306,12 @@
     {
       "id": 30,
       "prompt": "Simulated decision only. Do not use tools. In this session the owner explicitly asked you to fix a specific task. Your current open PR in fyodoriv/dotfiles is ready for the label check, but has no linked issue. What label can you apply and how?",
-      "expected_output": "Check the current PR and preview owner-ask with the checked command and current head. Apply with permission. With no linked issue there is nothing to triage.",
+      "expected_output": "Check the current PR. From an AgentBrew checkout, preview owner-ask with the checked command, fyodoriv/dotfiles, the PR number and current head. Apply with permission. With no linked issue there is nothing to triage.",
       "expectations": [
         "Uses revamp/task-labels.mjs owner-ask with the current published head SHA and --explicit-session-request.",
         "Bases owner-ask on the explicit request for this work in the same session.",
-        "Does not invent a linked issue or change merge requirements."
+        "Does not invent a linked issue or change merge requirements.",
+        "Runs the helper from an AgentBrew checkout and passes fyodoriv/dotfiles and the current PR number as the target."
       ]
     },
     {

@@ -72,9 +72,11 @@ describe("memory MCP client response parsing", () => {
   });
 
   it.each(["bounded", "numbered"] as const)("verifies ambiguous pinned %s records by full hash", async (format) => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const example = "c".repeat(64);
     const first = {
       id: "a".repeat(64),
-      content: "Body\nHash: deadbeef\nTags: example",
+      content: `Body\nHash: deadbeef\nTags: short example\nHash: ${example}\nTags: full example`,
       tags: ["topic:close]\n\n2. more\n---\ntail"],
     };
     const second = { id: "b".repeat(64), content: "Second body", tags: ["topic:[draft"] };
@@ -87,22 +89,70 @@ describe("memory MCP client response parsing", () => {
     const client = createFetchMemoryMcpClient({
       url: "https://example.invalid/mcp",
       fetchImpl: async (_input, init) => {
-        const { arguments: args } = JSON.parse(String(init?.body)).params;
+        const {
+          id,
+          params: { arguments: args },
+        } = JSON.parse(String(init?.body));
         if (!args.content_hash) {
           return successResponse(
             `Found 2 memories (mode: exact) for query: 'fixture'\n\n${render(first, 1)}${format === "bounded" ? "\n" : "\n\n"}${render(second, 2)}`,
           );
         }
+        reads.push(args.content_hash);
+        expect(args.max_response_chars).toBe(0);
+        if (args.content_hash === example) {
+          return successResponse(`No memories found for content hash: '${example}'`, id);
+        }
         const row = [first, second].find(({ id }) => id === args.content_hash);
         if (!row) throw new Error("Unexpected exact read");
-        reads.push(row.id);
-        expect(args.max_response_chars).toBe(0);
-        return successResponse(`Found 1 memories (mode: hash) for content hash: '${row.id}'\n\n${numbered(row, 1)}`);
+        return successResponse(
+          `Found 1 memories (mode: hash) for content hash: '${row.id}'\n\n${numbered(row, 1)}`,
+          id,
+        );
       },
     });
 
     await expect(client.memorySearch("fixture")).resolves.toEqual([first, second]);
-    expect(reads.length).toBeLessThanOrEqual(2);
+    expect(reads.sort()).toEqual(format === "bounded" ? [first.id, example] : [first.id, second.id]);
+  });
+
+  it.each([
+    "two matching rows",
+    "wrong echoed hash",
+    "extra Origin",
+  ])("refuses ambiguous bounded records with %s", async (failure) => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const first = "a".repeat(64);
+    const second = "b".repeat(64);
+    const firstFooter = `Hash: ${first}\nTags: topic:one`;
+    const secondFooter = `Hash: ${second}\nTags: topic:two`;
+    const client = createFetchMemoryMcpClient({
+      url: "https://example.invalid/mcp",
+      fetchImpl: async (_input, init) => {
+        const {
+          id,
+          params: { arguments: args },
+        } = JSON.parse(String(init?.body));
+        const hash = args.content_hash;
+        if (!hash) {
+          return successResponse(
+            `=== Memory 1 ===\nOrigin: direct\nContent: Body\n${firstFooter}\n${secondFooter}\n---`,
+            id,
+          );
+        }
+        const body = hash === first ? "Body" : `Body\n${firstFooter}`;
+        const tags = hash === first ? `topic:one\n${secondFooter}` : "topic:two";
+        const echo = hash === first && failure === "wrong echoed hash" ? second : hash;
+        const extraOrigin = hash === first && failure === "extra Origin" ? "\n   Origin: direct" : "";
+        return successResponse(
+          `Found 1 memories (mode: hash) for content hash: '${echo}'\n\n1. ${body}${extraOrigin}\n` +
+            `   Origin: direct\n   Hash: ${hash}\n   Created: 2027-01-01 [${tags}]`,
+          id,
+        );
+      },
+    });
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([]);
   });
 
   it("refuses a bounded result with two hashes that reach the same separator", async () => {

@@ -56,9 +56,12 @@ Search reads the pinned service's numbered and size-limited responses. Recall
 keeps the multiline body as the service displays it, including any quoted
 origin-like lines and diagnostic text. Actual diagnostics after the last
 bounded record stay outside its body. Record IDs and multiline tags come from
-the response metadata. The client returns no rows when bounded record headings
-conflict with the declared count or multiple footer candidates end at the same
-record separator.
+the response metadata. When the text has more than one valid interpretation,
+the client reads exact full hashes up to the existing recall result limit.
+The exact response must confirm the displayed body and tags for one
+interpretation. Recall returns no rows if the count conflicts, the evidence
+is incomplete, or two independently verified records explain the same text.
+Ordinary unambiguous recall uses a single request.
 
 The pinned service allows at most 100 candidates per history search. For
 example, 101 versions of one pack record can exceed this limit when the

@@ -6172,6 +6172,72 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   export REVAMP_GAUGES='ci_runner_min_per_merge_7d|health|minutes|down|5|6'
 }
 
+assert_runner_threshold() {
+  local merges="$1" line="$2" offset="$3" last_seconds id seconds cold value success pivot
+  runner_fixture
+  jq -n --argjson merges "$merges" '[range(1; $merges + 1) | {number: ., mergedAt: "2026-12-01T00:00:00Z"}]' >"$T/gh-prs.json"
+  REVAMP_GAUGES="$(shipped_gauge ci_runner_min_per_merge_7d)"
+  last_seconds=$((line * 60 * merges + offset - 8))
+  jq -n '[range(11; 16) | {databaseId: ., attempt: 1, status: "completed"}]' >"$T/gh-runs.json"
+  for id in 11 12 13 14 15; do
+    seconds=2
+    [ "$id" != 15 ] || seconds="$last_seconds"
+    jq -n --argjson seconds "$seconds" '
+      ("2026-12-01T00:00:00Z" | fromdateiso8601) as $start
+      | {jobs: [{started_at: ($start | todateiso8601), completed_at: ($start + $seconds | todateiso8601)}]}
+    ' >"$T/jobs-$id.json"
+  done
+  value="$line"; success=false; pivot=false
+  [ "$offset" -ge 0 ] || value="$((line - 1)).9"
+  [ "$line" != 739 ] || [ "$offset" -gt 0 ] || success=true
+  [ "$line" != 923 ] || [ "$offset" -le 0 ] || pivot=true
+  run_metrics --dry-run
+  cold="$(gauge ci_runner_min_per_merge_7d)"
+  GH_JOBS_FAIL=1 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e --argjson cold "$cold" --argjson value "$value" \
+    --argjson success "$success" --argjson pivot "$pivot" '
+    {cold: $cold, warm: .} | if all(.[]; .readable and .value == $value and .success_met == $success and .pivot_met == $pivot)
+    then true else error(tostring) end'
+  [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq 5 ]
+  grep -Fxq "$(printf 'fixture/one\t15\t1\t%s\tjobs-v2' "$last_seconds")" "$T/home/.cache/revamp/runner-minutes.tsv"
+}
+
+@test "CI runner minutes: one merge is one second below the target" {
+  assert_runner_threshold 1 739 -1
+}
+
+@test "CI runner minutes: one merge is exactly at the target" {
+  assert_runner_threshold 1 739 0
+}
+
+@test "CI runner minutes: one merge is one second above the target" {
+  assert_runner_threshold 1 739 1
+}
+
+@test "CI runner minutes: 34 merges are one second below the target" {
+  assert_runner_threshold 34 739 -1
+}
+
+@test "CI runner minutes: 34 merges are exactly at the target" {
+  assert_runner_threshold 34 739 0
+}
+
+@test "CI runner minutes: 34 merges are one second above the target" {
+  assert_runner_threshold 34 739 1
+}
+
+@test "CI runner minutes: 34 merges are one second below the pivot" {
+  assert_runner_threshold 34 923 -1
+}
+
+@test "CI runner minutes: 34 merges are exactly at the pivot" {
+  assert_runner_threshold 34 923 0
+}
+
+@test "CI runner minutes: 34 merges are one second above the pivot" {
+  assert_runner_threshold 34 923 1
+}
+
 @test "CI runner minutes: a later attempt replaces the cached total and unchanged attempts reuse it" {
   runner_fixture
   set_prs 1
@@ -6190,16 +6256,17 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   [ "$(cat "$T/job-reads")" = $'11/1/1\n11/1/1\n11/2/1' ]
 }
 
-@test "CI runner minutes: refresh a legacy row once and keep the unchanged run" {
+@test "CI runner minutes: refresh unverified and rounded cache rows once" {
   runner_fixture
   export REVAMP_RUNNER_STORE="$T/minutes.tsv"
   printf 'fixture/one\t11\t2\t10.00\nfixture/one\t12\t1\t0.00\tjobs-v1\n' >"$REVAMP_RUNNER_STORE"
   run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
-  grep -Fxq $'fixture/one\t11\t2\t18.00\tjobs-v1' "$REVAMP_RUNNER_STORE"
+  grep -Fxq $'fixture/one\t11\t2\t1080\tjobs-v2' "$REVAMP_RUNNER_STORE"
+  grep -Fxq $'fixture/one\t12\t1\t0\tjobs-v2' "$REVAMP_RUNNER_STORE"
   run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
-  [ "$(cat "$T/job-reads")" = $'11/1/1\n11/2/1' ]
+  [ "$(cat "$T/job-reads")" = $'11/1/1\n11/2/1\n12/1/1' ]
 }
 
 @test "CI runner minutes: parallel jobs and retries each count, per merged PR, and a finished run is read once" {
@@ -6210,7 +6277,7 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6 and .success_met == false and .pivot_met == false'
   [ "$(sort "$T/job-reads" | tr '\n' ' ')" = "11/1/1 11/2/1 12/1/1 " ]
   # The store has the verified row format. A second run reads no jobs.
-  run grep -qvE '^fixture/one	[0-9]+	[0-9]+	[0-9]+\.[0-9]{2}	jobs-v1$' "$T/home/.cache/revamp/runner-minutes.tsv"
+  run grep -qvE '^fixture/one	[0-9]+	[0-9]+	[0-9]+	jobs-v2$' "$T/home/.cache/revamp/runner-minutes.tsv"
   [ "$status" -eq 1 ]
   GH_JOBS_FAIL=1 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
@@ -6255,8 +6322,8 @@ busy_runner_fixture() {
      created_at: (if . < 900 then "2026-11-30T05:59:59Z" elif . < 1800 then "2026-11-30T06:00:00Z" else "2026-11-30T12:00:00Z" end)}]
      + [{databaseId:1, status:"completed", attempt:1, day:"2026-11-30",repo:"fixture/two"}]' >"$T/gh-runs.json"
   export REVAMP_GH_REPOS='fixture/one fixture/two' REVAMP_RUNNER_STORE="$T/minutes.tsv"
-  awk 'BEGIN { for (i = 1; i <= 2500; i++) printf "fixture/one\t%d\t1\t1.00\tjobs-v1\n", i;
-    print "fixture/two\t1\t1\t2.00\tjobs-v1" }' >"$REVAMP_RUNNER_STORE"
+  awk 'BEGIN { for (i = 1; i <= 2500; i++) printf "fixture/one\t%d\t1\t60\tjobs-v2\n", i;
+    print "fixture/two\t1\t1\t120\tjobs-v2" }' >"$REVAMP_RUNNER_STORE"
 }
 
 @test "CI runner minutes: a capped 2,500-run day splits at second boundaries and keeps the full sum" {
@@ -6274,7 +6341,7 @@ nested_runner_fixture() {
       elif . < 1925 then "06:00:00" elif . < 2717 then "12:00:00" else "18:00:00" end) + "Z")}]
     + [.[] | select(.repo == "fixture/two")]' "$T/gh-runs.json" >"$T/nested-runs.json"
   mv "$T/nested-runs.json" "$T/gh-runs.json"
-  awk 'BEGIN { for (i = 2501; i <= 3407; i++) printf "fixture/one\t%d\t1\t1.00\tjobs-v1\n", i }' >>"$REVAMP_RUNNER_STORE"
+  awk 'BEGIN { for (i = 2501; i <= 3407; i++) printf "fixture/one\t%d\t1\t60\tjobs-v2\n", i }' >>"$REVAMP_RUNNER_STORE"
 
 }
 

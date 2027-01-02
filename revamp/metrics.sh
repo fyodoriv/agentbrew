@@ -754,9 +754,11 @@ g_main_breaks_7d() {
     | [range($b | length) | select($b[.] and (. == 0 or ($b[. - 1] | not)))] | length) | add' <<<"$rows"
 }
 # CI runner minutes sum all completed jobs, including parallel jobs and retries.
-# The owner-only store holds repo, run ID, attempt and total minutes.
+# The owner-only store holds repo, run ID, attempt and total seconds.
 RUNNER_STORE="${REVAMP_RUNNER_STORE:-$HOME_DIR/.cache/revamp/runner-minutes.tsv}"
 RUNNER_RESERVE="${REVAMP_RUNNER_RESERVE:-1000}"
+# Keep both the sum and its product by 10 exact in awk's integer range.
+RUNNER_MAX_SECONDS=900719925474099
 runner_core_left() {
   local left
   left="$(to gh api rate_limit --jq .resources.core.remaining 2>/dev/null)" || return 1
@@ -874,10 +876,10 @@ runner_read() { # repo, run ID, last attempt. Add a row after every attempt veri
   for ((n = 1; n <= attempt; n++)); do
     runner_attempt_jobs "repos/$repo/actions/runs/$id" "$id" "$n" || return 1
   done
-  awk -F'\t' -v r="$repo" -v id="$id" -v a="$attempt" '
+  awk -F'\t' -v r="$repo" -v id="$id" -v a="$attempt" -v max="$RUNNER_MAX_SECONDS" '
     seen[$1]++ { duplicate = 1 }
     { s += $2 }
-    END { if (duplicate) exit 1; printf "%s\t%s\t%s\t%.2f\tjobs-v1\n", r, id, a, s / 60 }' "$scratch/jobs"
+    END { if (duplicate || s > max) exit 1; printf "%s\t%s\t%s\t%.0f\tjobs-v2\n", r, id, a, s }' "$scratch/jobs"
 }
 
 runner_collect() { # Runs in the command worker or the gauge's command substitution.
@@ -910,10 +912,10 @@ runner_collect() { # Runs in the command worker or the gauge's command substitut
   fi
   [ -e "$store" ] || store=/dev/null
   # Only rows from verified attempt jobs can answer for a listed attempt.
-  awk -F'\t' '
+  awk -F'\t' -v max="$RUNNER_MAX_SECONDS" '
     NR == FNR { want[$0] = 1; next }
     { key = $1 FS $2 FS $3 }
-    NF == 5 && $5 == "jobs-v1" && $4 ~ /^[0-9]+[.][0-9][0-9]$/ && key in want { print; delete want[key] }
+    NF == 5 && $5 == "jobs-v2" && $4 ~ /^(0|[1-9][0-9]*)$/ && $4 <= max && key in want { print; delete want[key] }
   ' "$scratch/runs" "$store" >"$scratch/kept" || return 1
   awk -F'\t' -v store="$scratch/kept" 'FILENAME == store { cached[$1 FS $2 FS $3] = 1; next }
     !($0 in cached)' "$scratch/kept" "$scratch/runs" >"$scratch/todo" || return 1
@@ -949,7 +951,10 @@ runner_collect() { # Runs in the command worker or the gauge's command substitut
     fi
   else
     [ "$remaining" -eq 0 ] || return 1
-    dec1 "$(awk -F'\t' -v m="$merges" '{ s += $4 } END { print s / m }' "$RUNNER_STORE")"
+    # The gauge compares s / denominator by multiplying each threshold by the denominator.
+    awk -F'\t' -v m="$merges" -v max="$RUNNER_MAX_SECONDS" '{ s += $4 }
+      END { if (s > max) exit 1; denominator = 60 * m;
+        printf "%.1f %.0f %.0f\n", int(s * 10 / denominator) / 10, s, denominator }' "$RUNNER_STORE"
   fi
 }
 g_ci_runner_min_per_merge_7d() { runner_collect 0; }
@@ -1084,7 +1089,7 @@ main() {
     jq -c --arg s "$story" --arg st "$status" '. + {event: "revamp.story"} | .properties += {story: $s, status: $st, green: ($st == "green")}' <<<"$base" >>"$raw"
   done <"$results"
 
-  local name sid unit dir target pivot gout v precise tj
+  local name sid unit dir target pivot gout v precise denominator tj
   while IFS='|' read -r name sid unit dir target pivot; do
     pivot="${pivot:--}"
     # A label target becomes the number its t_<label> function reads. With no such
@@ -1098,14 +1103,22 @@ main() {
       v="${gout%%[[:space:]]*}"
       precise="${gout#*[[:space:]]}"
       [ "$precise" = "$gout" ] && precise="$v"
-      if [[ "$v" =~ ^-?[0-9]+(\.[0-9]+)?$ && "$precise" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+      # An optional third field is the denominator of the exact reading.
+      denominator=1
+      if [[ "$precise" == *' '* ]]; then
+        denominator="${precise#* }"
+        precise="${precise%% *}"
+      fi
+      if [[ "$v" =~ ^-?[0-9]+(\.[0-9]+)?$ && "$precise" =~ ^-?[0-9]+(\.[0-9]+)?$ && "$denominator" =~ ^[1-9][0-9]*$ ]]; then
         # success_met / pivot_met use the unrounded reading: 25.09 reads 25.0
         # and still fails a 25 line. Down: pass at or under target, pivot fires
         # past it; up: pass at or over target, pivot fires under it.
-        jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$tj" --argjson v "$v" --argjson precise "$precise" --arg p "$pivot" \
+        jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$tj" --argjson v "$v" --argjson precise "$precise" --argjson denominator "$denominator" --arg p "$pivot" \
           '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, value: $v, unit: $u, direction: $dr, target: $t, readable: true}
-          | (if ($t | type) == "number" then .properties.success_met = (if $dr == "up" then $precise >= $t else $precise <= $t end) else . end)
-          | (if $p == "-" then . else .properties.pivot_met = (if $dr == "up" then $precise < ($p | tonumber) else $precise > ($p | tonumber) end) end)' <<<"$base" >>"$raw"
+          | (if ($t | type) == "number" then ($t * $denominator) as $line
+              | .properties.success_met = (if $dr == "up" then $precise >= $line else $precise <= $line end) else . end)
+          | (if $p == "-" then . else (($p | tonumber) * $denominator) as $line
+              | .properties.pivot_met = (if $dr == "up" then $precise < $line else $precise > $line end) end)' <<<"$base" >>"$raw"
         continue
       fi
     fi

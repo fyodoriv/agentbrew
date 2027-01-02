@@ -6238,7 +6238,7 @@ runner_cancelled() { runner_empty_run "$1"; }
   run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 12
   [ "$status" -eq 0 ]
   [[ "$output" == *"prepared 4 run(s), 0 still missing"* ]]
-  [ "$(tail -4 "$REVAMP_RUNNER_STORE" | cut -f2,4,5)" = $'9\t0\tfailed-v1\n10\t0\tfailed-v1\n12\t0\tjobs-v2\n11\t117\tjobs-v2' ]
+  [ "$(tail -4 "$REVAMP_RUNNER_STORE" | cut -f2,4)" = $'9\t0\n10\t0\n12\t0\n11\t117' ]
   head -n 1673 "$REVAMP_RUNNER_STORE" >"$T/kept"
   cmp "$T/verified" "$T/kept"
   [ "$(cat "$T/job-reads")" = $'9/1/1\nrun-9\nsuite-109\nchecks-109\nall-jobs-9\n10/1/1\nrun-10\nsuite-110\nchecks-110\nall-jobs-10\n12/1/1\n11/1/1' ]
@@ -6277,7 +6277,7 @@ run-10|.status = "in_progress"|run-10
 run-10|.conclusion = "cancelled"|run-10
 run-10|.event = "pull_request"|run-10
 run-10|.name = "Ordinary workflow name"|run-10
-run-10|.name = (.path = ".github/workflows/other.yml")|run-10
+run-10|(.path, .name) = ".github/workflows/other.yml"|run-10
 run-10|.head_sha = ("a" * 40)|run-10
 run-10|.check_suite_id = 111|run-10
 suite-110|.id = 111|suite-110
@@ -6322,12 +6322,59 @@ CASES
 .conclusion = "skipped"
 .event = "pull_request"
 .name = "Ordinary workflow name"
-.name = (.path = "fixture.yml")
+.path = "fixture.yml" | .name = .path
 del(.head_sha)
 .head_sha = ("a" * 39 + "\n")
 del(.check_suite_id)
 CASES
   [ ! -e "$T/curl.body" ]
+}
+
+runner_changed_failure_listing() {
+  local change="$1"
+  runner_fixture
+  runner_empty_run 10 failure
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 8
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 3 run(s), 0 still missing"* ]]
+  cp "$REVAMP_RUNNER_STORE" "$T/verified"
+  jq -e ".[0] |= ($change)" "$T/gh-runs.json" >"$T/next"
+  mv "$T/next" "$T/gh-runs.json"
+  : >"$T/job-reads"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d >"$T/gauge"
+  jq -c '{readable, value}' "$T/gauge"
+  printf 'Evidence reads: %s\n' "$(wc -l <"$T/job-reads" | tr -d ' ')"
+  jq -e '(.readable | not) and (has("value") | not)' "$T/gauge"
+  [ "$(cat "$T/job-reads")" = $'10/1/1\nrun-10' ]
+  grep -v $'\t10\t' "$T/verified" >"$T/kept"
+  cmp "$T/kept" "$REVAMP_RUNNER_STORE"
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  [ ! -e "$T/curl.body" ]
+}
+
+@test "CI runner minutes: a changed listed commit invalidates cached startup failure proof" {
+  runner_changed_failure_listing '.head_sha = ("b" * 40)'
+}
+
+@test "CI runner minutes: a changed listed suite invalidates cached startup failure proof" {
+  runner_changed_failure_listing '.check_suite_id = 111'
+}
+
+@test "CI runner minutes: a changed listed workflow name and path invalidate cached startup failure proof" {
+  runner_changed_failure_listing '.path = ".github/workflows/different.yml" | .name = .path'
+}
+
+@test "CI runner minutes: an unbound startup failure row requires a fresh five-read proof" {
+  runner_fixture
+  runner_empty_run 10 failure
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  printf 'fixture/one\t10\t1\t0\tfailed-v1\nfixture/one\t11\t2\t1080\tjobs-v2\nfixture/one\t12\t1\t0\tjobs-v2\n' >"$REVAMP_RUNNER_STORE"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 1 run(s), 0 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = $'10/1/1\nrun-10\nsuite-110\nchecks-110\nall-jobs-10' ]
+  grep -Fxq $'fixture/one\t10\t1\t0\tfailed-v2:0123456789abcdef0123456789abcdef01234567:110:.github/workflows/fixture.yml' "$REVAMP_RUNNER_STORE"
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
 }
 
 @test "CI runner minutes: startup failures obey both evidence request limits" {
@@ -6343,7 +6390,7 @@ CASES
   run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 9
   [ "$status" -eq 0 ]; [[ "$output" == *"prepared 1 run(s), 3 still missing"* ]]
   [ "$(cat "$T/job-reads")" = $'9/1/1\nrun-9\nsuite-109\nchecks-109\nall-jobs-9\n10/1/1' ]
-  [ "$(cat "$REVAMP_RUNNER_STORE")" = $'fixture/one\t9\t1\t0\tfailed-v1' ]
+  [ "$(cat "$REVAMP_RUNNER_STORE")" = $'fixture/one\t9\t1\t0\tfailed-v2:0123456789abcdef0123456789abcdef01234567:109:.github/workflows/fixture.yml' ]
   [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
 }
 

@@ -797,7 +797,7 @@ runner_range() {
           and (.path | type == "string" and test("^\\.github/workflows/[^/[:cntrl:]\\\\]+\\.ya?ml\\z"))
           and (.head_sha | type == "string" and test("^[0-9a-f]{40}\\z"))
           and (.check_suite_id | positive)
-        then ["failed-v1", .path, .head_sha, .check_suite_id]
+        then ["failed-v2:\(.head_sha):\(.check_suite_id):\(.path)", .path, .head_sha, .check_suite_id]
         else ["-"] end;
       .workflow_runs | select(length == $expected and all(.[];
         (.id | positive)
@@ -859,9 +859,9 @@ runner_empty_list() {
 }
 runner_verify_empty_attempt() { # Uses the listing evidence for this runner_read call.
   local endpoint="$1" id="$2" conclusion suite suite_id head
-  case "$empty_marker" in
+  case "${empty_marker%%:*}" in
     cancelled-v1) conclusion=cancelled ;;
-    failed-v1) conclusion=failure ;;
+    failed-v2) conclusion=failure ;;
     *) return 1 ;;
   esac
   runner_empty_list jobs || return 1
@@ -972,13 +972,13 @@ runner_collect() { # Runs in the command worker or the gauge's command substitut
     [ "${merges:-0}" -gt 0 ] || return 1
   fi
   [ -e "$store" ] || store=/dev/null
-  # A verified row can answer only for the same listed attempt.
+  # A verified row needs the same listed attempt. Failure proof also needs the same listed fields.
   awk -F'\t' -v max="$RUNNER_MAX_SECONDS" '
     NR == FNR { want[$1 FS $2 FS $3] = $4; next }
     { key = $1 FS $2 FS $3 }
     NF != 5 || !(key in want) { next }
     ($5 == "jobs-v2" && $4 ~ /^(0|[1-9][0-9]*)$/ && $4 <= max) ||
-    (($5 == "cancelled-v1" || $5 == "failed-v1") && $3 == 1 && $4 == "0" && $5 == want[key]) { print; delete want[key] }
+    (($5 == "cancelled-v1" || $5 ~ /^failed-v2:/) && $3 == 1 && $4 == "0" && $5 == want[key]) { print; delete want[key] }
   ' "$scratch/runs" "$store" >"$scratch/kept" || return 1
   awk -F'\t' -v store="$scratch/kept" 'FILENAME == store { cached[$1 FS $2 FS $3] = 1; next }
     !(($1 FS $2 FS $3) in cached)' "$scratch/kept" "$scratch/runs" >"$scratch/todo" || return 1

@@ -204,7 +204,10 @@ The count request keeps only the total and the completeness flag in the GitHub
 read cache. A failed, incomplete, or malformed response makes its gauge
 unreadable. The CI runner minutes gauge reuses the 7-day count within the run.
 The S05 task and review gauges still read the PR evidence they need. GitHub
-reports distinct rate budgets for REST Search and GraphQL.
+reports distinct rate budgets for REST Search and GraphQL. Count retries check
+the Search budget. If Search still refuses the read, both windows skip further
+Search attempts for the rest of the run. A complete count from earlier in the
+run stays available. GraphQL evidence reads use their own budget.
 
 ### Repo health history
 

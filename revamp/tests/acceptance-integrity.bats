@@ -6466,21 +6466,30 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   jq -e '[.batch[] | select(.properties.name == "pr_lead_time_median_h")][0].properties.readable == false' "$FIX/curl.body"
 }
 
-gh_limit_fixture() { # gh_store_fixture whose merged-PR reads GitHub's per-minute limit refuses $1 times;
-  # the hourly GraphQL budget reads GH_LEFT (default 3900); sleep logs its seconds to $T/slept
+gh_limit_fixture() { # Refuse Search $1 times and GraphQL ${2:-0} times.
+  # Record actual retry delays without sleeping.
   gh_store_fixture 2
-  echo "$1" >"$T/refusals"; rm -f "$T/slept"
+  echo "$1" >"$T/search-refusals"
+  echo "${2:-0}" >"$T/graphql-refusals"
+  rm -f "$T/slept" "$T/gh-calls"
   stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
 case "$1 $2" in
-  "pr list"|"api --method") n="$(cat "$FIX/refusals")"
+  "pr list"|"api --method")
+    if [ "$1" = api ]; then refusals="$FIX/search-refusals"; else refusals="$FIX/graphql-refusals"; fi
+    n="$(cat "$refusals")"
     if [ "$n" -gt 0 ]; then
-      echo $((n - 1)) >"$FIX/refusals"
-      echo "${GH_REFUSAL:-GraphQL: API rate limit already exceeded for user ID 1.}" >&2; exit 1
+      echo $((n - 1)) >"$refusals"
+      echo "${GH_REFUSAL:-API rate limit exceeded}" >&2; exit 1
     fi
     if [ "$1" = api ]; then fixture_pr_count; else cat "$FIX/gh-prs.json"; fi ;;
   "run list") cat "$FIX/gh-runs.json" ;;
-  "api rate_limit") echo "${GH_LEFT:-3900}" ;;
+  "api rate_limit")
+    case "$4" in
+      .resources.search.remaining) echo "${GH_SEARCH_LEFT:-30}" ;;
+      .resources.graphql.remaining) echo "${GH_GRAPHQL_LEFT:-3900}" ;;
+      *) exit 1 ;;
+    esac ;;
   *) exit 1 ;;
 esac
 SH
@@ -6501,17 +6510,19 @@ $(shipped_gauge prs_merged_7d)"
   jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.value == 2' "$FIX/curl.body"
   [ "$(cat "$T/slept")" = 60 ]
   # The limit refuses every try. Repeating a refused count or list does not wait again.
-  gh_limit_fixture 99
+  gh_limit_fixture 99 99
   export REVAMP_GAUGES="$REVAMP_GAUGES
 $(shipped_gauge prs_merged_14d)
 $(shipped_gauge pr_lead_time_median_h)"
   run_metrics
   [ "$status" -eq 0 ]
   [ "$(merged_gauges_sent)" = '[false,false,false,false,false]' ]
-  [ "$(tr '\n' ' ' <"$T/slept")" = "60 120 240 60 120 240 60 120 240 " ]
-  # an empty hourly budget refills only on the hour: no wait
-  gh_limit_fixture 99
-  GH_LEFT=0 run_metrics
+  [ "$(tr '\n' ' ' <"$T/slept")" = "60 120 240 60 120 240 " ]
+  [ "$(grep -c '^api --method$' "$T/gh-calls")" -eq 4 ]
+  [ "$(grep -c '^pr list$' "$T/gh-calls")" -eq 4 ]
+  # Empty primary budgets stop both retry sequences.
+  gh_limit_fixture 99 99
+  GH_SEARCH_LEFT=0 GH_GRAPHQL_LEFT=0 run_metrics
   [ "$(merged_gauges_sent)" = '[false,false,false]' ]
   [ ! -e "$T/slept" ]
   # a failure that is not a rate limit never waits or blocks the other reads
@@ -6519,6 +6530,26 @@ $(shipped_gauge pr_lead_time_median_h)"
   GH_REFUSAL="error connecting to api.github.com" run_metrics
   [ "$(merged_gauges_sent)" = '[false,true,true]' ]
   [ ! -e "$T/slept" ]
+}
+
+@test "merge count gauges: Search and GraphQL refusals use independent budgets" {
+  gh_limit_fixture 99
+  export REVAMP_GAUGES="$(shipped_gauge prs_merged_14d)
+$(shipped_gauge pr_lead_time_median_h)
+$(shipped_gauge prs_merged_7d)"
+  GH_SEARCH_LEFT=0 run_metrics
+  [ "$status" -eq 0 ]
+  [ "$(merged_gauges_sent)" = '[false,true,false]' ]
+  [ "$(grep -c '^api --method$' "$T/gh-calls")" -eq 1 ]
+  [ ! -e "$T/slept" ]
+
+  gh_limit_fixture 1 99
+  GH_GRAPHQL_LEFT=0 run_metrics
+  [ "$status" -eq 0 ]
+  [ "$(merged_gauges_sent)" = '[true,false,true]' ]
+  [ "$(grep -c '^api --method$' "$T/gh-calls")" -eq 3 ]
+  [ "$(grep -c '^pr list$' "$T/gh-calls")" -eq 1 ]
+  [ "$(cat "$T/slept")" = 60 ]
 }
 
 @test "GitHub read store: files older than a day are deleted, newer ones stay" {

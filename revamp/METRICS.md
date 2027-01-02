@@ -309,6 +309,14 @@ Startup failure prediction for [#3348](https://github.com/fyodoriv/agentbrew/iss
 - **Pivot:** Keep the result unreadable if a damaged case passes or the result loses even one verified second.
 - **Anchor:** The two attempts and four timed jobs in [#3351](https://github.com/fyodoriv/agentbrew/issues/3351), and the empty-attempt proof from [#3345](https://github.com/fyodoriv/agentbrew/issues/3345) and [#3348](https://github.com/fyodoriv/agentbrew/issues/3348).
 
+#### Explicit startup failure prediction (#3354)
+
+- **Hypothesis:** A separate proof for a named workflow with an explicit `startup_failure` verdict will recover both single-attempt pushes that stopped the weekly scan. The existing proof only recognized empty cancellations and failed pushes named after their workflow file.
+- **Measurement:** Run `bats -f 'CI runner minutes' revamp/tests/acceptance-integrity.bats` on synthetic fixtures. Count cold and warm evidence requests, change the listed identity, and test incomplete evidence and both budgets. The owner will replay the live cases separately.
+- **Success:** Both synthetic pushes contribute exactly 0 job seconds in 5 evidence requests each. An unchanged warm pass uses 0 evidence requests. At least 10 damaged cases produce 0 false zeroes, 0 altered control totals, 0 requests past either limit and 0 leftover locks.
+- **Pivot:** Keep the result unreadable if one damaged case passes, one job second is lost, or one request exceeds either limit.
+- **Anchor:** The two named workflows and failed scan in [#3354](https://github.com/fyodoriv/agentbrew/issues/3354) and the existing proof in [#3348](https://github.com/fyodoriv/agentbrew/issues/3348).
+
 `ci_runner_min_per_merge_7d` is the run time of every job (its `completed_at` minus `started_at`, every attempt) of every completed workflow run created in 7 days, divided by the PRs merged in 7 days. Parallel jobs each count. It replaced `ci_minutes_per_merge_7d` on 2026-12-13 (#1690): that gauge summed each run's wall time, which hides parallel jobs and counts queue waits. Its old PostHog values (415 and 424) are kept under the old name.
 
 The gauge lists the same eight UTC calendar dates for each repository. It verifies each page against the REST count. At 1,000 runs or more it splits the inclusive range into two ranges with no shared second, then checks the combined count and confirms that the children contain every ID from the parent page. The verified count may exceed the parent count only at the observed ceilings of 1,000 and 2,500. A capped second, a missing page, a changed count or a repeated run ID within a repo makes the gauge unreadable. Each scan may issue up to 512 run-list requests and stops at the configured API reserve.

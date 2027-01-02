@@ -6202,9 +6202,9 @@ runner_empty_run() { # Add an empty run before the positive control.
   echo '{"total_count":0,"jobs":[]}' >"$T/jobs-$id.json"
   cp "$T/jobs-$id.json" "$T/all-jobs-$id.json"
   jq -n --argjson id "$id" --argjson suite "$suite" --arg head "$head" \
-    --arg conclusion "$conclusion" --arg path "$path" '
+    --arg conclusion "$conclusion" --arg path "$path" --arg name "${3:-$path}" '
     {id:$id, run_attempt:1, status:"completed", conclusion:$conclusion, check_suite_id:$suite,
-     head_sha:$head, event:"push", name:$path, path:$path}
+     head_sha:$head, event:"push", name:$name, path:$path}
   ' >"$T/run-$id.json"
   jq --slurpfile run "$T/run-$id.json" '
     [$run[0] | .databaseId = .id | .attempt = .run_attempt] + .
@@ -6217,6 +6217,22 @@ runner_empty_run() { # Add an empty run before the positive control.
 }
 
 runner_cancelled() { runner_empty_run "$1"; }
+
+@test "CI runner minutes: an explicit startup failure for a named workflow proves zero" {
+  runner_fixture
+  printf '[]\n' >"$T/gh-runs.json"
+  runner_empty_run 10 startup_failure 'Fixture CI'
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  printf '%s\n' "$output"
+  printf 'Exit: %s\nEvidence reads: %s\n' "$status" "$(wc -l <"$T/job-reads" | tr -d ' ')"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prepared 1 run(s), 0 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = $'10/1/1\nrun-10\nsuite-110\nchecks-110\nall-jobs-10' ]
+  [ "$(cut -f2,3,4 "$REVAMP_RUNNER_STORE")" = $'10\t1\t0' ]
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+}
 
 @test "CI runner minutes: two proven startup failures preserve the exact next job total" {
   runner_fixture

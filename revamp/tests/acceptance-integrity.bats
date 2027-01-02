@@ -7263,7 +7263,7 @@ SH
 }
 
 split_prs() { # json objects with number, title, createdAt, mergedAt, files (paths): the merged PR list
-  jq -s 'map(. + {files: (.files | map({path: .}))})' >"$FIX/gh-prs.json"
+  jq -s 'map(. + {changedFiles: (.changedFiles // (.files | length)), files: (.files | map({path: .}))})' >"$FIX/gh-prs.json"
 }
 
 @test "split fixes: a fix PR on the same files within 8 h is listed, with its original" {

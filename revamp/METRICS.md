@@ -269,6 +269,14 @@ Follow-up prediction for the REST count ceiling in [#3341](https://github.com/fy
 - **Pivot:** 1 missed run or 1 false readable result blocks the change.
 - **Anchor:** The owner's count-only checks for December 28 and December 26 in [#3341](https://github.com/fyodoriv/agentbrew/issues/3341).
 
+Review prediction for [#3341](https://github.com/fyodoriv/agentbrew/issues/3341):
+
+- **Hypothesis:** Require every known parent ID and complete job data for each attempt. Stopping the command will also stop its collector.
+- **Measurement:** Run `bats -f 'CI runner minutes' revamp/tests/acceptance-integrity.bats` on fixtures with a dropped parent ID, unfinished retry, server error and TERM sent to the command PID.
+- **Success:** Zero readable totals for incomplete evidence, zero calls after cancellation, zero store changes on cancellation and zero reserve breaches. The parallel and retry fixture still reads 6 minutes per merge.
+- **Pivot:** A single false readable result, post-stop request or changed exact control sum blocks delivery.
+- **Anchor:** The independent review of [PR #3343](https://github.com/fyodoriv/agentbrew/pull/3343#issuecomment-8301739240).
+
 `ci_runner_min_per_merge_7d` is the run time of every job (its `completed_at` minus `started_at`, every attempt) of every completed workflow run created in 7 days, divided by the PRs merged in 7 days. Parallel jobs each count. It replaced `ci_minutes_per_merge_7d` on 2026-12-13 (#1690): that gauge summed each run's wall time, which hides parallel jobs and counts queue waits. Its old PostHog values (415 and 424) are kept under the old name.
 
 The gauge lists the same eight UTC calendar dates for each repository. It verifies each page against the REST count. At 1,000 runs or more it splits the inclusive range into two ranges with no shared second, then checks the combined count. The verified count may exceed the parent count only at the observed ceilings of 1,000 and 2,500. A capped second, a missing page, a changed count or a repeated run ID within a repo makes the gauge unreadable. Each scan may issue up to 512 run-list requests and stops at the configured API reserve.

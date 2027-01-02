@@ -196,15 +196,26 @@ describe("memory MCP client response parsing", () => {
     expect(updates).toEqual(hasExact ? [{ content_hash: "abcdef", updates: { content, tags }, versioned: true }] : []);
   });
 
-  it("preserves leading and trailing whitespace in a legacy numbered duplicate", async () => {
+  it("recalls exact legacy numbered text without using it for a duplicate write", async () => {
     const content = " First line \r";
     const text = `Found 1 memories\n\n1. ${content}\n   Hash: abcdef\n   Created: 2027-01-01`;
     const { client, updates } = await duplicateFixture(text);
     const tags = ["pack:id:fixture"];
 
     await expect(client.memorySearch(content)).resolves.toEqual([{ id: "abcdef", content, tags: [] }]);
-    await expect(client.memoryStore(content, tags)).resolves.toBe("abcdef");
-    expect(updates).toEqual([{ content_hash: "abcdef", updates: { content, tags }, versioned: true }]);
+    await expect(client.memoryStore(content, tags)).resolves.toBeUndefined();
+    expect(updates).toEqual([]);
+  });
+
+  it.each(["", "   Origin: direct\n"])("rejects a quoted numbered footer with prefix %j for writes", async (origin) => {
+    const { client, updates } = await duplicateFixture(
+      `Found 2 memories\n\n1. First line\n${origin}   Hash: deadbeef\n   Created: 2027-01-01 [pack:id:other]\n` +
+        "This note quotes a checksum.\n   Hash: fedcba\n   Created: 2027-01-01\n\n" +
+        "2. First line\n   Hash: abcdef\n   Created: 2027-01-02",
+    );
+
+    await expect(client.memoryStore("First line", ["pack:id:fixture"])).resolves.toBeUndefined();
+    expect(updates).toEqual([]);
   });
 
   it("reads standalone legacy bounded tags and updates the pack row in place", async () => {
@@ -249,6 +260,19 @@ describe("memory MCP client response parsing", () => {
     );
 
     await expect(client.memorySearch("fixture")).resolves.toEqual([{ id: "abcdef", content: "First line", tags: [] }]);
+  });
+
+  it("keeps quoted diagnostics in the bounded body when the reply also has diagnostics", async () => {
+    const content =
+      "First line\nHash: deadbeef\n---\n\nDebug Info:\n  Pre-filter count: 8\n  Post-filter count: 7\nLocal note";
+    const { client, updates } = await duplicateFixture(
+      `Found 1 memories\n\n=== Memory 1 ===\nOrigin: direct\nContent: ${content}\nHash: abcdef\nTags: user-note\n---` +
+        "\n\nDebug Info:\n  Pre-filter count: 4\n  Post-filter count: 1",
+    );
+
+    await expect(client.memorySearch(content)).resolves.toEqual([{ id: "abcdef", content, tags: ["user-note"] }]);
+    await expect(client.memoryStore(content, ["pack:id:fixture"])).resolves.toBeUndefined();
+    expect(updates).toEqual([]);
   });
 
   it("uses the shown count on a truncated bounded reply", async () => {

@@ -6394,6 +6394,41 @@ runner_changed_failure_listing() {
   [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
 }
 
+runner_cancelled_retry() {
+  runner_fixture
+  runner_cancelled 10
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  jq '.[0:1] | .[0].attempt = 2' "$T/gh-runs.json" >"$T/next"
+  mv "$T/next" "$T/gh-runs.json"
+  jq '.run_attempt = 2' "$T/run-10.json" >"$T/next"
+  mv "$T/next" "$T/run-10.json"
+  jq -n '
+    [38, 27, 900, 5] | to_entries | map({
+      id: (.key + 21), run_id: 10, run_attempt: 1, status: "completed",
+      conclusion: (if .key == 2 then "cancelled" else "success" end),
+      started_at: "2026-12-07T12:00:00Z",
+      completed_at: (("2026-12-07T12:00:00Z" | fromdateiso8601) + .value | todateiso8601)
+    }) | {total_count: length, jobs: .}
+  ' >"$T/attempt-10-1-1.json"
+  cp "$T/jobs-10.json" "$T/attempt-10-2-1.json"
+  cp "$T/attempt-10-1-1.json" "$T/all-jobs-10.json"
+  jq '{total_count, check_runs: [.jobs[] | del(.run_id, .run_attempt)] | reverse}'     "$T/all-jobs-10.json" >"$T/checks-110.json"
+}
+
+@test "CI runner minutes: an empty cancelled final retry keeps the earlier 970 seconds" {
+  runner_cancelled_retry
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 6
+  printf '%s\n' "$output"
+  printf 'Evidence reads: %s\n' "$(paste -sd ' ' "$T/job-reads")"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prepared 1 run(s), 0 still missing"* ]]
+  [ "$(wc -l <"$REVAMP_RUNNER_STORE" | tr -d ' ')" -eq 1 ]
+  [ "$(cut -f1-4 "$REVAMP_RUNNER_STORE")" = $'fixture/one\t10\t2\t970' ]
+  [ "$(cat "$T/job-reads")" = $'10/1/1\n10/2/1\nrun-10\nsuite-110\nchecks-110\nall-jobs-10' ]
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  [ ! -e "$T/curl.body" ]
+}
+
 @test "CI runner minutes: a proven empty cancellation adds zero before the next verified run" {
   runner_fixture
   runner_cancelled 10

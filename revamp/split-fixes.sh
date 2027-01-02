@@ -8,9 +8,9 @@
 #
 #   split-fixes.sh [--days N] [--hours H]
 #     Reads the merged PRs of each revamp repo (REVAMP_GH_REPOS), one request
-#     per UTC day. HTTP 502 or 504 triggers smaller reads and a daily PR
-#     number check. Prints one line per split fix whose merge is in the last
-#     N days (default 7): the fix,
+#     per UTC day. Gateway errors or a truncated gh response trigger smaller
+#     PR detail batches and a daily PR number check. Prints one line per split
+#     fix in the last N days (default 7): the fix,
 #     the PR it followed (the latest one; earlier ones as "also"), the hours
 #     between the merges, and the shared files. The last line is the count.
 #     H defaults to 8. gh lists at most 100 files per PR, so a longer list is
@@ -46,6 +46,14 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/split-fixes.XXXXXX")" || exit 2
 trap 'rm -rf "$tmp"' EXIT
 : >"$tmp/all"
 
+file_path_filter='
+  def valid_paths:
+    type == "array"
+    and all(.[]; (.path | type == "string" and length > 0 and (split("/") | all(.[]; . != "" and . != "." and . != ".."))
+      and index("\u0000") == null))
+    and length == (unique_by(.path) | length);
+'
+
 list_prs() {
   gh pr list -R "$1" --state merged --search "merged:$2" --limit "$GH_LIMIT" \
     --json number,title,createdAt,mergedAt,files,changedFiles 2>"$tmp/err"
@@ -56,40 +64,62 @@ check_pr_page() {
     || { echo "split-fixes.sh: the merged PR list of $1 for $2 is unreadable or may be cut off (limit $GH_LIMIT)" >&2; return 2; }
 }
 
-gateway_failure() {
-  [[ "$1" =~ (^|[[:space:]])HTTP[[:space:]](502|504)([^0-9]|$) ]]
+retryable_pr_list_error() {
+  [[ "$1" =~ (^|[[:space:]])HTTP[[:space:]](502|504)([^0-9]|$) ||
+     "$1" =~ ^[[:space:]]*unexpected\ end\ of\ JSON\ input[[:space:]]*$ ]]
 }
 
-read_pr_window() {
-  local repo="$1" day="$2" start_hour="$3" hours="$4"
-  local first last window page error smaller hour
-  # Search ranges include both endpoints. Each second belongs to one window.
-  printf -v first '%sT%02d:00:00' "$day" "$start_hour"
-  printf -v last '%sT%02d:59:59' "$day" "$((start_hour + hours - 1))"
-  window="${first}+00:00..${last}+00:00"
-  if page="$(list_prs "$repo" "$window")"; then
-    check_pr_page "$repo" "$window" <<<"$page" || return 2
-    jq -e --arg first "${first}Z" --arg last "${last}Z" '
-      all(.[]; (.mergedAt | type == "string" and . >= $first and . <= $last))
-    ' >/dev/null 2>&1 <<<"$page" \
-      || { echo "split-fixes.sh: the merged PR list of $repo for $window has a timestamp outside the window" >&2; return 2; }
-    printf '%s\n' "$page"
+read_pr_batch() {
+  local repo="$1" day="$2" can_split="$3"
+  shift 3
+  local declarations='' fields='' number query response error expected half
+  local -a args batch
+  batch=("$@")
+  args=(-f "owner=${repo%%/*}" -f "name=${repo#*/}")
+  for number in "$@"; do
+    declarations+=", \$p${number}: Int!"
+    fields+=" p${number}: pullRequest(number: \$p${number}) { ...Details }"
+    args+=(-F "p${number}=$number")
+  done
+  query='query($owner: String!, $name: String!'"$declarations"') {
+    repository(owner: $owner, name: $name) {'"$fields"' }
+  }
+  fragment Details on PullRequest {
+    number title createdAt mergedAt changedFiles files(first: 100) { nodes { path } }
+  }'
+  if response="$(gh api graphql -f "query=$query" "${args[@]}" 2>"$tmp/err")"; then
+    expected="$(jq -nc --args '$ARGS.positional | map(tonumber)' "$@")" || return 2
+    jq -sce --arg day "$day" --argjson expected "$expected" "$file_path_filter"'
+      select(length == 1) | .[0]
+      | select((.errors // []) == [] and (.data.repository | type == "object"))
+      | [.data.repository[]]
+      | select(all(.[];
+        (.number | type == "number")
+        and (.title | type == "string")
+        and (.createdAt | fromdate | type == "number")
+        and (.mergedAt | startswith($day + "T") and (fromdate | type == "number"))
+        and (.changedFiles | type == "number" and . >= 0 and . == floor)
+        and (.files.nodes | valid_paths)
+        and ((.files.nodes | length) <= .changedFiles)))
+      | select((map(.number) | sort) == $expected)
+      | map(.files = .files.nodes)
+    ' 2>/dev/null <<<"$response" \
+      || { echo "split-fixes.sh: PR batch of $repo for $day is incomplete or unreadable (#$1 and following)" >&2; return 2; }
   else
     error="$(tr '\n' ' ' <"$tmp/err")"
-    if [ "$hours" -le 1 ] || ! gateway_failure "$error"; then
-      echo "split-fixes.sh: cannot read merged PRs of $repo for $window: $error" >&2
+    if [ "$can_split" = 0 ] || [ "$#" -le 1 ] || ! retryable_pr_list_error "$error"; then
+      echo "split-fixes.sh: cannot read PR batch of $repo for $day (#$1 and following): $error" >&2
       return 2
     fi
-    # A failed six-hour read splits into three-hour reads, then into one-hour reads.
-    smaller=$((hours >= 6 ? 3 : 1))
-    for ((hour = start_hour; hour < start_hour + hours; hour += smaller)); do
-      read_pr_window "$repo" "$day" "$hour" "$smaller" || return 2
-    done
+    half=$(($# / 2))
+    read_pr_batch "$repo" "$day" 0 "${batch[@]:0:half}" || return 2
+    read_pr_batch "$repo" "$day" 0 "${batch[@]:half}" || return 2
   fi
 }
 
-read_day_windows() {
-  local repo="$1" day="$2" search expected hour combined actual
+read_day_batches() {
+  local repo="$1" day="$2" search expected numbers start
+  local -a daily_ids
 
   # REST search omits files and caps each search at 1,000 results (ten pages).
   search="$(gh api --method GET --paginate --slurp search/issues \
@@ -101,30 +131,24 @@ read_day_windows() {
     | select(($count | type == "number" and . >= 0 and . <= 1000 and . == floor)
       and all(.[]; .incomplete_results == false and .total_count == $count and (.items | type == "array")))
     | [.[].items[].number]
-    | select(length == $count and all(.[]; type == "number" and . > 0 and . == floor)
+    | select(length == $count and all(.[]; type == "number" and . > 0 and . <= 2147483647 and . == floor)
       and length == (unique | length))
     | sort
   ' 2>/dev/null <<<"$search")" \
     || { echo "split-fixes.sh: the daily PR search of $repo for $day is incomplete or unreadable" >&2; return 2; }
 
-  : >"$tmp/windows" || return 2
-  for hour in 0 6 12 18; do
-    read_pr_window "$repo" "$day" "$hour" 6 >>"$tmp/windows" || return 2
+  numbers="$(jq -r '.[]' <<<"$expected")" || return 2
+  if [ -z "$numbers" ]; then
+    printf '[]\n'
+    return
+  fi
+  # Read validated numbers, one per line. Keep at most ten PRs in each query.
+  IFS=$'\n' read -r -d '' -a daily_ids <<<"$numbers" || true
+  : >"$tmp/batches" || return 2
+  for ((start = 0; start < ${#daily_ids[@]}; start += 10)); do
+    read_pr_batch "$repo" "$day" 1 "${daily_ids[@]:start:10}" >>"$tmp/batches" || return 2
   done
-
-  combined="$(jq -cs 'add' "$tmp/windows")" || return 2
-  jq -e '
-    all(.[]; (.number | type == "number" and . > 0 and . == floor)
-      and (.changedFiles | type == "number" and . >= 0 and . == floor)
-      and (.files | type == "array" and all(.[]; (.path | type == "string"))))
-  ' >/dev/null 2>&1 <<<"$combined" \
-    || { echo "split-fixes.sh: the merged PR list of $repo for $day contains unreadable PR data" >&2; return 2; }
-  jq -e 'length == (unique_by(.number) | length)' >/dev/null <<<"$combined" \
-    || { echo "split-fixes.sh: the merged PR list of $repo for $day contains duplicate PR numbers" >&2; return 2; }
-  actual="$(jq -c 'map(.number) | sort' <<<"$combined")" || return 2
-  [ "$actual" = "$expected" ] \
-    || { echo "split-fixes.sh: merged PR numbers differ for $repo on $day (expected $(jq length <<<"$expected") PRs, read $(jq length <<<"$actual"))" >&2; return 2; }
-  printf '%s\n' "$combined"
+  jq -cs 'add' "$tmp/batches"
 }
 
 # One request per repo and UTC day on the fast path (#2655).
@@ -136,22 +160,31 @@ for r in "${GH_REPOS[@]}"; do
       check_pr_page "$r" "$day" <<<"$page" || exit 2
     else
       error="$(tr '\n' ' ' <"$tmp/err")"
-      if gateway_failure "$error"; then
-        page="$(read_day_windows "$r" "$day")" || exit 2
+      if retryable_pr_list_error "$error"; then
+        page="$(read_day_batches "$r" "$day")" || exit 2
       else
         echo "split-fixes.sh: cannot read merged PRs of $r for $day: $error" >&2
         exit 2
       fi
     fi
     # gh stops a PR's file list at 100 with no error (#2665).
-    long="$(jq -r '.[] | select(.changedFiles > (.files | length)) | .number' <<<"$page")" || exit 2
+    long="$(jq -r "$file_path_filter"'
+      if all(.[]; (.number | type == "number" and . > 0 and . == floor)
+        and (.changedFiles | type == "number" and . >= 0 and . == floor)
+        and (.files | valid_paths) and ((.files | length) <= .changedFiles))
+      then .[] | select(.changedFiles > (.files | length)) | .number
+      else error("invalid file data") end
+    ' 2>/dev/null <<<"$page")" \
+      || { echo "split-fixes.sh: the merged PR list of $r for $day contains invalid file data" >&2; exit 2; }
     for pr in $long; do
       gh api --paginate "repos/$r/pulls/$pr/files?per_page=100" --jq '.[] | {path: .filename}' >"$tmp/files" 2>"$tmp/err" \
         || { echo "split-fixes.sh: cannot read the files of $r #$pr: $(tr '\n' ' ' <"$tmp/err")" >&2; exit 2; }
       page="$(jq -c --argjson pr "$pr" --slurpfile f "$tmp/files" 'map(if .number == $pr then .files = $f else . end)' <<<"$page")" || exit 2
       # REST has its own limit (3000 files), so check that list too.
-      jq -e --argjson pr "$pr" 'all(.[] | select(.number == $pr); (.files | length) >= .changedFiles)' >/dev/null <<<"$page" \
-        || { echo "split-fixes.sh: the file list of $r #$pr is cut off ($(jq -s length "$tmp/files") files read)" >&2; exit 2; }
+      jq -e --argjson pr "$pr" "$file_path_filter"'
+        all(.[] | select(.number == $pr); (.files | valid_paths) and (.files | length) == .changedFiles)
+      ' >/dev/null 2>&1 <<<"$page" \
+        || { echo "split-fixes.sh: the file list of $r #$pr is cut off or invalid ($(jq -s length "$tmp/files") files read)" >&2; exit 2; }
     done
     jq -c --arg r "$r" '.[] + {repo: $r}' <<<"$page" >>"$tmp/all" || exit 2
     t=$((t + 86400))

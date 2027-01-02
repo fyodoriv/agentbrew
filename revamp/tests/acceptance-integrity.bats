@@ -6119,7 +6119,7 @@ case "$1 $2" in
         | [ .[] | select((.repo // "fixture/one") == $repo)
             | (.created_at // ((.day // "2026-12-07") + "T12:00:00Z")) as $time
             | select($time >= $start and $time <= $end)
-            | {id: .databaseId, status, run_attempt: .attempt, created_at: $time} ]
+            | {id: .databaseId, status, conclusion, run_attempt: .attempt, created_at: $time} ]
         | if $fault == "gap" and $repo == "fixture/one" and length == 900 then .[1:] elif $fault == "missing-parent-id" and $repo == "fixture/one" and length < 2500 then map(select(.id != 1))
           else . end as $all
         | {total_count: ($all | length), workflow_runs: ($all[:1000][($page - 1) * $size : $page * $size])}
@@ -6140,12 +6140,35 @@ case "$1 $2" in
   "api rate_limit") echo "${GH_LEFT:-5000}" ;;
   *)
     id="${2#*/runs/}"; id="${id%%/*}"
+    evidence=
+    case "$2" in
+      */attempts/*|*/timing) ;;
+      repos/fixture/one/actions/runs/*/jobs\?filter=all\&per_page=100\&page=1) evidence="all-jobs-$id" ;;
+      repos/fixture/one/check-suites/*/check-runs\?filter=all\&per_page=100\&page=1)
+        suite="${2#*/check-suites/}"; evidence="checks-${suite%%/*}" ;;
+      repos/fixture/one/check-suites/*) evidence="suite-${2##*/}" ;;
+      repos/fixture/one/actions/runs/*) evidence="run-$id" ;;
+    esac
+    if [ -n "$evidence" ]; then
+      echo "$evidence" >>"$FIX/job-reads"
+      if [ "$evidence" = "${GH_BLOCK_EVIDENCE:-}" ]; then
+        echo started >"$FIX/list-entered"
+        read -r _ <"$FIX/list-release"
+      fi
+      [ ! -e "$FIX/$evidence.5xx" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
+      cat "$FIX/$evidence.json"
+      exit
+    fi
     case "$2" in
       */attempts/*/jobs\?per_page=100\&page=*)
         [ -z "${GH_JOBS_FAIL:-}" ] || { echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
         page="${2##*=}"; attempt="${2#*/attempts/}"; attempt="${attempt%%/*}"
         echo "$id/$attempt/$page" >>"$FIX/job-reads"
         [ ! -e "$FIX/jobs-$id.5xx" ] && [ ! -e "$FIX/jobs-$id-$page.5xx" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+        if [ -e "$FIX/attempt-$id-$attempt-$page.json" ]; then
+          jq -c "$4" "$FIX/attempt-$id-$attempt-$page.json"
+          exit
+        fi
         jq -c --argjson page "$page" --argjson id "$id" --argjson attempt "$attempt" '
           ( .jobs | to_entries | map(select((.value.attempt // 1) == $attempt)
             | {id: (.key + 1), run_id: $id, status: "completed", conclusion: "success"} + .value)) as $jobs
@@ -6170,6 +6193,166 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
     {attempt: 2, run_attempt: 2, started_at: "2026-12-01T01:00:00Z", completed_at: "2026-12-01T01:03:00Z"}]}' >"$T/jobs-11.json"
   jq -n '{total_count: 1, jobs: [{conclusion: "skipped", started_at: null, completed_at: null}]}' >"$T/jobs-12.json"
   export REVAMP_GAUGES='ci_runner_min_per_merge_7d|health|minutes|down|5|6'
+}
+
+runner_cancelled() { # Add a cancellation before the positive control.
+  local id="$1" suite=$(($1 + 100)) head=0123456789abcdef0123456789abcdef01234567
+  jq --argjson id "$id" '[{databaseId:$id, attempt:1, status:"completed", conclusion:"cancelled"}] + .' "$T/gh-runs.json" >"$T/next"
+  mv "$T/next" "$T/gh-runs.json"
+  echo '{"total_count":0,"jobs":[]}' >"$T/jobs-$id.json"
+  cp "$T/jobs-$id.json" "$T/all-jobs-$id.json"
+  jq -n --argjson id "$id" --argjson suite "$suite" --arg head "$head" '
+    {id:$id, run_attempt:1, status:"completed", conclusion:"cancelled", check_suite_id:$suite, head_sha:$head}
+  ' >"$T/run-$id.json"
+  jq -n --argjson id "$suite" --arg head "$head" '
+    {id:$id, head_sha:$head, app:{slug:"github-actions"}, status:"completed", conclusion:"cancelled", latest_check_runs_count:0}
+  ' >"$T/suite-$suite.json"
+  echo '{"total_count":0,"check_runs":[]}' >"$T/checks-$suite.json"
+}
+
+@test "CI runner minutes: a proven empty cancellation adds zero before the next verified run" {
+  runner_fixture
+  runner_cancelled 10
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
+  grep -Fxq $'fixture/one\t10\t1\t0\tcancelled-v1' "$REVAMP_RUNNER_STORE"
+  grep -Fxq $'fixture/one\t11\t2\t1080\tjobs-v2' "$REVAMP_RUNNER_STORE"
+  [ "$(cat "$T/job-reads")" = $'10/1/1\nrun-10\nsuite-110\nchecks-110\nall-jobs-10\n11/1/1\n11/2/1\n12/1/1' ]
+  cp "$T/job-reads" "$T/cold-reads"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
+  cmp "$T/cold-reads" "$T/job-reads"
+}
+
+@test "CI runner minutes: damaged empty cancellation evidence never supplies zero" {
+  runner_fixture
+  runner_cancelled 10
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  cp "$T/jobs-10.json" "$T/attempt-10-1-1.json"
+  local fixture change check
+  while IFS='|' read -r fixture change check; do
+    cp "$T/$fixture.json" "$T/undamaged"
+    jq "$change" "$T/undamaged" >"$T/$fixture.json"
+    : >"$T/job-reads"
+    run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 20
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"prepared 0 run(s), 3 still missing"*"a job read failed"* ]]
+    [ "$(tail -1 "$T/job-reads")" = "$check" ]
+    [ ! -e "$REVAMP_RUNNER_STORE" ]
+    [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+    mv "$T/undamaged" "$T/$fixture.json"
+  done <<'CASES'
+attempt-10-1-1|del(.jobs)|10/1/1
+attempt-10-1-1|.jobs = [{id:1}]|10/1/1
+run-10|.id = 11|run-10
+run-10|.run_attempt = 2|run-10
+run-10|.status = "in_progress"|run-10
+run-10|.conclusion = "success"|run-10
+run-10|del(.check_suite_id)|run-10
+suite-110|.id = 111|suite-110
+suite-110|.head_sha = "1123456789abcdef0123456789abcdef01234567"|suite-110
+suite-110|.app.slug = "other-app"|suite-110
+suite-110|.conclusion = "failure"|suite-110
+suite-110|.latest_check_runs_count = 1|suite-110
+checks-110|.check_runs = [{id:1}]|checks-110
+checks-110|.total_count = 1|checks-110
+all-jobs-10|.total_count = 1|all-jobs-10
+all-jobs-10|.jobs = [{id:1}]|all-jobs-10
+CASES
+  [ ! -e "$T/curl.body" ]
+}
+
+@test "CI runner minutes: cancellation read errors keep only verified progress" {
+  runner_fixture
+  runner_cancelled 10
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  jq '.[1:] + [.[0]]' "$T/gh-runs.json" >"$T/next"
+  mv "$T/next" "$T/gh-runs.json"
+  touch "$T/checks-110.5xx"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ "$(tail -1 "$T/job-reads")" = checks-110 ]
+  [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 2 ]
+  grep -Fxq $'fixture/one\t11\t2\t1080\tjobs-v2' "$REVAMP_RUNNER_STORE"
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  rm "$T/checks-110.5xx" "$T/all-jobs-10.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ "$(tail -1 "$T/job-reads")" = all-jobs-10 ]
+  [ "$(wc -l <"$REVAMP_RUNNER_STORE")" -eq 2 ]
+  cp "$T/jobs-10.json" "$T/all-jobs-10.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
+}
+
+@test "CI runner minutes: bounded preparation advances across a window of cancellations" {
+  runner_fixture
+  runner_cancelled 10
+  runner_cancelled 9
+  runner_cancelled 8
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  GH_LEFT=1012 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 5
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 0 run(s), 5 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = 8/1/1 ]
+  [ ! -e "$REVAMP_RUNNER_STORE" ]
+  : >"$T/job-reads"
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 4
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 0 run(s), 5 still missing"* ]]
+  [ "$(cat "$T/job-reads")" = 8/1/1 ]
+  : >"$T/job-reads"
+  GH_LEFT=1018 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 10
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 2 run(s), 3 still missing"* ]]
+  [ "$(wc -l <"$T/job-reads")" -eq 10 ]
+  [ "$(cut -f2 "$REVAMP_RUNNER_STORE")" = $'8\n9' ]
+  GH_LEFT=1016 run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 8
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 3 run(s), 0 still missing"* ]]
+  [ "$(wc -l <"$T/job-reads")" -eq 18 ]
+  [ ! -e "$T/curl.body" ]
+  GH_LEFT=1008 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
+  [ "$(wc -l <"$T/job-reads")" -eq 18 ]
+}
+
+@test "CI runner minutes: a later attempt cannot reuse a stale cancellation zero" {
+  runner_fixture
+  runner_cancelled 10
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 6'
+  jq '.[0].attempt = 2' "$T/gh-runs.json" >"$T/next"
+  mv "$T/next" "$T/gh-runs.json"
+  : >"$T/job-reads"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '(.readable | not) and (has("value") | not)'
+  [ "$(cat "$T/job-reads")" = 10/1/1 ]
+  [ "$(cut -f2 "$REVAMP_RUNNER_STORE")" = $'11\n12' ]
+  jq 'del(.jobs[1])' "$T/jobs-11.json" >"$T/jobs-10.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable and .value == 10.3'
+  grep -Fxq $'fixture/one\t10\t2\t780\tjobs-v2' "$REVAMP_RUNNER_STORE"
+  [ "$(cat "$T/job-reads")" = $'10/1/1\n10/1/1\n10/2/1' ]
+}
+
+@test "CI runner minutes: TERM during cancellation proof releases the store lock" {
+  runner_fixture
+  runner_cancelled 10
+  export REVAMP_RUNNER_STORE="$T/minutes.tsv"
+  printf 'original store\n' >"$REVAMP_RUNNER_STORE"
+  cp "$REVAMP_RUNNER_STORE" "$T/before"
+  mkfifo "$T/list-entered" "$T/list-release"
+  GH_BLOCK_EVIDENCE=checks-110 bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 20 >"$T/stopped" 2>&1 3>&- &
+  local command_pid=$! stopped=0
+  read -r _ <"$T/list-entered"
+  kill -TERM "$command_pid"
+  wait "$command_pid" || stopped=$?
+  [ "$stopped" -eq 143 ]
+  [ ! -d "$REVAMP_RUNNER_STORE.lock" ]
+  cmp "$T/before" "$REVAMP_RUNNER_STORE"
+  [ "$(cat "$T/job-reads")" = $'10/1/1\nrun-10\nsuite-110\nchecks-110' ]
+  [ ! -e "$T/curl.body" ]
+  run bash "$REAL_DIR/metrics.sh" prepare-runner-minutes 8
+  [ "$status" -eq 0 ]; [[ "$output" == *"prepared 3 run(s), 0 still missing"* ]]
 }
 
 assert_runner_threshold() {

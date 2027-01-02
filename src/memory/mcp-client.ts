@@ -765,20 +765,32 @@ function searchRow(id: string, content: string, tagList?: string): MemoryMcpMemo
 }
 
 function boundedSearchFooter(body: string, hasOrigin: boolean, allowOptional: boolean) {
-  const footer =
-    /\nHash: ([a-f0-9]+)\r?(?:\nRelevance Score: [^\r\n]*\r?)?(?:\n(?:Tags: ([^\r\n]*)|[ \t]*\[([^\r\n]*)\])\r?)?(\n---\r?)?(?=\n|(?![\s\S]))/gi;
-  const endings = [...body.matchAll(footer)].filter((match) => !hasOrigin || match[4]);
-  const after = (match: RegExpExecArray) => body.slice(match.index + match[0].length);
+  // A pinned tag field can span lines, but cannot establish which hash to
+  // use if two candidate footers reach the same separator.
+  const footer = hasOrigin
+    ? /(?=(\nHash: ([a-f0-9]+)\r?(?:\nRelevance Score: [^\r\n]*\r?)?(?:\n(?:Tags: ((?:(?!\n---(?:\r?\n|$))[\s\S])*)|[ \t]*\[([^\r\n]*)\])\r?)?\n---\r?(?=\n|$)))/gi
+    : /(\nHash: ([a-f0-9]+)\r?(?:\nRelevance Score: [^\r\n]*\r?)?(?:\n(?:Tags: ([^\r\n]*)|[ \t]*\[([^\r\n]*)\])\r?)?(?:\n---\r?)?(?=\n|$))/gi;
+  const endings = [...body.matchAll(footer)].map(({ 1: field, 2: id, 3: tags, 4: bracketedTags, index }) => ({
+    id,
+    tags: tags ?? bracketedTags,
+    start: index,
+    end: index + field.length,
+  }));
+  const after = (match: (typeof endings)[number]) => body.slice(match.end);
   // A diagnostics-shaped passage inside the body can precede the real
   // terminal footer. Use optional sections only after checking for that footer.
-  const end = endings.find((match) => /^(?:\r?\n)*$/.test(after(match)));
-  if (end || !allowOptional) return end;
+  const terminal = endings.filter((match) => /^(?:\r?\n)*$/.test(after(match)));
+  if (terminal.length || !allowOptional) return terminal.length === 1 ? terminal[0] : undefined;
   const optional =
     /^\r?\n\r?\n(?:Debug Info:\r?\n {2}Pre-filter count: (?:\d+|N\/A)\r?\n {2}Post-filter count: (?:\d+|N\/A)|--- Beliefs \(derived knowledge\) ---|\[!\] Optional section omitted to fit response limit\.)(?=\r?\n|$)/;
   const withOptional = endings.filter((match) => optional.test(after(match)));
   // The current formatter appends diagnostics after the final record separator.
   // Earlier copies of the same section can be part of the recalled text.
-  if (hasOrigin) return withOptional.at(-1);
+  if (hasOrigin) {
+    const lastEnd = withOptional.reduce((end, match) => Math.max(end, match.end), 0);
+    const last = withOptional.filter((match) => match.end === lastEnd);
+    return last.length === 1 ? last[0] : undefined;
+  }
   return withOptional.length === 1 ? withOptional[0] : undefined;
 }
 
@@ -788,7 +800,7 @@ function boundedSearchRow(block: string, hasOrigin: boolean, allowOptional: bool
   const body = block.slice(prefix[0].length);
   const end = boundedSearchFooter(body, hasOrigin, allowOptional);
   if (!end) return undefined;
-  return searchRow(end[1], body.slice(0, end.index), end[2] ?? end[3]);
+  return searchRow(end.id, body.slice(0, end.start), end.tags);
 }
 
 function parseBoundedSearchRecords(records: string, expectedCount: number | undefined): MemoryMcpMemoryRow[] {
@@ -817,13 +829,21 @@ function parseNumberedSearchRecords(records: string): MemoryMcpMemoryRow[] {
   // In 14.1.0 the numbered formatter adds an unquoted Origin line before Hash.
   // Upstream quotes origin-like body lines, so this footer preserves those lines.
   const numbered =
-    /(?:^|\r?\n\r?\n)\d+\. ([\s\S]*?)\n {3}Origin: [^\r\n]*\r?\n {3}Hash: ([a-f0-9]+)\r?\n {3}Created: ([^\r\n]*)/gi;
-  const rows = [...records.matchAll(numbered)];
-  if (rows.length > 0) {
-    return rows.map(([, content, id, created]) =>
-      searchRow(id, content, created?.match(/ \[([^\r\n]*)\](?: \(via [^\r\n]*\))?$/)?.[1]),
-    );
+    /(?:^|\r?\n\r?\n)\d+\. ([\s\S]*?)\n {3}Origin: [^\r\n]*\r?\n {3}Hash: ([a-f0-9]+)\r?\n {3}Created: /gi;
+  const rows: MemoryMcpMemoryRow[] = [];
+  for (let record = numbered.exec(records); record; record = numbered.exec(records)) {
+    const [, content, id] = record;
+    // Read through the complete Created field before looking for another row.
+    // A bracket pair within a tag can precede text shaped like a numbered row.
+    const created =
+      /^[^\r\n[]*?(?: \[((?:(?!\n {3}Origin: )(?:\[[^\r\n[\]]*\]|\[(?![^\r\n[\]]*\])|[^[]))*?)\](?: \(via [^\r\n]*\))?)?(?=\r?\n(?: {3}(?:Status: |Related \()|\r?\n(?:\d+\. |--- Beliefs))|(?:\r?\n)*$)/.exec(
+        records.slice(numbered.lastIndex),
+      );
+    if (!created) return [];
+    numbered.lastIndex += created[0].length;
+    rows.push(searchRow(id, content, created[1]));
   }
+  if (rows.length > 0) return rows;
 
   // Older numbered replies can list tags on a separate line.
   const legacy =

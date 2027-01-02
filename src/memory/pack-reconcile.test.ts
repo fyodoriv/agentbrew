@@ -922,7 +922,7 @@ describe("reconciling an adopted duplicate", () => {
   it.each([
     [6, 5],
     [100, 100],
-  ])("keeps all rows and the ledger when %i hidden versions exceed the %i returned candidates", async (hidden, limit) => {
+  ])("keeps all rows and the ledger for %i hidden versions with a %i-candidate search", async (hidden, limit) => {
     const { client, rows, writes } = exactDuplicateServer([userTopic], updatedId, limit);
     await reconcileInstalledPack(client, packDir);
     for (let i = 0; i < hidden; i++) {
@@ -934,14 +934,21 @@ describe("reconciling an adopted duplicate", () => {
         superseded: true,
       });
     }
+    // The list, search and preview overlap when the current row is newest.
+    const current = rows.get(adoptedId);
+    if (!current) throw new Error("The test pack must be installed");
+    rows.delete(adoptedId);
+    rows.set(adoptedId, current);
     const ledger = readPackLedger(packId);
+    expect(ledger).toBeDefined();
+    const before = structuredClone([...rows]);
     writes.length = 0;
 
     await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(
       /Could not verify all pack-tagged rows/,
     );
 
-    expect(rows.size).toBe(hidden + 2);
+    expect([...rows]).toEqual(before);
     expect(writes).toEqual([]);
     expect(readPackLedger(packId)).toEqual(ledger);
   });

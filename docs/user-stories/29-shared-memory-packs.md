@@ -55,9 +55,16 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 Search reads the pinned service's numbered and size-limited responses. Recall
 keeps the multiline body as the service displays it, including any quoted
 origin-like lines and diagnostic text. Actual diagnostics after the last
-bounded record stay outside its body. Record IDs and tags come from the
-response metadata. The client returns no rows when bounded record headings
-conflict with the declared count.
+bounded record stay outside its body. Record IDs and multiline tags come from
+the response metadata. The client returns no rows when bounded record headings
+conflict with the declared count or multiple footer candidates end at the same
+record separator.
+
+The pinned service allows at most 100 candidates per history search. For
+example, 101 versions of one pack record can exceed this limit when the
+deletion previews repeat IDs already in the search results. If the available
+IDs do not account for every row in the preview, uninstall makes no changes
+and keeps the ledger for retry.
 
 After an exact duplicate report, pack install checks the structured
 `memory_list` for the original body, including whitespace. It requests at

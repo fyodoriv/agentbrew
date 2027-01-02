@@ -71,6 +71,15 @@ describe("memory MCP client response parsing", () => {
     ]);
   });
 
+  it("refuses a bounded result with two hashes that reach the same separator", async () => {
+    const { client } = await duplicateFixture(
+      "=== Memory 1 ===\nOrigin: direct\nContent: Body\nHash: abcdef\nTags: topic:one\n" +
+        "Hash: fedcba\nTags: topic:two\n---",
+    );
+
+    await expect(client.memorySearch("fixture")).resolves.toEqual([]);
+  });
+
   it("recalls numbered records without the service Origin line", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const content = "  First line\n| Origin: user note\n2. A list item\n=== Memory 9 ===\n   Hash: deadbeef\n";

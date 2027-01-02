@@ -1,7 +1,8 @@
-import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ledgers = new Map<string, unknown>();
 
@@ -16,7 +17,7 @@ vi.mock("./pack-ledger.js", () => ({
 
 import { MEMORY_DB_BUSY } from "./db-guard.js";
 import { createFetchMemoryMcpClient, type MemoryMcpClient } from "./mcp-client.js";
-import { loadMemoryPackFromDir } from "./pack-contract.js";
+import { computeRecordsFingerprint, loadMemoryPackFromDir } from "./pack-contract.js";
 import { readPackLedger } from "./pack-ledger.js";
 import {
   contentFingerprint,
@@ -526,6 +527,138 @@ describe("pack writes that the memory tool rejects", () => {
       "memory_delete failed: database is locked",
     );
     expect(ledgers.has(ledger.packId)).toBe(true);
+  });
+});
+
+describe("reconciling an adopted duplicate", () => {
+  const record = {
+    key: "one",
+    content: "An exact duplicate of an example note.",
+    tags: ["topic:old-source"],
+    revision: 1,
+    sourceFingerprint: "sha256:fixture-v1",
+  };
+  const packId = "adoption-fixture";
+  const userId = "abcde000000000001";
+  const adoptedId = "abcde000000000002";
+  const userTopic = "topic:user";
+  let packDir: string;
+
+  function writePack(version: string, source = record) {
+    writeFileSync(
+      join(packDir, "pack.yaml"),
+      JSON.stringify({
+        id: packId,
+        version,
+        title: "Adoption fixture",
+        fingerprint: computeRecordsFingerprint([source]),
+      }),
+    );
+    writeFileSync(join(packDir, "records.jsonl"), JSON.stringify(source));
+  }
+
+  beforeEach(() => {
+    packDir = mkdtempSync(join(tmpdir(), "agentbrew-pack-adoption-"));
+    writePack("1.0.0");
+  });
+
+  afterEach(() => rmSync(packDir, { recursive: true }));
+
+  function exactDuplicateServer(suppliedTags = [userTopic]) {
+    const rows = new Map([[userId, { content_hash: userId, content: record.content, tags: suppliedTags }]]);
+    const writes: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const { name, arguments: args } = JSON.parse(String(init?.body)).params as {
+          name: string;
+          arguments: Record<string, unknown>;
+        };
+        const reply = (text: string, isError = false) =>
+          Response.json({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) },
+          });
+        if (name === "memory_list") {
+          const wanted = (args.tags as string[] | undefined) ?? [];
+          const memories = [...rows.values()].filter((row) => wanted.every((tag) => row.tags.includes(tag)));
+          return reply(JSON.stringify({ memories, has_more: false }));
+        }
+        writes.push({ name, args });
+        if (name === "memory_store") return reply("Duplicate content detected (exact match)", true);
+        const id = String(args.content_hash);
+        if (name === "memory_update") {
+          const updates = args.updates as { content: string; tags: string[] };
+          const row = rows.get(id);
+          if (!row) return reply("Error: Memory not found", true);
+          const targetId = args.versioned ? adoptedId : id;
+          if (args.versioned) row.tags = [...row.tags, `superseded:${targetId}`];
+          rows.set(targetId, { content_hash: targetId, ...updates });
+          return reply(`Successfully updated memory. New hash: ${targetId}`);
+        }
+        if (name === "memory_delete") {
+          rows.delete(id);
+          return reply("Successfully deleted memory.");
+        }
+        throw new Error(`Unexpected tool: ${name}`);
+      },
+    });
+    return { client, rows, writes };
+  }
+
+  it("keeps an adopted topic through a second reconcile and preserves the user version on uninstall", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    expect(readPackLedger(packId)?.records.one.memoryId).toBe(adoptedId);
+    expect(rows.get(adoptedId)?.tags).toContain(userTopic);
+    expect(writes[1]).toMatchObject({ name: "memory_update", args: { content_hash: userId, versioned: true } });
+
+    writes.length = 0;
+    const next = await reconcileInstalledPack(client, packDir);
+    expect({ actions: next.actions, writes, tags: rows.get(adoptedId)?.tags }).toEqual({
+      actions: [{ key: "one", action: "noop", memoryId: adoptedId }],
+      writes: [],
+      tags: expect.arrayContaining([userTopic, "topic:old-source"]),
+    });
+
+    await uninstallPack(client, packId, { confirm: true });
+    expect(rows.has(adoptedId)).toBe(false);
+    expect(rows.get(userId)).toEqual({
+      content_hash: userId,
+      content: record.content,
+      tags: [userTopic, `superseded:${adoptedId}`],
+    });
+  });
+
+  it("drops a removed source tag and keeps the user topic on an in-place source update", async () => {
+    const { client, rows, writes } = exactDuplicateServer();
+    await reconcileInstalledPack(client, packDir);
+    writes.length = 0;
+    writePack("2.0.0", { ...record, content: "Updated fixture note.", tags: ["topic:new-source"], revision: 2 });
+
+    await reconcileInstalledPack(client, packDir);
+
+    expect(writes).toEqual([
+      expect.objectContaining({
+        name: "memory_update",
+        args: expect.objectContaining({ content_hash: adoptedId, versioned: false }),
+      }),
+    ]);
+    expect(rows.get(adoptedId)).toMatchObject({
+      content: "Updated fixture note.",
+      tags: expect.arrayContaining([userTopic, "topic:new-source", "pack:version:2.0.0"]),
+    });
+    expect(rows.get(adoptedId)?.tags).not.toContain("topic:old-source");
+  });
+
+  it("leaves an exact duplicate owned by another pack untouched", async () => {
+    const tags = [userTopic, "pack:id:foreign-fixture", "pack:record:one", "pack:version:1.0.0"];
+    const { client, rows, writes } = exactDuplicateServer(tags);
+
+    await expect(reconcileInstalledPack(client, packDir)).rejects.toThrow("memory_store failed for one");
+    expect(writes.map(({ name }) => name)).toEqual(["memory_store"]);
+    expect(rows.get(userId)?.tags).toEqual(tags);
+    expect(readPackLedger(packId)).toBeUndefined();
   });
 });
 
